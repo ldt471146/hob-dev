@@ -24,7 +24,7 @@ import { fitThinking, rosterOptions } from "../model-list.ts";
 import { deriveChatMood, useJustFinished, useTypingPulse } from "../pet/pet-mood.ts";
 import { Avatar, AssistantAvatar } from "../sprites.tsx";
 import { avatarImageUrl } from "../../../shared/assistant-avatar.ts";
-import { AssistantAvatarImageEditor } from "./AssistantAvatarPicker.tsx";
+import { AssistantAvatarImageEditor, AvatarModeTabs, type AvatarMode } from "./AssistantAvatarPicker.tsx";
 import { useLeave } from "../motion.ts";
 import { useDesktopScreens } from "../desktop-screens.ts";
 import {
@@ -1469,7 +1469,7 @@ function SpritePicker({
   onDone: () => void;
 }) {
   const feedback = useAssistantSave(aid);
-  const [tab, setTab] = useState<"pet" | "image">("pet");
+  const [tab, setTab] = useState<AvatarMode>("sprite");
   const [spriteMessage, setSpriteMessage] = useSaveMessage();
   const [spriteBusy, setSpriteBusy] = useState(false);
   const colorTimer = useRef(0);
@@ -1511,15 +1511,8 @@ function SpritePicker({
   ];
   return (
     <>
-      <div className="avatar-tabs" role="tablist" aria-label={t("头像来源")}>
-        <button type="button" role="tab" aria-selected={tab === "pet"} className={tab === "pet" ? "on" : undefined} onClick={() => setTab("pet")}>
-          {t("内置造型")}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "image"} className={tab === "image" ? "on" : undefined} onClick={() => setTab("image")}>
-          {t("上传图片")}
-        </button>
-      </div>
-      {tab === "pet" ? (
+      <AvatarModeTabs mode={tab} onChange={setTab} />
+      {tab === "sprite" ? (
         <>
           <PanelSaveStatus message={feedback.message} />
           <PetPicker sprite={sprite} onChange={pick} />

@@ -1,6 +1,7 @@
 // 档案里的「上传图片」头像编辑器：选图、本地预览、带进度的上传、切回内置造型。
 // 图片只在本机预览（Object URL），离开或重选就释放；上传走同源 XHR，可取消。
-import { useCallback, useEffect, useRef, useState } from "react";
+// 新建助手弹窗也用这里的 Tab、选图和预览：那时助手还没有 id，只挑文件，创建成功后再上传。
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AVATAR_INPUT_ACCEPT,
   AVATAR_MAX_EDGE,
@@ -19,6 +20,99 @@ const ACCEPTED = AVATAR_INPUT_ACCEPT.split(",");
 
 function sizeText(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MiB` : `${Math.round(bytes / 1024)} KiB`;
+}
+
+export type AvatarMode = "sprite" | "image";
+export type PickedAvatarImage = { file: File; url: string };
+
+/** 换头像的两个入口：内置造型 / 上传图片。档案面板和新建助手弹窗共用。 */
+export function AvatarModeTabs({ mode, onChange }: { mode: AvatarMode; onChange: (mode: AvatarMode) => void }) {
+  return (
+    <div className="avatar-tabs" role="tablist" aria-label={t("头像来源")}>
+      <button type="button" role="tab" aria-selected={mode === "sprite"} className={mode === "sprite" ? "on" : undefined} onClick={() => onChange("sprite")}>
+        {t("内置造型")}
+      </button>
+      <button type="button" role="tab" aria-selected={mode === "image"} className={mode === "image" ? "on" : undefined} onClick={() => onChange("image")}>
+        {t("上传图片")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 选图 + 本地预览。只挑文件和做提前校验，不上传：档案面板点保存时才传，
+ * 新建助手弹窗要等创建成功拿到 id 才传。
+ */
+export function usePickedAvatarImage() {
+  const [picked, setPicked] = useState<PickedAvatarImage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const objectUrl = useRef<string | null>(null);
+
+  const release = () => {
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    objectUrl.current = null;
+  };
+  // 离开面板或换助手：释放预览
+  useEffect(() => () => release(), []);
+
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    // 空 MIME 的不拦，交给服务端按真实字节判定
+    if (file.type && !ACCEPTED.includes(file.type)) {
+      setError(t("只支持 PNG、JPEG、WebP 图片。"));
+      return;
+    }
+    if (file.size > AVATAR_MAX_INPUT_BYTES) {
+      setError(t("图片太大了，最多 {size}。", { size: sizeText(AVATAR_MAX_INPUT_BYTES) }));
+      return;
+    }
+    release();
+    const url = URL.createObjectURL(file);
+    objectUrl.current = url;
+    setPicked({ file, url });
+  };
+
+  const clear = () => {
+    release();
+    setPicked(null);
+    setError(null);
+  };
+
+  return { picked, error, pick, clear };
+}
+
+/** 选文件按钮 + 圆形预览；保存/取消这类按钮由调用方放在 children 里。 */
+export function AvatarImageInput({ picked, onPick, disabled, children }: {
+  picked: PickedAvatarImage | null;
+  onPick: (file: File | undefined) => void;
+  disabled?: boolean;
+  children?: ReactNode;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      {picked ? <img className="avatar-image-preview" src={picked.url} alt={t("头像预览")} /> : null}
+      <input
+        ref={input}
+        className="sr-only"
+        type="file"
+        accept={AVATAR_INPUT_ACCEPT}
+        aria-label={t("选择图片文件")}
+        onChange={(event) => {
+          onPick(event.target.files?.[0]);
+          // 清空，选同一张还能再触发 onChange
+          event.target.value = "";
+        }}
+      />
+      <div className="avatar-image-actions">
+        <button type="button" className="hob-btn" disabled={disabled} onClick={() => input.current?.click()}>
+          {picked ? t("重新选择") : t("选择图片文件")}
+        </button>
+        {children}
+      </div>
+    </>
+  );
 }
 
 export function AssistantAvatarImageEditor({ assistant, onPreview }: {

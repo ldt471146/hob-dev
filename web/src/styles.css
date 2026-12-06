@@ -4013,6 +4013,23 @@ html:lang(en) .screen .v {
 .avatar-upload-progress span { display: block; height: 100%; background: var(--accent); transition: width 120ms linear; }
 .avatar-upload-id { color: var(--text3); font-size: 11px; text-align: center; margin: 0; word-break: break-all; }
 .avatar-upload-id code { font-size: 10px; }
+/* 新建助手弹窗里的上传图片：圆形预览 + 进度 + 说明（档案面板用上面那套 avatar-upload） */
+.avatar-image { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 12px; }
+.avatar-image-preview {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
+.avatar-image-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.avatar-progress { width: 200px; height: 4px; border-radius: 999px; background: var(--field); overflow: hidden; }
+.avatar-progress > span { display: block; height: 100%; background: var(--accent); transition: width var(--t-fast) linear; }
+.avatar-image-note { color: var(--text3); font-size: 12px; text-align: center; max-width: 280px; }
+.avatar-image-error { color: var(--danger); font-size: 12px; text-align: center; max-width: 280px; }
 /* 一行六个，最后一行不满也居中 */
 .sprite-pick {
   display: flex;

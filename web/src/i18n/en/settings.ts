@@ -29,6 +29,10 @@ export const settingsEn: Record<string, TranslationEntry> = {
   "保存图片头像": "Save image avatar", "重新选择": "Choose another", "还没上传图片": "No image uploaded yet",
    "当前头像": "Current avatar", "选择图片文件": "Choose an image file",
   "上传进度": "Upload progress", "图片编号": "Image ID", "头像预览": "Avatar preview",
+  // 新建助手时先建助手再传图
+  "正在上传头像…": "Uploading avatar…", "正在上传头像… {percent}%": "Uploading avatar… {percent}%", "已创建": "Created",
+  "创建后会上传这张图片；上传失败不影响助手创建。": "This image is uploaded after the assistant is created; if the upload fails, the assistant is still created.",
+  "助手已创建，头像上传失败：{error}，可稍后在助手档案里重新上传": "The assistant was created, but the avatar upload failed: {error}. You can upload it again later from the assistant's profile.",
   "头像图片只能通过上传接口修改。": "Avatar images can only be changed through the upload endpoint.",
   "图片头像要在助手建好之后从档案上传。": "Upload the image avatar from the assistant's profile after creating it.",
   "头像已经被改过了，请刷新后再试。": "The avatar was changed elsewhere. Refresh and try again.",
