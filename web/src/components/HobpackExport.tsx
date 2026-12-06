@@ -167,7 +167,7 @@ export function HobpackExportDialog() {
           <SummaryRows preview={phase.preview} />
           <HobpackIssues issues={phase.preview.issues} compact exportMode={!phase.preview.blocked} />
           {phase.stage === "saved" ? (
-            <div className="hobpack-note">{t("换一台 Hob，在市场页的「助手与群」里选这个文件就能导入；导入后默认停用，等你确认才启用。")}</div>
+            <div className="hobpack-note">{t("换一台 Hob，在市场页的「助手与群」里选这个文件就能导入；技能一律停用、助手的能力默认关闭，等你确认再打开。")}</div>
           ) : null}
         </>
       )}

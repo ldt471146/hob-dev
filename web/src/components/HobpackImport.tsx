@@ -317,7 +317,7 @@ export function HobpackImport() {
         </ul>
         <div className="hobpack-warn">
           <Icon name="lock" size={15} />
-          <span>{t("导入的东西都是停用状态：助手不能接收消息，技能不在技能列表里。确认过内容后再启用。")}</span>
+          <span>{t("技能都在隔离区、处于停用状态，技能列表里看不到；助手的三项能力是关的。确认过内容后再启用。")}</span>
         </div>
         <div className="plugin-actions">
           <button className="hob-btn hob-btn-primary" onClick={goView}>{t("去查看")}</button>
@@ -376,7 +376,7 @@ export function HobpackImport() {
           />
         </div>
         {error ? <div className="badline" role="alert">{error}</div> : null}
-        <div className="hobpack-note">{t("导入后一律停用：助手待激活、技能进隔离区，不会自动运行任何脚本。")}</div>
+        <div className="hobpack-note">{t("导入后一律停用：技能进隔离区，助手的能力默认关闭，不会自动运行任何脚本。")}</div>
         <div className="hobpack-note">{t("要导出：助手或群的「⋯」菜单里点「导出为 .hobpack」。")}</div>
       </div>
     );
@@ -411,7 +411,7 @@ export function HobpackImport() {
         <Icon name="lock" size={16} />
         <div>
           <div className="hobpack-warn-title">{t("导入后默认停用")}</div>
-          <div>{t("助手以「待激活」状态创建：不能接收消息，不参与自动选人。技能放进隔离区、不写技能索引，技能列表里看不到。任何脚本都不会自动运行。")}</div>
+          <div>{t("技能放进隔离区、不写技能索引，技能列表里看不到，也不会自动运行任何脚本；助手建出来时「执行 / 写文件 / 生成图片」三项能力都是关的，要用再自己打开。")}</div>
         </div>
       </div>
 

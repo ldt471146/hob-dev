@@ -4,7 +4,7 @@ export const hobpackEn = {
   "助手与群": "Assistants & groups",
   "导入别人分享的助手或群；自己的一键导出成 .hobpack。": "Import an assistant or group someone shared, or export yours as a .hobpack in one click.",
   "要导出：助手或群的「⋯」菜单里点「导出为 .hobpack」。": "To export: open the ⋯ menu on an assistant or group and choose “Export as .hobpack”.",
-  "导入后一律停用：助手待激活、技能进隔离区，不会自动运行任何脚本。": "Everything is disabled after import: assistants wait for activation, skills go to quarantine, and no script ever runs on its own.",
+  "导入后一律停用：技能进隔离区，助手的能力默认关闭，不会自动运行任何脚本。": "Everything starts disabled: skills go to quarantine, assistants get no abilities, and no script ever runs on its own.",
 
   // 导出
   "导出为 .hobpack": "Export as .hobpack",
@@ -17,8 +17,8 @@ export const hobpackEn = {
     "These came up in the secret scan. Export only if you are fine with it — whoever gets the file sees everything inside.",
   "这个包生成不出来：先按下面的提示处理，再重新导出。":
     "This package cannot be produced yet: deal with the notes below, then export again.",
-  "换一台 Hob，在市场页的「助手与群」里选这个文件就能导入；导入后默认停用，等你确认才启用。":
-    "On another Hob, open “Assistants & groups” in the market and pick this file to import it. Everything starts disabled until you confirm.",
+  "换一台 Hob，在市场页的「助手与群」里选这个文件就能导入；技能一律停用、助手的能力默认关闭，等你确认再打开。":
+    "On another Hob, open “Assistants & groups” in the market and pick this file to import it. Skills start disabled and assistants get no abilities until you turn them on.",
   "作者": "Author",
   "版本": "Version",
   "体积": "Size",
@@ -72,8 +72,8 @@ export const hobpackEn = {
   "导入后默认停用": "Disabled after import",
   "这个包你在 {time} 导入过；再导入会再建一份（同名助手会自动加编号）。":
     "You imported this package before ({time}); importing again creates another copy (same-name assistants get a number).",
-  "助手以「待激活」状态创建：不能接收消息，不参与自动选人。技能放进隔离区、不写技能索引，技能列表里看不到。任何脚本都不会自动运行。":
-    "Assistants are created as “waiting for activation”: they cannot receive messages or be picked automatically. Skills go to quarantine and are not added to the skill index, so they stay out of the skill list. No script runs on its own.",
+  "技能放进隔离区、不写技能索引，技能列表里看不到，也不会自动运行任何脚本；助手建出来时「执行 / 写文件 / 生成图片」三项能力都是关的，要用再自己打开。":
+    "Skills go to quarantine, are not added to the skill index, stay out of the skill list, and never run on their own. Assistants are created with the run, write, and image abilities all off; turn them on yourself when you need them.",
   "将创建": "Will create",
   "导入方式": "Import as",
   "另存为副本": "Save as copy",
@@ -118,8 +118,8 @@ export const hobpackEn = {
   "空话题「{name}」": "Empty topic “{name}”",
   "技能「{name}」放进隔离区：{n} 个文件，停用": "Skill “{name}” is in quarantine: {n} files, disabled",
   "技能「{name}」跳过了": "Skill “{name}” was skipped",
-  "导入的东西都是停用状态：助手不能接收消息，技能不在技能列表里。确认过内容后再启用。":
-    "Everything imported is disabled: assistants cannot receive messages and skills are not in the skill list. Enable them after you review the contents.",
+  "技能都在隔离区、处于停用状态，技能列表里看不到；助手的三项能力是关的。确认过内容后再启用。":
+    "The skills sit in quarantine, disabled and out of the skill list, and the assistants have all three abilities off. Enable them after you review the contents.",
   "去查看": "Open it",
   "再导入一个": "Import another",
 
