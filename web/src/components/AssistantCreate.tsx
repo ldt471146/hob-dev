@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { assistantAbilities, assistantNameError } from "../../../shared/assistant-create.ts";
 import { t } from "../../../shared/i18n.ts";
 import { distinctPetSprite } from "../../../shared/pet.ts";
 import { Avatar } from "../sprites.tsx";
-import { createAssistant, newAssistant, useApp } from "../store.ts";
+import { createAssistantWithAvatar, newAssistant, useApp } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { PetPicker } from "./PetPicker.tsx";
+import { AvatarImageInput, AvatarModeTabs, usePickedAvatarImage, type AvatarMode } from "./AssistantAvatarPicker.tsx";
 import { DirectoryField } from "./DirectoryField.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 
@@ -13,16 +14,25 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
   const { assistants } = useApp();
   const [sprite, setSprite] = useState(() => distinctPetSprite(undefined, assistants.map((assistant) => assistant.sprite)));
   const [picking, setPicking] = useState(false);
+  // 头像来源：内置造型，或先记住本地选的图片、创建成功后再上传
+  const [avatarMode, setAvatarMode] = useState<AvatarMode>("sprite");
+  const { picked, error: pickError, pick, clear } = usePickedAvatarImage();
+  const [avatarPhase, setAvatarPhase] = useState<"idle" | "creating" | "uploading">("idle");
+  const [avatarPercent, setAvatarPercent] = useState(0);
   const [cwd, setCwd] = useState("");
   const [more, setMore] = useState(false);
   const [abilities, setAbilities] = useState(() => assistantAbilities(undefined));
   const [topics, setTopics] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 助手已经建好（只是头像没传上去）：不能因为再点一次「创建」又多建一个
+  const [created, setCreated] = useState(false);
+  // busy 是异步 state，连点两下可能都在同一帧里进来，用 ref 挡住重复提交
+  const submitting = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (submitting.current || created) return;
 
     const data = new FormData(event.currentTarget);
     const field = (key: string) => String(data.get(key) ?? "").trim();
@@ -33,9 +43,14 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
       return;
     }
 
+    // 以提交这一刻的选择为准：图片 Tab 且选了文件才上传，切回内置造型就不传
+    const file = avatarMode === "image" ? picked?.file ?? null : null;
     setError(null);
+    submitting.current = true;
     setBusy(true);
-    const failure = await createAssistant({
+    setAvatarPercent(0);
+    setAvatarPhase(file ? "creating" : "idle");
+    const outcome = await createAssistantWithAvatar({
       name,
       sprite,
       duty: field("duty"),
@@ -44,10 +59,24 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
       cwd: field("cwd"),
       abilities,
       ...(topics ? { topics } : {}),
+    }, file, {
+      // 助手已经建好，接下来是传图：这里切到「正在上传头像…」
+      onCreated: () => { if (file) setAvatarPhase("uploading"); },
+      onProgress: (loaded, total) => setAvatarPercent(total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0),
     });
-    if (failure) {
-      setError(failure);
+    setAvatarPhase("idle");
+    if ("error" in outcome) {
+      setError(outcome.error);
+      submitting.current = false;
       setBusy(false);
+      return;
+    }
+    if (outcome.avatarError) {
+      // 助手已经建好，不回滚；提示原因并让用户稍后去档案里重传
+      setCreated(true);
+      submitting.current = false;
+      setBusy(false);
+      setError(t("助手已创建，头像上传失败：{error}，可稍后在助手档案里重新上传", { error: outcome.avatarError }));
       return;
     }
     onClose();
@@ -72,7 +101,7 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="hob-btn assistant-create-chat"
-            disabled={busy}
+            disabled={busy || created}
             onClick={() => {
               onClose();
               newAssistant();
@@ -83,20 +112,47 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
           <button type="button" className="hob-btn" disabled={busy} onClick={onClose}>
             {t("取消")}
           </button>
-          <button type="submit" className="hob-btn hob-btn-primary" disabled={busy}>
-            {busy ? t("正在创建…") : t("创建")}
+          <button type="submit" className="hob-btn hob-btn-primary" disabled={busy || created}>
+            {busy ? (avatarPhase === "uploading" ? t("正在上传头像…") : t("正在创建…")) : created ? t("已创建") : t("创建")}
           </button>
         </>
       }
     >
       <div className="assistant-create-body">
         <div className="assistant-create-pet">
-          <Avatar sprite={sprite} size={76} free live interactive follow morphBounce />
-          <PetPicker sprite={sprite} onChange={setSprite} expanded={picking} toggle={
-            <button type="button" className="hob-btn" aria-expanded={picking} onClick={() => setPicking(!picking)}>
-              {picking ? t("收起") : t("换造型")}
-            </button>
-          } />
+          {avatarMode === "image" && picked ? (
+            <img className="avatar-image-preview" style={{ width: 76, height: 76 }} src={picked.url} alt={t("头像预览")} />
+          ) : (
+            <Avatar sprite={sprite} size={76} free live interactive follow morphBounce />
+          )}
+          <AvatarModeTabs mode={avatarMode} onChange={setAvatarMode} />
+          {avatarMode === "sprite" ? (
+            <PetPicker sprite={sprite} onChange={setSprite} expanded={picking} toggle={
+              <button type="button" className="hob-btn" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+                {picking ? t("收起") : t("换造型")}
+              </button>
+            } />
+          ) : (
+            <div className="avatar-image">
+              <AvatarImageInput picked={picked} onPick={pick} disabled={busy}>
+                {picked ? (
+                  <button type="button" className="hob-btn" disabled={busy} onClick={clear}>
+                    {t("取消")}
+                  </button>
+                ) : null}
+              </AvatarImageInput>
+              {pickError ? <div className="avatar-image-error" role="alert">{pickError}</div> : null}
+              {avatarPhase === "uploading" ? (
+                <>
+                  <div className="avatar-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={avatarPercent} aria-label={t("上传进度")}>
+                    <span style={{ width: `${avatarPercent}%` }} />
+                  </div>
+                  <div className="avatar-image-note" role="status">{t("正在上传头像… {percent}%", { percent: avatarPercent })}</div>
+                </>
+              ) : null}
+              <div className="avatar-image-note">{t("创建后会上传这张图片；上传失败不影响助手创建。")}</div>
+            </div>
+          )}
         </div>
 
         <label className="gcreate-field">

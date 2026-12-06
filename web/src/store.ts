@@ -3700,7 +3700,8 @@ export async function uploadAssistantAvatar(
   } catch (e) {
     const conflict = e instanceof ApiError && e.status === 409;
     if (conflict) void loadProfile(id);
-    return { error: t("上传失败：{error}", { error: errText(e) }), conflict };
+    // 只给原因，前缀由各处界面自己拼（档案面板是「上传失败」，新建助手是「助手已创建…」）
+    return { error: errText(e), conflict };
   }
 }
 
@@ -4055,16 +4056,41 @@ export function focusComposer() {
   set({ nonce: state.nonce + 1, mobile: "chat", sheet: false });
 }
 
+type CreateAssistantBody = Parameters<HobApi["createAssistant"]>[0];
+
 /** 手动创建后立即打开新助手。实时事件与接口响应共用同一条助手记录。 */
-export async function createAssistant(body: Parameters<HobApi["createAssistant"]>[0]): Promise<string | null> {
+async function createAssistantRecord(body: CreateAssistantBody): Promise<{ assistant: AssistantSummary } | { error: string }> {
   try {
     const { assistant } = await api.createAssistant(body);
     set(s => ({ assistants: upsert(s.assistants, assistant) }));
     await select(assistant.id);
-    return null;
+    return { assistant };
   } catch (error) {
-    return errText(error);
+    return { error: errText(error) };
   }
+}
+
+export async function createAssistant(body: CreateAssistantBody): Promise<string | null> {
+  const created = await createAssistantRecord(body);
+  return "error" in created ? created.error : null;
+}
+
+/**
+ * 新建助手，创建成功后立刻上传选好的头像图片（新建助手的头像版本从 0 开始）。
+ * 助手已经建好时上传失败不回滚创建：返回 avatarError 让界面提示「可稍后在档案里重新上传」。
+ */
+export async function createAssistantWithAvatar(
+  body: CreateAssistantBody,
+  file?: File | null,
+  options?: { onCreated?: (assistant: AssistantSummary) => void; onProgress?: (loaded: number, total: number) => void; onSent?: () => void; signal?: AbortSignal },
+): Promise<{ error: string } | { assistant: AssistantSummary; avatarError: string | null }> {
+  const created = await createAssistantRecord(body);
+  if ("error" in created) return created;
+  options?.onCreated?.(created.assistant);
+  if (!file) return { assistant: created.assistant, avatarError: null };
+  const { error } = await uploadAssistantAvatar(created.assistant.id, file, options);
+  const assistant = state.assistants.find(a => a.id === created.assistant.id) ?? created.assistant;
+  return { assistant, avatarError: error };
 }
 
 export function setAssistantCreateOpen(assistantCreateOpen: boolean) {

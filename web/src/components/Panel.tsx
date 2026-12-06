@@ -23,7 +23,7 @@ import { PluginIcon } from "./PluginIcon.tsx";
 import { fitThinking, rosterOptions } from "../model-list.ts";
 import { deriveChatMood, useJustFinished, useTypingPulse } from "../pet/pet-mood.ts";
 import { AssistantAvatar } from "../sprites.tsx";
-import { AvatarImagePicker } from "./AssistantAvatarPicker.tsx";
+import { AvatarImagePicker, AvatarModeTabs } from "./AssistantAvatarPicker.tsx";
 import { avatarImageOf } from "../avatar-image.ts";
 import { useLeave } from "../motion.ts";
 import { useDesktopScreens } from "../desktop-screens.ts";
@@ -1682,26 +1682,7 @@ function AssistantSettings() {
         <div className="avatar-hint">{picking ? (avatarMode === "sprite" ? t("点按或拖动试玩果冻手感") : t("保存后所有地方都会换成这张图片")) : t("点击头像更换")}</div>
         {picking ? (
           <>
-            <div className="avatar-tabs" role="tablist" aria-label={t("更换头像")}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={avatarMode === "sprite"}
-                className={`avatar-tab${avatarMode === "sprite" ? " on" : ""}`}
-                onClick={() => setAvatarMode("sprite")}
-              >
-                {t("内置造型")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={avatarMode === "image"}
-                className={`avatar-tab${avatarMode === "image" ? " on" : ""}`}
-                onClick={() => setAvatarMode("image")}
-              >
-                {t("上传图片")}
-              </button>
-            </div>
+            <AvatarModeTabs mode={avatarMode} onChange={setAvatarMode} />
             {avatarMode === "sprite" ? (
               <SpritePicker
                 aid={aid}

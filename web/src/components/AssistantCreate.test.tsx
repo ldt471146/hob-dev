@@ -9,6 +9,7 @@ import { NewAssistantDialog } from "./AssistantCreate.tsx";
 vi.mock("../store.ts", () => ({
   useApp: () => ({ assistants: [] }),
   createAssistant: vi.fn(),
+  createAssistantWithAvatar: vi.fn(),
   newAssistant: vi.fn(),
 }));
 vi.mock("react-dom", async (load) => ({ ...await load<typeof import("react-dom")>(), createPortal: (node: unknown) => node }));
@@ -28,7 +29,7 @@ describe("手动新建助手", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("pet-grid");
     expect(html).toContain("--av-size:76px");
-    for (const label of ["找 Hob 聊着建", "详细职责", "补充提示词", "工作目录（可选）", "多话题模式", "执行命令", "修改文件", "图像生成"]) {
+    for (const label of ["找 Hob 聊着建", "详细职责", "补充提示词", "工作目录（可选）", "多话题模式", "执行命令", "修改文件", "图像生成", "内置造型", "上传图片"]) {
       expect(html).toContain(label);
     }
     expect(html).toContain('type="submit"');
