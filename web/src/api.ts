@@ -7,6 +7,8 @@ import type {
   AboutInfo,
   AnswerApprovalBody,
   Assistant,
+  AssistantAvatarSaved,
+  AssistantAvatarSpriteBody,
   AssistantSummary,
   AssistantTopicSummary,
   CreateAssistantBody,
@@ -80,6 +82,7 @@ import type {
 import type { KnowledgeCollection, KnowledgeEntry, KnowledgeGroup, KnowledgeOrigin, KnowledgePage, KnowledgeEntryView } from "../../shared/knowledge.ts";
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
+import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
 import type { SearchSettings, SearchView } from "../../shared/search.ts";
 import type { PluginCatalogView, PluginLoginsView, PluginPatch, PluginToolLoginPollResult, PluginToolLoginStartResult, PluginToolLoginStatus, PluginView, PluginsView } from "../../shared/types.ts";
 
@@ -117,6 +120,39 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 function json(body: unknown, method = "POST", headers?: Record<string, string>): RequestInit {
   return { method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) };
+}
+
+/**
+ * 带上传进度的表单 POST（XHR 才有 upload.onprogress；fetch 看不到上传进度）。
+ * 中止、断线、非 2xx 都转成 ApiError，和 req() 的错误处理一致。
+ */
+function upload<T>(path: string, form: FormData, headers: Record<string, string>, options: { onProgress?: (percent: number) => void; signal?: AbortSignal }): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    xhr.withCredentials = true;
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) options.onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+    };
+    xhr.onload = () => {
+      let body: { error?: string } | undefined;
+      try { body = JSON.parse(xhr.responseText) as { error?: string }; } catch { body = undefined; }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        options.onProgress?.(100);
+        resolve(body as T);
+        return;
+      }
+      reject(new ApiError(xhr.status, body?.error ?? `${xhr.status} ${xhr.statusText}`));
+    };
+    xhr.onerror = () => reject(new ApiError(0, t("无法连接 Hob：{error}", { error: "network" })));
+    xhr.onabort = () => reject(new ApiError(0, t("已取消上传")));
+    if (options.signal) {
+      if (options.signal.aborted) { xhr.abort(); return; }
+      options.signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    }
+    xhr.send(form);
+  });
 }
 
 function messageRequest(body: SendMessageBody): RequestInit {
@@ -290,6 +326,15 @@ export interface HobApi {
   deleteAssistantTopicRule(assistantId: string, topicId: string, ruleId: string): Promise<void>;
   resetAssistantTopicRule(assistantId: string, topicId: string, ruleId: string): Promise<void>;
   patchAssistant(assistantId: string, patch: Partial<Assistant> & { rule?: { id?: string; text: string } }): Promise<{ rule?: Rule } | void>;
+  /** 上传图片头像：XHR 带进度，可中止；成功后返回新的助手摘要 */
+  uploadAssistantAvatar(
+    assistantId: string,
+    file: File,
+    expectedRevision: number,
+    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
+  ): Promise<AssistantAvatarSaved>;
+  /** 切回内置果冻造型（图片文件保留在盘上） */
+  setAssistantAvatarSprite(assistantId: string, body: AssistantAvatarSpriteBody): Promise<AssistantAvatarSaved>;
   archiveAssistant(assistantId: string): Promise<void>;
   deleteRule(assistantId: string, ruleId: string): Promise<void>;
   retryDelegation(id: string): Promise<void>;
@@ -589,6 +634,23 @@ export const realApi: HobApi = {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
+    }),
+  uploadAssistantAvatar: (assistantId, file, expectedRevision, options = {}) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("expectedRevision", String(expectedRevision));
+    return upload<AssistantAvatarSaved>(
+      `/api/assistants/${encodeURIComponent(assistantId)}/avatar`,
+      form,
+      { [AVATAR_WRITE_HEADER]: AVATAR_WRITE_HEADER_VALUE },
+      options,
+    );
+  },
+  setAssistantAvatarSprite: (assistantId, body) =>
+    req<AssistantAvatarSaved>(`/api/assistants/${encodeURIComponent(assistantId)}/avatar`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", [AVATAR_WRITE_HEADER]: AVATAR_WRITE_HEADER_VALUE },
+      body: JSON.stringify(body),
     }),
   archiveAssistant: (assistantId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/archive`, { method: "POST" }),

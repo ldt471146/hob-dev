@@ -139,7 +139,7 @@ vi.mock("./use-menu.ts", () => {
     },
   };
 });
-vi.mock("../sprites.tsx", () => ({ Avatar: () => <span>头像</span> }));
+vi.mock("../sprites.tsx", () => ({ Avatar: () => <span>头像</span>, AssistantAvatar: () => <span>头像</span> }));
 vi.mock("react-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-dom")>()),
   createPortal: (node: unknown) => node,

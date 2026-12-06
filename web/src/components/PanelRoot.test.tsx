@@ -23,7 +23,7 @@ vi.mock("../store.ts", () => ({ useApp: () => data,
 vi.mock("../desktop-screens.ts", () => ({ useDesktopScreens: () => data.desktop }));
 vi.mock("./PanelHead.tsx", () => ({ PanelHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>, CollapsePanelButton: () => <button title="收起右栏" /> }));
 vi.mock("./use-menu.ts", () => ({ useMenu: () => ({ menu: null }) }));
-vi.mock("../sprites.tsx", () => ({ Avatar: () => <span>头像</span> }));
+vi.mock("../sprites.tsx", () => ({ Avatar: () => <span>头像</span>, AssistantAvatar: () => <span>头像</span> }));
 import { Panel } from "./Panel.tsx";
 const job = (status: Job["status"]): Job => ({ id: "j", assistantId: "hob", title: "示例任务", instruction: "", status, createdAt: "2026-01-01T00:00:00Z", endedAt: status === "done" ? "2026-01-01T01:00:00Z" : undefined, stats: { reads: 0, commands: 0, edits: 0 }, activity: [] });
 

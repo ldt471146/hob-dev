@@ -7,6 +7,8 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 import { readFile } from "node:fs/promises";
 import { IMAGE_TYPES } from "../../shared/media.ts";
 import { checkSensitivePath, lookupFile, isInPagesDir, OUTSIDE_HOB } from "./files.ts";
+import { isAvatarId } from "../../shared/assistant-avatar.ts";
+import { applyAvatarImage, clearAvatarImage } from "./assistant-avatars.ts";
 import { resolveMovedPath } from "./layout.ts";
 import { assistantFilesDir, assistantTopicDir, assistantWorkDir } from "./config.ts";
 import {
@@ -1060,7 +1062,7 @@ export function buildRouterTools(
     {
       name: "set_avatar",
       label: "更换头像",
-      description: "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      description: "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       parameters: Type.Object({
         sprite: Type.Optional(
           Type.String({
@@ -1072,6 +1074,11 @@ export function buildRouterTools(
             description: `可选：颜色，${PET_COLOR_IDS.map((id) => `${id}=${PET_COLORS[id].name}`).join(" | ")} 或 #rrggbb 十六进制色；不填则沿用 sprite 里的颜色或该造型的默认色`,
           }),
         ),
+        avatarImageId: Type.Optional(
+          Type.String({
+            description: "可选：这个助手已经上传过的图片 id（64 位小写十六进制，档案的头像面板里能看到）。和 sprite、color 互斥；用户要先在档案里上传图片。",
+          }),
+        ),
         assistant: Type.Optional(Type.String({ description: "仅主助手：要更换头像的助手 id；不填是自己" })),
       }),
       execute: async (_id, params: any) => {
@@ -1080,6 +1087,20 @@ export function buildRouterTools(
         if (target.id !== assistantId && !assistant().primary) return fail("只有主助手能给其他助手更换头像。");
         const rawSprite = typeof params.sprite === "string" && params.sprite.trim() ? params.sprite.trim() : undefined;
         const rawColor = typeof params.color === "string" && params.color.trim() ? params.color.trim() : undefined;
+        const rawImageId = typeof params.avatarImageId === "string" && params.avatarImageId.trim() ? params.avatarImageId.trim() : undefined;
+        if (rawImageId) {
+          if (rawSprite || rawColor) return fail("avatarImageId 和 sprite、color 不能一起用：要图片就只给 avatarImageId，要果冻就只给 sprite/color。");
+          if (!isAvatarId(rawImageId)) return fail(`avatarImageId 要是 64 位小写十六进制（档案头像面板里的图片编号），收到「${rawImageId}」。`);
+          // 只认这个助手自己上传过的图片：跨助手、未知 id、被删的文件都当找不到
+          const result = applyAvatarImage(runtime, target.id, rawImageId);
+          if (result.status !== 200) {
+            const message = (result.body as { error?: string }).error ?? "换头像失败。";
+            return fail(message.includes("图片") ? `${message}（要用户先在「${target.name}」的档案里上传图片）` : message);
+          }
+          const updated = store.assistant(target.id);
+          await note("info", t("已更换头像 · {assistant} · 自定义图片", { assistant: target.name }));
+          return ok(`已换成「${target.name}」上传的图片头像。备用果冻造型还是 ${updated?.sprite ?? target.sprite}，要切回去就说一声。`);
+        }
         if (!rawSprite && !rawColor) {
           return fail(`请至少提供 sprite（${PET_SHAPE_IDS.join(" ")} 之一）或 color（${PET_COLOR_IDS.join(" ")} 或 #rrggbb）。`);
         }
@@ -1095,10 +1116,16 @@ export function buildRouterTools(
         const shape = parsed?.shape ?? current.shape;
         const finalColor = normalizedColor ?? parsed?.color ?? current.color;
         const sprite = petSpriteId(shape, finalColor);
-        const next = { ...target, sprite };
-        if ("prop" in next) delete (next as { prop?: unknown }).prop;
-        store.saveAssistant(next);
-        bus.emit({ type: "assistant", assistant: runtime.router.summary(next) });
+        // 图片模式下明确换造型或换色 = 切回内置果冻：清掉图片引用，版本加一
+        if (target.avatarImage) {
+          const cleared = clearAvatarImage(runtime, target.id, { sprite });
+          if (cleared.status !== 200) return fail((cleared.body as { error?: string }).error ?? "换头像失败。");
+        } else {
+          const next = { ...target, sprite };
+          if ("prop" in next) delete (next as { prop?: unknown }).prop;
+          store.saveAssistant(next);
+          bus.emit({ type: "assistant", assistant: runtime.router.summary(next) });
+        }
         const colorName = isPetColorId(finalColor) ? PET_COLORS[finalColor].name : finalColor;
         const desc = `${PET_SHAPES[shape].label} · ${colorName}`;
         await note("info", t("已更换头像 · {assistant} · {description}", { assistant: target.name, description: desc }));

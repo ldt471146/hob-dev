@@ -8,6 +8,7 @@ import {
   petSpriteId,
   resolvePet,
 } from "../../shared/pet.ts";
+import { AVATAR_WRITE_HEADER } from "../../shared/assistant-avatar.ts";
 import type { Assistant, Draft } from "../../shared/types.ts";
 import { createFromDraft } from "../src/actions.ts";
 import { createApp } from "../src/http.ts";
@@ -95,8 +96,16 @@ describe("换头像", () => {
       t.hob.runtime.store.saveAssistant({ ...t.hob.runtime.store.assistant("hob")!, sprite: "img:img-old.png" });
       expect((await t.patch({ sprite: "img:img-old.png", name: "小火" })).status).toBe(200);
       expect(t.hob.runtime.store.assistant("hob")).toMatchObject({ name: "小火", sprite: "img:img-old.png" });
-      // 生成头像的接口已经去掉
-      expect((await t.app.request("/api/assistants/hob/avatar", { method: "POST", headers: { cookie: t.cookie } })).status).toBe(404);
+      // 旧版对话生图接口没有回来：这个路径现在是图片上传端点。
+      // 没带写入标记 403；带了标记但没有 multipart 表单是 400（空上传）
+      expect((await t.app.request("/api/assistants/hob/avatar", { method: "POST", headers: { cookie: t.cookie } })).status).toBe(403);
+      const empty = await t.app.request("/api/assistants/hob/avatar", {
+        method: "POST",
+        headers: { cookie: t.cookie, [AVATAR_WRITE_HEADER]: "1" },
+      });
+      expect(empty.status).toBe(400);
+      expect(((await empty.json()) as { code: string }).code).toBe("AVATAR_BAD_REQUEST");
+      expect(t.sprite()).toBe("img:img-old.png");
     } finally {
       t.hob.close();
     }

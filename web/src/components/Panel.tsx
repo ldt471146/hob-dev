@@ -11,7 +11,7 @@ import { useMenu } from "./use-menu.ts";
 import { skillUsage } from "../skill-usage.ts";
 import { skillOriginText } from "../skill-origin.ts";
 import { commandSummary } from "../../../shared/command.ts";
-import type { PluginView, ActivityLine, Assistant, AssistantTopicSummary, EffectiveRule, GroupReplyMode, GroupSummary, ModelInfo, ModelsView, Routine, Rule, ThinkingLevel } from "../../../shared/types.ts";
+import type { PluginView, ActivityLine, Assistant, AssistantSummary, AssistantTopicSummary, EffectiveRule, GroupReplyMode, GroupSummary, ModelInfo, ModelsView, Routine, Rule, ThinkingLevel } from "../../../shared/types.ts";
 import { Icon } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
 import { assistantStatus, followingModel, formatNext, nextRoutine, sidebarJobs } from "../sidebar-data.ts";
@@ -22,13 +22,16 @@ import { PanelRootDetails } from "./PanelRootDetails.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { fitThinking, rosterOptions } from "../model-list.ts";
 import { deriveChatMood, useJustFinished, useTypingPulse } from "../pet/pet-mood.ts";
-import { Avatar } from "../sprites.tsx";
+import { Avatar, AssistantAvatar } from "../sprites.tsx";
+import { avatarImageUrl } from "../../../shared/assistant-avatar.ts";
+import { AssistantAvatarImageEditor } from "./AssistantAvatarPicker.tsx";
 import { useLeave } from "../motion.ts";
 import { useDesktopScreens } from "../desktop-screens.ts";
 import {
   addAssistantTopicRule,
   addRule,
   archiveGroup,
+  useAssistantSprite,
   assistantSessionKey,
   backPanel,
   changeAssistantSkill,
@@ -147,7 +150,7 @@ export const Panel = memo(function Panel({ mobile = false, page }: { mobile?: bo
   const title = panel.kind === "artifact" ? (panel.name ?? t("新建文档")) : panel.kind === "routine" ? s.routines.find((r) => r.id === panel.id)?.name ?? t("定时任务") : kind === "newRoutine" ? t("新建定时任务") : kind === "routines" ? t("定时任务") : kind === "skills" ? t("技能") : kind === "knowledge" ? t("知识库") : kind === "rules" || kind === "topicRules" ? t("规则") : kind === "topicModels" ? t("模型") : kind === "now" ? "" : kind === "groupSettings" ? t("编辑群") : t("编辑助手");
   return (
     <aside className={`panel${focus ? " desktop-focus" : ""}`} ref={scrollRoot}>
-      {!focus ? <PanelHead className="phead" root={kind === "now" && !member} close={false} title={<span className="t">{kind === "now" && !group && !focus && rootScrolled && selectedAssistant ? <span className="sidebar-head-identity"><Avatar sprite={selectedAssistant.sprite} size={24} />{selectedAssistant.name}</span> : title}</span>}>
+      {!focus ? <PanelHead className="phead" root={kind === "now" && !member} close={false} title={<span className="t">{kind === "now" && !group && !focus && rootScrolled && selectedAssistant ? <span className="sidebar-head-identity"><AssistantAvatar assistant={selectedAssistant} size={24} />{selectedAssistant.name}</span> : title}</span>}>
         {kind === "now" && !group && !assistantTopic ? <button className="hob-icon-btn" title={t("编辑助手")} onClick={openAssistantPanel}><Icon name="edit" size={17} /></button> : null}
         {kind === "now" && group ? <button className="hob-icon-btn" title={t("编辑群")} onClick={() => openGroupSettings(group.parentId ?? group.id)}><Icon name="edit" size={17} /></button> : null}
         {kind === "routines" ? <button className="hob-icon-btn" title={t("新建定时任务")} onClick={openNewRoutine}><Icon name="plus" size={17} /></button> : null}
@@ -329,7 +332,7 @@ function GroupPanel({ g, topic, mobile }: { g: GroupSummary; topic?: GroupSummar
                 onClick={() => openMemberPanel(m.id)}
               >
                 <span className="gm-avatar">
-                  <Avatar sprite={m.sprite} size={30} />
+                  <AssistantAvatar assistant={m} size={30} />
                   {count > 0 || speaking ? <i className="gm-dot" aria-hidden="true" /> : null}
                 </span>
                 <span className="gm-info">
@@ -386,7 +389,7 @@ function GroupPanel({ g, topic, mobile }: { g: GroupSummary; topic?: GroupSummar
             </div>
             {s.assistants.filter((a) => !g.members.includes(a.id)).map((a) => (
               <button key={a.id} className="gm-row gm-pick" onClick={() => void change({ members: [...g.members, a.id] }).then((ok) => { if (ok) setAdding(false); })}>
-                <Avatar sprite={a.sprite} size={30} />
+                <AssistantAvatar assistant={a} size={30} />
                 <span><strong>{a.name}</strong><small>{a.duty}</small></span>
                 <em className="gm-pick-add"><Icon name="plus" size={14} />{t("加入")}</em>
               </button>
@@ -471,14 +474,14 @@ function GroupPanel({ g, topic, mobile }: { g: GroupSummary; topic?: GroupSummar
 
 const PANEL_TYPING_LOOK = [-28, 28] as const;
 
-function PanelPet({ aid, sprite, thinking, busy, hasPendingAsk, finished }: {
-  aid: string; sprite: Assistant["sprite"]; thinking: boolean; busy: boolean; hasPendingAsk: boolean;
+function PanelPet({ aid, assistant, thinking, busy, hasPendingAsk, finished }: {
+  aid: string; assistant: Pick<Assistant, "id" | "name" | "sprite" | "avatarImage">; thinking: boolean; busy: boolean; hasPendingAsk: boolean;
   finished: ReturnType<typeof useJustFinished>;
 }) {
   const draftText = useAppSelect(s => !s.gsel && s.sel === aid ? composerDraft(s).text : "");
   const typing = useTypingPulse(draftText);
   const mood = deriveChatMood({ thinking, busy, typing, justFinished: finished.justFinished, hasError: false, hasPendingAsk });
-  return <Avatar sprite={sprite} size={54} free live interactive follow glow={mood !== "idle"} petState={mood}
+  return <AssistantAvatar assistant={assistant} size={54} free live interactive follow glow={mood !== "idle"} petState={mood}
     focusLook={typing ? PANEL_TYPING_LOOK : undefined} action={finished.justFinished ? "bounce" : undefined} actionSeq={finished.seq} />;
 }
 
@@ -615,7 +618,7 @@ function PanelNow({ mobile, focus, deskOnly = false, topic, children }: { mobile
     <div className="group-card sidebar-card">
       {assistant ? (
         <div className="sidebar-identity">
-          <PanelPet aid={aid} sprite={assistant.sprite} thinking={Boolean(topic ? topic.busy : assistant.busy)}
+          <PanelPet aid={aid} assistant={assistant} thinking={Boolean(topic ? topic.busy : assistant.busy)}
             busy={panelBusy} hasPendingAsk={scopedApprovals.some(ap => ap.status === "pending" && ap.assistantId === aid)} finished={finished} />
           <span><strong>{assistant.name}</strong><small>{topic ? topic.name : assistant.duty}</small></span>
           <em className={status !== "空闲" ? "active" : ""}><span key={status}>{t(status)}</span></em>
@@ -641,7 +644,7 @@ function PanelNow({ mobile, focus, deskOnly = false, topic, children }: { mobile
       {Object.values(s.delegations).filter((delegation) => delegation.from === aid && (topic ? delegation.fromTopicId === topic.id : true) && (delegation.status === "running" || delegation.status === "waiting")).map((delegation) => {
         const target = s.assistants.find((assistant) => assistant.id === delegation.to);
         const fromTopic = topicTag(delegation.fromTopicId);
-        return <button className="sidebar-delegation" key={delegation.id} onClick={() => void jumpToDelegation(aid, delegation.id, false)}>{target ? <Avatar sprite={target.sprite} size={22} /> : null}<span>{fromTopic ? `${fromTopic} · ` : ""}{t("交给「{name}」", { name: target?.name ?? delegation.to })}</span><small><StatusTag meta={DELEGATION_STATUS[delegation.status]} /></small> ›</button>;
+        return <button className="sidebar-delegation" key={delegation.id} onClick={() => void jumpToDelegation(aid, delegation.id, false)}>{target ? <AssistantAvatar assistant={target} size={22} /> : null}<span>{fromTopic ? `${fromTopic} · ` : ""}{t("交给「{name}」", { name: target?.name ?? delegation.to })}</span><small><StatusTag meta={DELEGATION_STATUS[delegation.status]} /></small> ›</button>;
       })}
     </div>
     {children?.(desktopRow)}
@@ -936,7 +939,7 @@ function TopicModels({ groupId, assistantId, topicId }: { groupId?: string; assi
           return (
             <div key={m.id}>
               <div className="lbl tm-lbl">
-                <span className="tm-member"><Avatar sprite={m.sprite} size={18} />{m.name}</span>
+                <span className="tm-member"><AssistantAvatar assistant={m} size={18} />{m.name}</span>
                 {isTopicMember ? <button type="button" className="rule-reset" onClick={() => saveMember(m.id, null)}>{t("恢复跟随")}</button> : null}
               </div>
               <Select
@@ -1444,32 +1447,59 @@ function AssistantSkills({ aid }: { aid: string }) {
   </>;
 }
 
-/** 换头像：5×4 图形化果冻宠物造型 + 11 色官方色板 / 自定义颜色 + 6 种果冻动作试玩。 */
+/**
+ * 换头像：内置果冻造型（5×4 图形 + 11 色官方色板 / 自定义颜色 + 6 种动作试玩）或上传图片。
+ * 图片模式下选造型只预览，点「使用内置造型」才提交——避免一边选色一边把图片切掉。
+ */
 function SpritePicker({
   aid,
   sprite,
+  assistant,
   onPreview,
+  onImagePreview,
   onAction,
   onDone,
 }: {
   aid: string;
   sprite: string;
+  assistant: AssistantSummary;
   onPreview: (next: string) => void;
+  onImagePreview: (url: string | null) => void;
   onAction: (action: PetActionId) => void;
   onDone: () => void;
 }) {
   const feedback = useAssistantSave(aid);
+  const [tab, setTab] = useState<"pet" | "image">("pet");
+  const [spriteMessage, setSpriteMessage] = useSaveMessage();
+  const [spriteBusy, setSpriteBusy] = useState(false);
   const colorTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(colorTimer.current), []);
+  // 进图片页就清掉还没发的选色保存：图片模式下的造型只是预览
+  useEffect(() => {
+    if (tab === "image") window.clearTimeout(colorTimer.current);
+  }, [tab]);
+  const imageActive = Boolean(assistant.avatarImage);
   const pick = (next: string, debounced = false) => {
     onPreview(next);
     if (next === sprite) return;
     window.clearTimeout(colorTimer.current);
+    if (imageActive) {
+      setSpriteMessage(null);
+      return;
+    }
     if (debounced) {
       colorTimer.current = window.setTimeout(() => { void feedback.save({ sprite: next }); }, 250);
     } else {
       void feedback.save({ sprite: next });
     }
+  };
+  const useSprite = async () => {
+    if (spriteBusy) return;
+    setSpriteBusy(true);
+    setSpriteMessage(null);
+    const error = await useAssistantSprite(aid, { sprite });
+    setSpriteBusy(false);
+    setSpriteMessage(error ?? t("已切回内置造型"));
   };
   const actions: [PetActionId, string][] = [
     ["bounce", t("弹跳")],
@@ -1481,15 +1511,38 @@ function SpritePicker({
   ];
   return (
     <>
-      <PanelSaveStatus message={feedback.message} />
-      <PetPicker sprite={sprite} onChange={pick} />
-      <div className="pet-actions">
-        {actions.map(([act, label]) => (
-          <button key={act} type="button" className="pet-act-pill" onClick={() => onAction(act)}>
-            {label}
-          </button>
-        ))}
+      <div className="avatar-tabs" role="tablist" aria-label={t("头像来源")}>
+        <button type="button" role="tab" aria-selected={tab === "pet"} className={tab === "pet" ? "on" : undefined} onClick={() => setTab("pet")}>
+          {t("内置造型")}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "image"} className={tab === "image" ? "on" : undefined} onClick={() => setTab("image")}>
+          {t("上传图片")}
+        </button>
       </div>
+      {tab === "pet" ? (
+        <>
+          <PanelSaveStatus message={feedback.message} />
+          <PetPicker sprite={sprite} onChange={pick} />
+          {imageActive ? (
+            <div className="sprite-colors-foot">
+              <SaveMessage message={spriteMessage} />
+              <button type="button" className="hob-btn hob-btn-primary" disabled={spriteBusy} onClick={() => void useSprite()}>
+                {spriteBusy ? t("正在保存…") : t("使用内置造型")}
+              </button>
+            </div>
+          ) : (
+            <div className="pet-actions">
+              {actions.map(([act, label]) => (
+                <button key={act} type="button" className="pet-act-pill" onClick={() => onAction(act)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <AssistantAvatarImageEditor assistant={assistant} onPreview={onImagePreview} />
+      )}
       <div className="sprite-colors-foot">
         <button type="button" className="hob-btn" onClick={onDone}>
           {t("完成")}
@@ -1614,6 +1667,7 @@ function AssistantSettings() {
   const profile = s.profiles[aid];
   const [picking, setPicking] = useState(false);
   const [previewSprite, setPreviewSprite] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [petAct, setPetAct] = useState<{ action: PetActionId; seq: number }>({ action: "bounce", seq: 0 });
   const [archiving, setArchiving] = useState(false);
   const [confirmTopics, setConfirmTopics] = useState(false);
@@ -1622,7 +1676,8 @@ function AssistantSettings() {
   const feedback = useAssistantSave(aid);
   useEffect(() => {
     setPreviewSprite(null);
-  }, [aid, profile?.assistant.sprite]);
+    setPreviewImage(null);
+  }, [aid, profile?.assistant.sprite, profile?.assistant.avatarImage?.id]);
   if (!profile) return <Empty><DelayedText text={t("正在读取档案…")} /></Empty>;
   const a = profile.assistant;
   const shownSprite = previewSprite ?? a.sprite;
@@ -1642,6 +1697,7 @@ function AssistantSettings() {
         <div className="bigav">
           <Avatar
             sprite={shownSprite}
+            image={previewImage ?? (a.avatarImage ? avatarImageUrl(a.id, a.avatarImage.id) : undefined)}
             size={112}
             free
             live
@@ -1660,9 +1716,11 @@ function AssistantSettings() {
           <SpritePicker
             aid={aid}
             sprite={shownSprite}
+            assistant={a}
             onPreview={setPreviewSprite}
+            onImagePreview={setPreviewImage}
             onAction={(action) => setPetAct((prev) => ({ action, seq: prev.seq + 1 }))}
-            onDone={() => setPicking(false)}
+            onDone={() => { setPicking(false); setPreviewImage(null); }}
           />
         ) : null}
 

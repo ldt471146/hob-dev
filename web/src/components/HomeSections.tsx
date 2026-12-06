@@ -9,7 +9,7 @@ import { plainText } from "../../../shared/plain-text.ts";
 import { homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry } from "../home.ts";
 import { assistantStatus } from "../sidebar-data.ts";
 import { Icon } from "../icons.tsx";
-import { Avatar, type AvatarMark } from "../sprites.tsx";
+import { AssistantAvatar, type AvatarMark } from "../sprites.tsx";
 import { rowId, useRows } from "../motion.ts";
 import { assistantSessionKey, closePanelPages, getState, openAssistant, openAssistantTopic, openJob, openJobs, openRoutine, select, selectGroup, setHomeFilter, setHomeOrder, shallow, useAppSelect, type State } from "../store.ts";
 import { cronText, fmtElapsed, fmtList } from "../util.ts";
@@ -100,8 +100,8 @@ export function Pin({
       }}
     >
       {drag ? <Icon name="grip" size={14} className="grip" /> : null}
-      <Avatar
-        sprite={a.sprite}
+      <AssistantAvatar
+        assistant={a}
         size={size}
         live
         interactive
@@ -162,8 +162,8 @@ export function AssistantRow({
         else void openAssistant(a.id);
       }}
     >
-      <Avatar
-        sprite={a.sprite}
+      <AssistantAvatar
+        assistant={a}
         size={size}
         live
         interactive={false}
@@ -184,7 +184,7 @@ export function AssistantRow({
       {allowPin && !a.pinned ? <Icon name="grip" size={14} className="grip" /> : null}
       {toPin.ghost ? createPortal(
         <div className={`pin-ghost${toPin.ghost.over ? " over" : ""}`} style={{ left: toPin.ghost.x, top: toPin.ghost.y }}>
-          <Avatar sprite={a.sprite} size={40} />
+          <AssistantAvatar assistant={a} size={40} />
           <span>{toPin.ghost.over ? t("松手置顶") : a.name}</span>
         </div>,
         document.body,
@@ -305,7 +305,7 @@ function Section({ title, more, children }: { title: string; more?: ReactNode; c
 
 function Face({ owner, size, moving }: { owner: AssistantSummary | undefined; size: number; moving?: boolean }) {
   if (!owner) return <span style={{ width: size, flex: "none" }} />;
-  return <Avatar sprite={owner.sprite} size={size} petState={moving ? "thinking" : undefined} />;
+  return <AssistantAvatar assistant={owner} size={size} petState={moving ? "thinking" : undefined} />;
 }
 
 /** 空的那一组显示提示。 */

@@ -13,6 +13,11 @@ const DENY_ROOT_DIRS = new Set(["system"]);
 const DENY_ROOT_PREFIX = /^backup/i;
 /** 备份文件一律不给（凭据的备份也在里面）。 */
 const DENY_ANY_FILE = /\.bak/i;
+/**
+ * 助手图片头像目录（含归档助手）：只由 /api/assistants/:id/avatar/:imageId.webp 按当前引用给，
+ * 通用下载、缩略图和元数据都挡住，否则旧图片和被替换的图片会被绕过引用检查读出来。
+ */
+const DENY_AVATAR_DIR = /^(?:archive[/\\])?assistants[/\\][^/\\]+[/\\]files[/\\]avatars(?:[/\\]|$)/;
 
 /** 任务工作目录里不对页面开放的：密钥目录、git 内部、.env、私钥。 */
 const DENY_WORK_DIRS = /(^|[/\\])\.(ssh|gnupg|aws|git)([/\\]|$)/;
@@ -43,6 +48,7 @@ export type Lookup = { ok: true; info: FileInfo } | { ok: false; status: 403 | 4
 
 function denied(root: string, path: string): boolean {
   const rel = relative(root, path);
+  if (DENY_AVATAR_DIR.test(rel)) return true;
   const parts = rel.split(sep);
   const top = parts[0] ?? "";
   if (DENY_ROOT_DIRS.has(top) || DENY_ROOT_PREFIX.test(top)) return true;

@@ -15,7 +15,7 @@ import { deriveChatMood, typingLook, useJustFinished, useTypingPulse } from "../
 import { fileIcon } from "../file-icons.ts";
 import { Icon } from "../icons.tsx";
 import { fmtWhen } from "../util.ts";
-import { Avatar } from "../sprites.tsx";
+import { AssistantAvatar } from "../sprites.tsx";
 import { applyMention, filterMembers, groupSuggestionPrefix, isImeCompositionEvent, mentionAt, stepPick } from "../mention.ts";
 import {
   assistantSessionKey,
@@ -111,7 +111,7 @@ function Thinking({ leaving, gap, a, activity }: { leaving: boolean; gap: boolea
       {gap ? <div className="g" /> : null}
       <div className={`hov think${leaving ? " leaving" : ""}`}>
         <div className="activity-line" role="status">
-          <Avatar sprite={a.sprite} size={46} free live interactive={false} glow motion={act?.state === "tool" ? "work" : "think"} />
+          <AssistantAvatar assistant={a} size={46} free live interactive={false} glow motion={act?.state === "tool" ? "work" : "think"} />
           <span className="activity-shimmer">{act?.label ?? t("正在思考…")}</span>
         </div>
       </div>
@@ -457,7 +457,7 @@ function ChatHead({
   });
   const speaker = owner ?? a;
   const face = speaker
-    ? <Avatar sprite={speaker.sprite} size={size} live follow petState={petState}
+    ? <AssistantAvatar assistant={speaker} size={size} live follow petState={petState}
         focusLook={typing ? typingLook(draftText) : undefined} action={finished.justFinished ? "bounce" : undefined} actionSeq={finished.seq} />
     : g ? <GroupCluster g={g} assistants={s.assistants} size={size} /> : null;
   const sub = g && !parent
@@ -547,7 +547,7 @@ function EmptyChat({ a }: { a: AssistantSummary }) {
   const ready = models.roster.length > 0 && models.conversation.ref !== "";
   return (
     <div className="hello">
-      <Avatar sprite={a.sprite} size={108} free live interactive follow ambient motion="home" />
+      <AssistantAvatar assistant={a} size={108} free live interactive follow ambient motion="home" />
       <div className="t">{a.primary ? t("我是{assistant}，你的主助手", { assistant: sendName(a.name, false) }) : t("我是{assistant}", { assistant: sendName(a.name, false) })}</div>
       <div className="d">
         {a.primary
@@ -607,7 +607,7 @@ function GroupQueueTrail({ g }: { g: GroupSummary }) {
             <span className="group-queue-step" key={id}>
               {i > 0 ? <span className="group-queue-arrow" aria-hidden="true">→</span> : null}
               <span className="group-queue-chip">
-                {m ? <Avatar sprite={m.sprite} size={18} /> : null}
+                {m ? <AssistantAvatar assistant={m} size={18} /> : null}
                 <span>{name}</span>
               </span>
             </span>
@@ -638,7 +638,7 @@ function GroupThinking({ g }: { g: GroupSummary }) {
         return (
           <div className="hov think" key={id}>
             <div className="activity-line" role="status">
-              <Avatar sprite={m.sprite} size={40} free live interactive={false} glow motion={act?.state === "tool" ? "work" : "think"} />
+              <AssistantAvatar assistant={m} size={40} free live interactive={false} glow motion={act?.state === "tool" ? "work" : "think"} />
               <span className="activity-shimmer">{text}</span>
             </div>
           </div>
@@ -668,7 +668,7 @@ function NewTopicEmpty({ a }: { a: AssistantSummary }) {
   const draft = s.newTopic ?? { title: "", cwd: "" };
   return (
     <div className="hello new-topic-empty">
-      <Avatar sprite={a.sprite} size={96} free live interactive follow ambient motion="home" />
+      <AssistantAvatar assistant={a} size={96} free live interactive follow ambient motion="home" />
       <div className="t">{t("创建新话题")}</div>
       <div className="new-topic-form">
         <input
@@ -888,7 +888,7 @@ function EmptyTopic({ topic }: { topic: AssistantTopicSummary }) {
   const a = s.assistants.find((x) => x.id === topic.assistantId);
   return (
     <div className="hello">
-      {a ? <Avatar sprite={a.sprite} size={96} free live interactive follow ambient motion="home" /> : null}
+      {a ? <AssistantAvatar assistant={a} size={96} free live interactive follow ambient motion="home" /> : null}
       <div className="t">{topic.name}</div>
       <div className="d">{t("这件事的讨论、提问和进展都放在这个话题里。")}</div>
     </div>
@@ -1212,7 +1212,7 @@ export function Composer({ variant = "desktop", todos, jobs }: { variant?: "desk
               onMouseEnter={() => setPick(i)}
               onClick={() => choose(m)}
             >
-              <Avatar sprite={m.sprite} size={26} />
+              <AssistantAvatar assistant={m} size={26} />
               <strong>{m.name}</strong>
               <small>{m.id === g?.ownerId ? t("群主 · {duty}", { duty: m.duty }) : m.duty}</small>
             </button>

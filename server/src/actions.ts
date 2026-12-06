@@ -18,6 +18,7 @@ import { generateSaveAndFill, newPasswordModeText, passwordCharactersText, NewPa
 import { CWD_IMMUTABLE, PRIMARY_CWD_FORBIDDEN, isWorkspaceCwdChanged, normalizeWorkspaceCwdInput, validateWorkspaceCwd } from "./workspace.ts";
 import { setTopicRule } from "./topic-config.ts";
 import { repairArchivedWorktree } from "./worktree.ts";
+import { avatarRevisionOf } from "../../shared/assistant-avatar.ts";
 
 export interface ActionResult {
   status: number;
@@ -703,6 +704,9 @@ export interface AssistantPatch {
   abilities?: unknown;
   knowledge?: unknown;
   cwd?: unknown;
+  /** 只读：图片头像只能走 /api/assistants/:id/avatar，通用 PATCH 收到就报错 */
+  avatarImage?: unknown;
+  avatarRevision?: unknown;
 }
 
 /**
@@ -713,6 +717,10 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
   const { store, bus, router } = runtime;
   const assistant = store.assistant(id);
   if (!assistant) return { status: 404, body: { error: "助手不存在" } };
+  // 头像图片和它的版本由上传/切换接口维护：通用 PATCH 收到就拒绝，避免两个入口互相覆盖
+  if (body.avatarImage !== undefined || body.avatarRevision !== undefined) {
+    return { status: 400, body: { error: t("头像图片只能通过上传接口修改。"), code: "AVATAR_BAD_REQUEST" } };
+  }
   if (isWorkspaceCwdChanged(body.cwd, assistant.primary ? undefined : assistant.cwd)) {
     return { status: 400, body: { error: assistant.primary ? PRIMARY_CWD_FORBIDDEN : CWD_IMMUTABLE } };
   }
@@ -737,8 +745,15 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
   } catch (error) {
     return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
   }
+  // 上面几处 await 期间档案可能被改过（换头像、别处的资料修改）：一律从最新档案合并，
+  // 免得旧快照把刚写的头像盖掉，或者把已归档的助手复活。
+  const latest = store.assistant(id);
+  if (!latest || latest.id !== id) return { status: 404, body: { error: "助手不存在" } };
+  // 明确换成一个不同且合法的造型 = 切回内置果冻；原样回传 sprite 保留图片
+  const switchToSprite = typeof body.sprite === "string" && body.sprite !== latest.sprite && Boolean(parsePetDirect(body.sprite));
   const next: Assistant = {
-    ...assistant,
+    ...latest,
+    ...(switchToSprite ? { avatarRevision: avatarRevisionOf(latest) + 1 } : {}),
     ...(typeof body.name === "string" ? { name: body.name } : {}),
     ...(typeof body.duty === "string" ? { duty: clampDuty(body.duty) } : {}),
     ...(typeof body.dutyLong === "string" ? { dutyLong: body.dutyLong } : {}),
@@ -756,9 +771,10 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     ...(Array.isArray(body.knowledge) ? { knowledge: [...new Set(body.knowledge as string[])] } : {}),
   };
   // topics 只允许通过 /topic-mode 单向开启，PATCH 忽略该字段以保留原值
-  if (typeof body.sprite === "string" && body.sprite !== assistant.sprite && "prop" in next) {
+  if (typeof body.sprite === "string" && body.sprite !== latest.sprite && "prop" in next) {
     delete (next as Assistant & { prop?: unknown }).prop;
   }
+  if (switchToSprite) delete next.avatarImage;
   store.saveAssistant(next);
   // 工具说明和注册取决于模型及助手能力，变化后重开会话
   if (models || abilities) router.releaseSessions();
@@ -794,6 +810,11 @@ export async function enableAssistantTopics(runtime: HobRuntime, id: string): Pr
 
 export async function createAssistant(runtime: HobRuntime, body: CreateAssistantBody): Promise<ActionResult> {
   const { store, bus, router } = runtime;
+  // 图片头像要在助手建好之后从档案上传：创建请求里带上只读字段直接拒绝
+  const readonly = body as CreateAssistantBody & { avatarImage?: unknown; avatarRevision?: unknown };
+  if (readonly.avatarImage !== undefined || readonly.avatarRevision !== undefined) {
+    return { status: 400, body: { error: t("图片头像要在助手建好之后从档案上传。"), code: "AVATAR_BAD_REQUEST" } };
+  }
   const nameError = assistantNameError(body.name);
   if (nameError) return { status: 400, body: { error: nameError } };
   const name = body.name.trim();

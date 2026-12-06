@@ -929,11 +929,12 @@ exports[`单聊与群的系统提示词和工具名单快照（Place 重构基�
       ],
     },
     {
-      "description": "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      "description": "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       "name": "set_avatar",
       "params": [
         "sprite",
         "color",
+        "avatarImageId",
         "assistant",
       ],
     },
@@ -1279,11 +1280,12 @@ html 只写正文的 HTML 片段（不含 <html>、<head>、<body>），标题�
       ],
     },
     {
-      "description": "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      "description": "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       "name": "set_avatar",
       "params": [
         "sprite",
         "color",
+        "avatarImageId",
         "assistant",
       ],
     },
@@ -1689,11 +1691,12 @@ html 只写正文的 HTML 片段（不含 <html>、<head>、<body>），标题�
       ],
     },
     {
-      "description": "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      "description": "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       "name": "set_avatar",
       "params": [
         "sprite",
         "color",
+        "avatarImageId",
         "assistant",
       ],
     },
@@ -2048,11 +2051,12 @@ html 只写正文的 HTML 片段（不含 <html>、<head>、<body>），标题�
       ],
     },
     {
-      "description": "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      "description": "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       "name": "set_avatar",
       "params": [
         "sprite",
         "color",
+        "avatarImageId",
         "assistant",
       ],
     },
@@ -2392,11 +2396,12 @@ html 只写正文的 HTML 片段（不含 <html>、<head>、<body>），标题�
       ],
     },
     {
-      "description": "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      "description": "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       "name": "set_avatar",
       "params": [
         "sprite",
         "color",
+        "avatarImageId",
         "assistant",
       ],
     },
@@ -2744,11 +2749,12 @@ html 只写正文的 HTML 片段（不含 <html>、<head>、<body>），标题�
       ],
     },
     {
-      "description": "给自己更换果冻宠物头像：直接从 20 种内置造型与 11 种官方色（或 #rrggbb）中选择，一次调用即生效；不支持自绘像素或图片头像，也无需翻源码或手动改配置文件。主助手还可以传 assistant 给其他助手更换。",
+      "description": "给自己更换头像：用 20 种内置果冻造型与 11 种官方色（或 #rrggbb），或选用这个助手已经上传过的图片（avatarImageId）。一次调用即生效，无需翻源码或手动改配置文件。图片要用户先在助手档案里上传，工具不接收 URL、本机路径、聊天附件和 base64。主助手还可以传 assistant 给其他助手更换。",
       "name": "set_avatar",
       "params": [
         "sprite",
         "color",
+        "avatarImageId",
         "assistant",
       ],
     },

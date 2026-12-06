@@ -8,7 +8,7 @@ const app = vi.hoisted(() => ({
   settings: { settings: { general: { aboutYou: { name: "Ada" } }, providers: [{ id: "existing" }] } },
 }));
 vi.mock("../store.ts", () => ({ useApp: () => app }));
-vi.mock("../sprites.tsx", () => ({ Avatar: () => null }));
+vi.mock("../sprites.tsx", () => ({ Avatar: () => null, AssistantAvatar: () => null }));
 vi.mock("react-dom", async (original) => ({
   ...await original<typeof import("react-dom")>(), createPortal: (node: React.ReactNode) => node,
 }));

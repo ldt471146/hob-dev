@@ -138,6 +138,8 @@ npm run build && npm --prefix electron run build:win
 
 所有运行数据统一保存在 `HOB_HOME`（默认 `~/.hob`），按归属清晰分为 `system/`、`assistants/<id>/`、`groups/`、`knowledge/`、`skills/`、`plugins/`、`cache/` 和 `archive/`，备份该目录即可保留全部数据。
 
+助手可以上传自己的图片头像（助手档案 → 点头像 → 「上传图片」）。图片经服务端校验、去掉 EXIF 后转成不超过 512 px 的静态 WebP，存在 `assistants/<id>/files/avatars/<sha256>.webp`，跟助手目录一起归档和备份；档案里只记哈希，切回内置造型后文件仍保留。
+
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `HOB_HOME` | `~/.hob` | 数据根目录 |

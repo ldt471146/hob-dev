@@ -7,7 +7,7 @@ import type { HistoryMatch, Theme } from "../../../shared/types.ts";
 import { conversations, pinList } from "../home.ts";
 import { Icon } from "../icons.tsx";
 import { useLeave } from "../motion.ts";
-import { Avatar } from "../sprites.tsx";
+import { AssistantAvatar } from "../sprites.tsx";
 import {
   closePanelPages,
   goHome,
@@ -120,7 +120,7 @@ export function buildLocalPaletteItems(
       detail: a.duty,
       meta: pinShortcut.get(`assistant:${a.id}`),
       keywords: `${a.duty} ${a.id}`,
-      icon: <Avatar sprite={a.sprite} size={28} />,
+      icon: <AssistantAvatar assistant={a} size={28} />,
       run: () => {
         ensureMain();
         void openAssistant(a.id);
@@ -361,7 +361,7 @@ function messageResultIcon(
   if (row.conversation.kind === "group") {
     const group = groups.find((g) => g.id === row.conversation.id);
     const speaker = row.speaker !== "user" ? assistants.find((a) => a.id === row.speaker) : undefined;
-    if (speaker) return <Avatar sprite={speaker.sprite} size={28} />;
+    if (speaker) return <AssistantAvatar assistant={speaker} size={28} />;
     if (group) return <GroupCluster g={group} assistants={assistants} size={28} />;
     return <span className="cmdk-ico"><Icon name="hash" size={15} /></span>;
   }
@@ -369,7 +369,7 @@ function messageResultIcon(
     ? assistantTopics.find((item) => item.id === row.conversation.id)
     : undefined;
   const assistant = assistants.find((a) => a.id === (topic?.assistantId ?? row.conversation.id));
-  if (assistant) return <Avatar sprite={assistant.sprite} size={28} />;
+  if (assistant) return <AssistantAvatar assistant={assistant} size={28} />;
   return <span className="cmdk-ico"><Icon name="user" size={15} /></span>;
 }
 

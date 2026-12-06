@@ -109,6 +109,9 @@ Hob 是常驻助手。你只跟助手说话；几步就能完成的事助手自�
     work/                  助手自己的工作目录，跨轮保留
     files/
       uploads/  images/  pages/             输入框上传、对话生图、展示页面
+      avatars/<sha256>.webp                 自定义图片头像：服务端规范化后的 WebP，文件名就是内容哈希；
+                                            只由 /api/assistants/:id/avatar/:imageId.webp 按当前引用给，
+                                            通用下载、缩略图和元数据接口都不开放（含归档目录）
   assistants/hob/drafts.json     Draft[]（新助手草稿，只有主助手会提议）
   assistants/hob/delegations.json Delegation[]（所有助手发起的委派记录，兼容旧数据）
   groups/<gid>/
@@ -210,7 +213,7 @@ Hob 是常驻助手。你只跟助手说话；几步就能完成的事助手自�
 | `create_group(name, purpose, members, ownerId)` | 所有助手都能用：创建群 |
 | `update_group(groupId, ...)` / `manage_topic(action, groupId?, topicId?, title?, note?)` | 仅 Hob：改群、开关重命名群话题 |
 | `save_skill(name, from?, edits?, general?, assistantId?)` / `delete_skill(name, replaced_by?, assistantId?)` | 助手和任务都用 `save_skill` 从工作目录整份保存技能或替换已有文本；`general` 换范围，主助手单聊可指定 `assistantId`。删除会检查正在使用的任务；`replaced_by` 指定接替的技能 |
-| `set_avatar(sprite, color?, assistant?)` | 换头像：选择 `shared/pet.ts` 内置 20 种果冻宠物造型与 11 套配色或 `#rrggbb` 自定义颜色（支持中英文别名容错）；主助手可传 `assistant` 给其他助手换；成功后推 `assistant` 事件，对话里出一行「已换头像」 |
+| `set_avatar(sprite, color?, avatarImageId?, assistant?)` | 换头像：选择 `shared/pet.ts` 内置 20 种果冻宠物造型与 11 套配色或 `#rrggbb` 自定义颜色（支持中英文别名容错）；也可以传 `avatarImageId` 选用这个助手此前上传过的图片（只认本机 UI 上传链路存下的图片，不接 URL、路径和 base64；和 sprite/color 互斥）。图片模式下再传 sprite/color 就是切回果冻。主助手可传 `assistant` 给其他助手换；成功后推 `assistant` 事件，对话里出一行「已换头像」 |
 | `overview(sinceHours = 24)` | 只读，各助手这段时间的工作日志、结束的任务、在跑的任务、未答审批（写早报/汇总用） |
 | `message_assistant(assistantId, note, files?)` | 所有助手都能用：只把助手写的交接说明和显式文件交给另一个助手（默认落到对方主对话），创建持久化委派卡并在发起方会话显示转交记录，目标回合及关联任务结束后只向发起方原会话（含助手话题）回流一次结果，本轮结束；转交回合中不能再转交；普通助手不能转给主助手（主助手没法再往下转），要交给它用 `hand_back` |
 | `message_group(groupId, title? / topic?, note, files?, cwd?)` | 所有助手都能用：只把助手写的交接说明和显式文件交给一个群。`title` 与 `topic` 二选一：填 `title` 在群里开新话题并由群主接手；填 `topic` 转到自己交给过这个群的已有话题（已关闭则重开且不恢复定时任务，并清空上次的 `handover.result` / `resultFiles` / `deliveredAt` 并刷新 `handover.at`，下次关闭再次送回结论与已交付文件），结论回到发起方原会话（含助手话题） |
@@ -591,6 +594,7 @@ Hob 首次启动会安装自带的「密码库」插件，默认对所有助手�
   - `GET /api/jobs?assistantId&groupId&topicId&exact&status&before&limit` → 工作记录：全部任务，新的在前，分页；`groupId` 默认含该群及其话题，带 `exact=1|true` 仅精确匹配该群/话题，`topicId` 精确筛选助手话题任务
   - `GET /api/knowledge?origin&collection&kind&assistantId&groupId&topicId&exact&q&before&limit` → 知识库列表；支持与 `/api/jobs` 同口径的 `groupId` / `topicId` / `exact` 筛选
   - `GET /api/jobs/:id/transcript` → 任务过程（步骤列表，从 `worker.jsonl` 推导；单步输出超 20KB 时截断并给出全文路径）
+  - 图片头像：`POST /api/assistants/:id/avatar`（multipart，恰好一个 `file` 和一个十进制 `expectedRevision`，≤2 MiB，按真实字节只认 PNG/JPEG/WebP，重编码成 ≤512 px 的静态 WebP 存进 `assistants/<id>/files/avatars/<sha256>.webp`，成功后 `{ assistant }`）、`GET`/`HEAD /api/assistants/:id/avatar/:imageId.webp`（只给当前引用指向的那张，`private, no-cache` + 强 ETag + `Vary: Cookie`，条件请求 304）、`PATCH /api/assistants/:id/avatar {mode:"sprite", expectedRevision, sprite?}`（切回内置果冻，图片文件留着）。写操作除登录 Cookie 外还要 `X-Hob-Avatar-Request: 1` 并核对同源；错误体带稳定 `code`（`AVATAR_BAD_REQUEST`、`AVATAR_FORBIDDEN`、`AVATAR_NOT_FOUND`、`AVATAR_CONFLICT`、`AVATAR_QUOTA`、`AVATAR_TOO_LARGE`、`AVATAR_UNSUPPORTED_TYPE`、`AVATAR_INVALID_IMAGE`、`AVATAR_BUSY`、`AVATAR_SAVE_FAILED`）；通用 `PATCH /api/assistants/:id` 和创建请求里带 `avatarImage` / `avatarRevision` 一律 400
   - `POST /api/uploads?assistantId=`（multipart，存进这个助手的 `files/uploads/`，没传或助手不存在就 400/404）；`POST /api/uploads?groupId=` 存进 `groups/<gid>/files/uploads/`；`GET /api/files?path=`（数据目录里除 `system/` 和 `backup-*` 以外的文件，以及任务工作目录和绑定工作目录里的文件；符号链接解不开的不给，`.bak`、密钥类文件不给）
 - 实时：`GET /api/events/ws`（WebSocket，同样要登录 cookie，带 Origin 时必须同源；服务端每 25 秒 ping，收不到 pong 就断开）和 `GET /api/events`（SSE）推同一份事件。服务端在 `main.ts` 的 `attachWebSockets` 里统一分发 `/api/events/ws` 和 `/api/desktop/vnc` 的升级请求，未匹配路径一律回 404 并销毁 socket（同时接住错误事件避免客户端 RST 引发未处理异常）。每个页面只开一条实时连接（`web/src/api.ts` 的 `events`），其他模块经 `store.ts` 的 `subscribeEvents` / `subscribeConnection` 订阅，不自己建连接：HTTP/1.1 下同一源最多 6 条并发连接，长连接多了会把普通请求堵住。前端先连 WebSocket（不占 HTTP 连接池），断线按 1–15 秒退避重连、`online` 时立刻重连；这一页一次都没连上（反向代理没配升级）就退回 SSE。连接真正打开后才通知 `open`（还在握手时拉的快照会漏掉推送）；一个订阅者出错只记日志，不拦住其他订阅者和重连补拉。`assistant_topic` 推送助手话题新建或摘要变化；`item`、`delta`、`router-activity`、`page-live` 均带可选 `topicId` 以区分主对话与助手话题；`desktop-screens` 同时携带各屏幕的 `users`（`DesktopScreenUser[]`）。`page-live` 推送对话页面的完整草稿及完成或失败状态；进行中的草稿在内存中，可从对话条目接口恢复。`router-activity` 推送助手对话的思考 / 工具状态和中文标签（思考中的标签是模型当前思考的最后一段，压成一行，节流约 200ms；不进对话记录），文字开始输出、停止或结束时清空；当前状态只存内存，并随助手概要和助手话题概要返回供刷新和重连恢复。Worker 的 `activity` 仍是独立的任务活动流。事件类型见 `HobEvent`。前端断线重连后重新拉 bootstrap 和当前对话。连接上带 `clientId`，断开时服务端把这台客户端的可见性一起清掉，所以连接打开和重连后页面都会强制再报一次可见性和当前查看的会话（`reportVisibility({ force: true })`）。
 
@@ -611,6 +615,7 @@ Hob 首次启动会安装自带的「密码库」插件，默认对所有助手�
 
 - 照 `docs/design/v2/index.html` 做（那是唯一的视觉真相源：CSS 变量、尺寸、组件都直接搬）。截图 `s1~s6.png` 是验收对照。
 - 头像：采用 `shared/pet.ts` 定义的果冻宠物动态头像体系（20 种 48 点平滑形变造型 × 11 套配色 + 自定义 `#rrggbb` HEX），前端由 `web/src/sprites.tsx` 驱动 60fps 阻尼弹簧物理引擎渲染并支持互动动作。`sprite` 记成「造型」或「造型:颜色」，并兼容历史旧道具名映射；建助手时按职责挑造型且与已有助手冲突时自动换色，聊天里可用 `set_avatar` 直接改造型和颜色。
+- 自定义图片头像：助手档案里可以上传一张图片当头像（`Assistant.avatarImage = { id }`，id 是规范化后 WebP 字节的 SHA-256；`avatarRevision` 只用于头像写入和同步，旧档案缺省按 0）。图片优先显示、加载失败回落 `sprite` 果冻，所有真实助手入口都用 `web/src/sprites.tsx` 的 `AssistantAvatar`（图片圆形居中裁切、空 `alt`、状态角标照旧）。`sprite` 始终保留：上传不动它，显式切回果冻（档案里「使用内置造型」、`PATCH /avatar`、`set_avatar` 给造型/颜色、通用 PATCH 换成不同且合法的造型）才清掉图片引用并把 `avatarRevision` 加一。旧档案没有这两个字段就是果冻 + 版本 0，升级不需要迁移，也不扫描历史数据。图片跟助手目录一起归档和备份，回退到旧版本时旧程序按 `sprite` 显示、图片文件留在原处。
 - 桌面三栏与多话题二级页：左栏首页（置顶大头像可按住拖动换位置，先后存助手的 `pinOrder`，下面是分组列表、收起的助手、底部设置）、中间对话、右栏（正在做 + 定时 / 定时编辑 / 规则 / 模型 / 助手与群设置，可收起）。多话题助手和群共用二级页交互（桌面左栏切为 `AssistantSidebar` / `GroupSidebar`，手机在列表页和对话页之间增加 `"topics"` 话题列表页 `MobileAssistantTopics` / `MobileTopics`），列出主对话/综合、进行中话题（群话题置顶的排前）和已关闭话题；多话题助手新建话题先进入空白输入页、发出首句才真正创建。首页列表不展开话题行，由 `web/src/home.ts` 把主对话与各话题的未读数、忙闲、待答审批和最近一条汇总到首页助手行（单会话助手行为不变）。助手设置页提供单向「对话方式」切换及确认框，草稿卡显示对话方式。
 - 路由（`web/src/route.ts`）：`#/chat/<aid>[/<右栏页>]`、`#/chat/<aid>/topic/<tid>[/<右栏页>]`、`#/group/<gid>[/<右栏页>]`、`#/settings[/<分栏>]`、`#/plugins[/<id|market|new>]`、`#/knowledge`、`#/stars`；右栏子页支持 `topicRules`、`topicModels` 等。
 - 右栏按当前会话呈现：群综合与多话题助手主对话汇总全部话题（标注话题名），在这里改设置改的是上级；群话题与助手话题右栏仅显示本话题的任务、定时、知识库产出（`exact` / `topicId`）、规则页（`topicRules`，展示跟随/改过/本话题及停用的上级规则并支持恢复跟随）、模型页（`topicModels`）和云桌面状态（`panelDesk`）。群右栏成员行显示头像忙闲圆点与生效的任务模型下拉框；成员详情页（`GroupMemberModels`）只编辑任务模型，对话模型为只读显示及来源提示。

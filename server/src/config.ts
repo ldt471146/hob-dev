@@ -76,6 +76,11 @@ export function assistantFilesDir(home: string, id: string, kind?: "uploads" | "
   return kind ? join(assistantDir(home, id), "files", kind) : join(assistantDir(home, id), "files");
 }
 
+/** 助手的自定义图片头像：跟助手目录一起归档、备份和迁移（不由通用文件接口开放）。 */
+export function assistantAvatarsDir(home: string, id: string): string {
+  return join(assistantDir(home, id), "files", "avatars");
+}
+
 /** 助手自己跨轮保留的工作目录。 */
 export function assistantWorkDir(home: string, id: string): string {
   return join(assistantDir(home, id), "work");

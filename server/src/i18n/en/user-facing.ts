@@ -16,6 +16,19 @@ export const jobActionsEn: Record<string, TranslationEntry> = {
 /** English translations for server text shown to users. */
 export const userFacingEn: Record<string, TranslationEntry> = {
   ...jobActionsEn,
+  // 图片头像
+  "图片不存在": "Image not found.",
+  "缺少头像写入标记，请求被拒绝。": "The avatar write header is missing, so the request was rejected.",
+  "写入来源不对，请求被拒绝。": "The request did not come from this app, so it was rejected.",
+  "上传超时，请重试。": "The upload timed out. Try again.",
+  "上传要用 multipart/form-data。": "Uploads must use multipart/form-data.",
+  "上传表单读不出来。": "The upload form could not be read.",
+  "上传表单要恰好一个 file 和一个 expectedRevision。": "The upload form must contain exactly one file and one expectedRevision.",
+  "没有收到图片文件。": "No image file was received.",
+  "expectedRevision 要是十进制数字。": "expectedRevision must be a decimal number.",
+  "mode 只能是 sprite。": "mode must be sprite.",
+  "expectedRevision 要是非负整数。": "expectedRevision must be a non-negative integer.",
+  "已更换头像 · {assistant} · 自定义图片": "Avatar changed · {assistant} · custom image",
   "Hob 重启，任务中断": "Hob restarted and interrupted this job.",
   "无法读取改动数量": "Change count unavailable",
   "{n} 个文件有改动": { one: "{n} changed file", other: "{n} changed files" },

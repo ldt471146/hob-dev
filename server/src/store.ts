@@ -14,6 +14,7 @@ import {
   groupFilesDir,
   groupsDir,
 } from "./config.ts";
+import { isAvatarId } from "../../shared/assistant-avatar.ts";
 import { isInside } from "./workspace.ts";
 import { moveJobWorktree } from "./worktree.ts";
 import { canonicalPath } from "./write-protection.ts";
@@ -96,6 +97,25 @@ function readJson<T>(path: string, fallback: T): T {
 }
 
 type StoredRecord<T> = T & { _hobRevision?: number };
+
+/**
+ * 档案里的头像字段只在读取时校验：图片引用必须是 64 位小写十六进制，版本必须是非负整数。
+ * 旧档案没有这两个字段，读出来就是果冻 + 版本 0，不批量改盘上的文件。
+ */
+function normalizeAssistantAvatar(profile: Assistant): Assistant {
+  const imageId = profile.avatarImage?.id;
+  const hasImage = isAvatarId(imageId);
+  const revision = profile.avatarRevision;
+  const hasRevision = typeof revision === "number" && Number.isInteger(revision) && revision >= 0;
+  if (hasImage && hasRevision) return profile;
+  const { avatarImage: _image, avatarRevision: _revision, ...rest } = profile;
+  return {
+    ...rest,
+    ...(hasImage ? { avatarImage: { id: imageId } } : {}),
+    ...(hasRevision ? { avatarRevision: revision } : {}),
+  };
+}
+
 function withoutRevision<T>(item: StoredRecord<T>): T {
   const { _hobRevision: _revision, ...value } = item;
   return value as T;
@@ -289,7 +309,7 @@ export class Store {
   assistant(id: string): Assistant | undefined {
     const profile = readJson<Assistant | null>(join(this.assistantDir(id), "profile.json"), null);
     if (!profile) return undefined;
-    return profile;
+    return normalizeAssistantAvatar(profile);
   }
 
   /** 从归档目录查已归档助手的名字，给「对方已经不在了」的提示用。 */

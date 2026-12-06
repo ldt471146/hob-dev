@@ -82,6 +82,7 @@ import {
   updateScratchpadItem,
 } from "./local-memory.ts";
 import { DirtyWorktreeError } from "./worktree.ts";
+import { mountAssistantAvatarRoutes } from "./router-avatars.ts";
 
 const COOKIE = "hob";
 const THIRTY_DAYS = 30 * 24 * 3600;
@@ -1438,6 +1439,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     if (!store.assistant(id)) return c.json({ error: "助手不存在" }, 404);
     return c.json(router.profile(id));
   });
+
+  // 图片头像：上传、读取、切回内置果冻（见 router-avatars.ts）
+  mountAssistantAvatarRoutes(app, runtime);
 
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");

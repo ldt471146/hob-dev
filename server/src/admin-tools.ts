@@ -1,6 +1,7 @@
 // 主助手管理助手、群和话题的工具：只有主助手有，单聊和群里都有。
 // 改东西走界面上同一套函数（updateAssistant、groups.create/update、createTopic、createFromDraft），
 // 校验和事件推送一样；改成功在对话和群里各落一行提示。
+import { avatarImageIdOf } from "../../shared/assistant-avatar.ts";
 import { t } from "../../shared/i18n.ts";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -182,9 +183,12 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
     const able = [abilities.exec && "执行命令", abilities.write && "修改文件", abilities.image && "图像生成"].filter(Boolean);
     const pet = resolvePet(target.sprite);
     const avatarColor = isPetColorId(pet.color) ? PET_COLORS[pet.color].name : pet.color;
+    const imageId = avatarImageIdOf(target);
     const lines = [
       `${target.name}（${target.id}）`,
-      `头像：${PET_SHAPES[pet.shape].label} · ${avatarColor}（${petSpriteId(pet.shape, pet.color)}）`,
+      imageId
+        ? `头像：自定义图片（${imageId}） · 备用果冻：${PET_SHAPES[pet.shape].label} · ${avatarColor}（${petSpriteId(pet.shape, pet.color)}）`
+        : `头像：${PET_SHAPES[pet.shape].label} · ${avatarColor}（${petSpriteId(pet.shape, pet.color)}）`,
       `职责：${target.duty || "没有"}`,
       `详细职责：${target.dutyLong?.trim() || "没有"}`,
       ...(!target.primary ? [`工作目录：${target.cwd ?? "未设置（默认）"}`] : []),

@@ -558,13 +558,26 @@ export interface LoreImportView {
 /** 头像：果冻宠物造型编码，「形状」或「形状:颜色」，如 "hex"、"hex:red"、"cat:#ff2d8b"（shared/pet.ts） */
 export type SpriteId = string;
 
+/**
+ * 助手自定义图片头像的引用：图片内容是服务端规范化后的 WebP，id 是它的 SHA-256（小写十六进制）。
+ * 只存相对身份信息：没有主机、绝对路径和原文件名（见 shared/assistant-avatar.ts）。
+ */
+export interface AssistantAvatarImage {
+  id: string;
+}
+
 export interface Assistant {
   id: string; // 主助手固定 "hob"；其余为 slug（小写字母数字连字符）
   name: string; // 显示名，如 "写作"
   duty: string; // 一句话职责，左栏大头像下的小字，如 "周报和文章"；主助手为 "主助手"
   dutyLong?: string; // 详细职责
   instructions?: string; // 用户写的说明
+  /** 备用果冻造型：有 avatarImage 时它是切回内置造型用的那一套，没有图片时就是头像本身 */
   sprite: SpriteId;
+  /** 上传的图片头像；有它就先显示图片，读不到时回落 sprite */
+  avatarImage?: AssistantAvatarImage;
+  /** 头像写入与同步用的版本，旧档案缺省按 0 */
+  avatarRevision?: number;
   primary: boolean; // 只有 hob 为 true
   pinned: boolean; // 左栏顶部大头像
   /** 置顶区里的位置：小的在前，拖动头像换位置时改它；没排过的排在排过的后面，再按创建时间 */
@@ -600,6 +613,20 @@ export interface CreateAssistantBody {
   cwd?: string;
   topics?: boolean;
   abilities?: Partial<NonNullable<Assistant["abilities"]>>;
+}
+
+/** POST /api/assistants/:id/avatar 的响应：保存并启用图片一次完成。 */
+export interface AssistantAvatarSaved {
+  assistant: AssistantSummary;
+}
+
+/** PATCH /api/assistants/:id/avatar 的请求体：切回内置果冻造型。 */
+export interface AssistantAvatarSpriteBody {
+  mode: "sprite";
+  /** 客户端看到的头像版本；和服务端不一致就是 409 */
+  expectedRevision: number;
+  /** 可选：切回时换成这个造型；不填就用保留的 sprite */
+  sprite?: string;
 }
 
 export type RouterActivity = { state: "thinking" | "tool"; label: string };

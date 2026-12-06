@@ -5472,6 +5472,25 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       }
       setAssistant(assistantId, patch);
     },
+    // 浏览器假后端：图片头像只在真后端里实现，这里按接口形状回一个可用的结果，
+    // 让 ?mock=1 的界面能走完流程（不落盘、不校验格式）。
+    uploadAssistantAvatar: async (assistantId, file, expectedRevision) => {
+      const target = assistant(assistantId);
+      if (!target) throw new ApiError(404, "助手不存在");
+      if ((target.avatarRevision ?? 0) !== expectedRevision) throw new ApiError(409, "头像已经被改过了，请刷新后再试。");
+      const id = Array.from({ length: 64 }, (_, index) => "0123456789abcdef"[Math.floor((file.size + index * 7) % 16)]).join("");
+      const updated = { ...target, avatarImage: { id }, avatarRevision: expectedRevision + 1 };
+      setAssistant(assistantId, { avatarImage: updated.avatarImage, avatarRevision: updated.avatarRevision });
+      return { assistant: clone(assistant(assistantId)!) };
+    },
+    setAssistantAvatarSprite: async (assistantId, body) => {
+      const target = assistant(assistantId);
+      if (!target) throw new ApiError(404, "助手不存在");
+      if ((target.avatarRevision ?? 0) !== body.expectedRevision) throw new ApiError(409, "头像已经被改过了，请刷新后再试。");
+      delete target.avatarImage;
+      setAssistant(assistantId, { ...(body.sprite ? { sprite: body.sprite } : {}), avatarRevision: body.expectedRevision + 1 });
+      return { assistant: clone(assistant(assistantId)!) };
+    },
     archiveAssistant: async (assistantId) => {
       const target = assistant(assistantId);
       if (!target) throw new ApiError(404, "助手不存在");

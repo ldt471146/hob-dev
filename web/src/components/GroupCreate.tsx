@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import type { AssistantSummary, Group, GroupReplyMode } from "../../../shared/types.ts";
 import { useMenu } from "./use-menu.ts";
 import { Icon } from "../icons.tsx";
-import { Avatar } from "../sprites.tsx";
+import { AssistantAvatar } from "../sprites.tsx";
 import { groupReplyModes, replyModeLabel } from "./Groups.tsx";
 import { createGroup, setAssistantCreateOpen, useApp } from "../store.ts";
 import { t } from "../../../shared/i18n.ts";
@@ -83,7 +83,7 @@ export function MemberList({ assistants, members, ownerId, onToggle, onOwner }: 
       <div key={a.id} className={`gc-row${on ? " on" : ""}`}>
         <button type="button" className="gc-pick" aria-pressed={on} onClick={() => onToggle(a.id)}>
           <span className="gc-check">{on ? <Icon name="check" size={13} w={2.4} /> : null}</span>
-          <Avatar sprite={a.sprite} size={30} />
+          <AssistantAvatar assistant={a} size={30} />
           <span className="gc-text"><strong>{a.name}</strong><small>{t(a.duty)}</small></span>
         </button>
         {on ? (

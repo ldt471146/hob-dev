@@ -71,6 +71,7 @@ import type {
 import type { AssistantSkill } from "../../shared/skills.ts";
 import type { KnowledgeCollection, KnowledgeEntry, KnowledgeGroup } from "../../shared/knowledge.ts";
 import { defaultSearch, type SearchProviderName, type SearchSettings } from "../../shared/search.ts";
+import { avatarRevisionOf } from "../../shared/assistant-avatar.ts";
 import { ApiError, realApi, type HobApi } from "./api.ts";
 import { applyDelta, mergeItems } from "./merge.ts";
 import { shouldOpenLive } from "./page-live.ts";
@@ -1917,11 +1918,21 @@ function markAssistantRead(id: string): void {
   void api.markRead(id).catch(() => {});
 }
 
+/**
+ * 头像三元组（sprite / avatarImage / avatarRevision）按版本整体更新：
+ * 同一助手实例的低版本不覆盖高版本（上传响应、实时事件和档案请求可能乱序到达），
+ * 版本相同或更新时整份采纳——没有 avatarImage 就是切回了果冻，本地旧图片字段随之清掉。
+ */
+function mergeAvatarFields<T extends AssistantSummary>(current: T | undefined, incoming: T): T {
+  if (!current || current.id !== incoming.id || avatarRevisionOf(incoming) >= avatarRevisionOf(current)) return incoming;
+  return { ...incoming, sprite: current.sprite, avatarImage: current.avatarImage, avatarRevision: current.avatarRevision };
+}
+
 function mergeAssistantEvent(current: AssistantSummary | undefined, incoming: AssistantSummary, read: boolean): AssistantSummary {
   const readAt = read ? new Date().toISOString() : latestIso(current?.readAt, incoming.readAt);
   const oldMessage = Boolean(current?.readAt && (incoming.last?.at ?? "") <= current.readAt);
   return {
-    ...incoming,
+    ...mergeAvatarFields(current, incoming),
     ...(readAt ? { readAt } : {}),
     ...(read || oldMessage ? { unread: 0 } : {}),
   };
@@ -1930,10 +1941,11 @@ function mergeAssistantEvent(current: AssistantSummary | undefined, incoming: As
 function mergeAssistantSummaries(incoming: AssistantSummary[]): AssistantSummary[] {
   return incoming.map((assistant) => {
     const current = state.assistants.find((item) => item.id === assistant.id);
-    if (!current?.readAt) return assistant;
+    const merged = mergeAvatarFields(current, assistant);
+    if (!current?.readAt) return merged;
     const oldMessage = (assistant.last?.at ?? "") <= current.readAt;
     return {
-      ...assistant,
+      ...merged,
       readAt: latestIso(current.readAt, assistant.readAt),
       ...(oldMessage ? { unread: 0 } : {}),
     };
@@ -3641,6 +3653,58 @@ export async function patchAssistant(id: string, patch: Partial<Assistant>) {
       notice: message,
     }));
     return message;
+  }
+}
+
+/* ---------------- 图片头像 ---------------- */
+
+function currentAssistant(id: string): AssistantSummary | undefined {
+  return state.assistants.find((a) => a.id === id) ?? state.profiles[id]?.assistant;
+}
+
+/** 把上传/切换的结果并进全局：助手列表和打开的档案都按头像版本合并。 */
+function mergeAvatarResult(assistant: AssistantSummary) {
+  set((s) => {
+    const current = s.assistants.find((a) => a.id === assistant.id);
+    const profile = s.profiles[assistant.id];
+    return {
+      assistants: current ? upsert(s.assistants, mergeAvatarFields(current, assistant)) : s.assistants,
+      profiles: profile ? { ...s.profiles, [assistant.id]: { ...profile, assistant: mergeAvatarFields(profile.assistant, assistant) } } : s.profiles,
+    };
+  });
+}
+
+/** 上传一张图片当头像；成功返回 null，失败返回给用户看的原因。 */
+export async function uploadAssistantAvatar(
+  id: string,
+  file: File,
+  options: { onProgress?: (percent: number) => void; signal?: AbortSignal } = {},
+): Promise<string | null> {
+  const current = currentAssistant(id);
+  if (!current) return t("助手不存在。");
+  try {
+    const { assistant } = await api.uploadAssistantAvatar(id, file, avatarRevisionOf(current), options);
+    mergeAvatarResult(assistant);
+    return null;
+  } catch (error) {
+    return errText(error);
+  }
+}
+
+/** 切回内置果冻造型（可同时换成别的造型）；成功返回 null。 */
+export async function useAssistantSprite(id: string, options: { sprite?: string } = {}): Promise<string | null> {
+  const current = currentAssistant(id);
+  if (!current) return t("助手不存在。");
+  try {
+    const { assistant } = await api.setAssistantAvatarSprite(id, {
+      mode: "sprite",
+      expectedRevision: avatarRevisionOf(current),
+      ...(options.sprite ? { sprite: options.sprite } : {}),
+    });
+    mergeAvatarResult(assistant);
+    return null;
+  } catch (error) {
+    return errText(error);
   }
 }
 
