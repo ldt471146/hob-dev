@@ -6,13 +6,29 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { HOBPACK_MAX_ENTRIES, HOBPACK_MAX_UNPACKED_BYTES, packPathError } from "../../shared/hobpack.ts";
 
+export type ZipErrorCode = "HOBPACK_NOT_ZIP" | "HOBPACK_TOO_LARGE" | "HOBPACK_PATH_REJECTED" | "HOBPACK_CONTENT_REJECTED";
+
 export class ZipError extends Error {
-  code: "HOBPACK_NOT_ZIP" | "HOBPACK_TOO_LARGE" | "HOBPACK_PATH_REJECTED" | "HOBPACK_CONTENT_REJECTED";
-  constructor(code: ZipError["code"], message: string) {
+  code: ZipErrorCode;
+  constructor(code: ZipErrorCode, message: string) {
     super(message);
     this.code = code;
   }
 }
+
+/**
+ * 错误码对应的 HTTP 状态，按语义分三档：
+ * - 415：压根不是 ZIP，或者是本实现不支持的 ZIP 结构（加密/多卷/ZIP64/数据描述符/非 Store-Deflate/头部自相矛盾）；
+ * - 422：确实是能解析的 ZIP，但内容不合法（路径穿越、软链、重复条目、CRC、解压失败、解压长度不符）；
+ * - 413：体积/条目数超限。
+ * 与 HOBPACK-API.md 的错误码表一一对应。
+ */
+export const ZIP_ERROR_STATUS: Record<ZipErrorCode, 413 | 415 | 422> = {
+  HOBPACK_NOT_ZIP: 415,
+  HOBPACK_TOO_LARGE: 413,
+  HOBPACK_PATH_REJECTED: 422,
+  HOBPACK_CONTENT_REJECTED: 422,
+};
 
 const LOCAL_SIG = 0x04034b50;
 const CENTRAL_SIG = 0x02014b50;
@@ -233,10 +249,11 @@ export function readZip(bytes: Uint8Array, options: ReadZipOptions = {}): ZipEnt
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/maxOutputLength|buffer|larger than/i.test(message)) throw new ZipError("HOBPACK_TOO_LARGE", "解压后超出上限");
-        throw new ZipError("HOBPACK_NOT_ZIP", "解压失败");
+        // ZIP 结构没问题、只是这一段数据坏了：属于「内容被拒绝」，不是「不是 ZIP」
+        throw new ZipError("HOBPACK_CONTENT_REJECTED", "解压失败");
       }
     }
-    if (data.byteLength !== declaredSize) throw new ZipError("HOBPACK_NOT_ZIP", "解压后的长度与清单不一致");
+    if (data.byteLength !== declaredSize) throw new ZipError("HOBPACK_CONTENT_REJECTED", "解压后的长度与清单不一致");
     if (crc32(data) !== crc) throw new ZipError("HOBPACK_CONTENT_REJECTED", "CRC 校验失败");
     unpacked += data.byteLength;
     entries.push({ path, data });

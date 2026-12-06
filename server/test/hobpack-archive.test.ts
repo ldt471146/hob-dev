@@ -2,7 +2,7 @@
 // 坏哈希/CRC、坏 schemaVersion、重复键与未声明字段、最小版本。
 import { describe, expect, it } from "vitest";
 import { HOBPACK_MAX_ENTRIES } from "../../shared/hobpack.ts";
-import { readZip, writeZip, ZipError } from "../src/hobpack-zip.ts";
+import { readZip, writeZip, ZipError, ZIP_ERROR_STATUS } from "../src/hobpack-zip.ts";
 import { HobpackError, parseStrictJson, validateManifest } from "../src/hobpack-schema.ts";
 import { APPENDIX_B_PROFILE, appendixBPack, corruptPayload, lieAboutSize, makePack, setExternalMode } from "./hobpack-fixtures.ts";
 
@@ -75,6 +75,41 @@ describe("hobpack ZIP 容器", () => {
     expect(() => readZip(corruptPayload(bytes, "a.txt"))).toThrow(/CRC/);
     expect(() => readZip(writeZip([{ path: "a.txt", data: encoder.encode("1") }, { path: "a.txt", data: encoder.encode("2") }]))).toThrow(/重复/);
     expect(() => readZip(encoder.encode("not a zip at all"))).toThrow(/ZIP/);
+  });
+
+  it("错误码按语义分档：不是 ZIP 415，内容被拒 422，超限 413", () => {
+    const codeOf = (run: () => unknown): string => {
+      try { run(); } catch (error) {
+        expect(error).toBeInstanceOf(ZipError);
+        return (error as ZipError).code;
+      }
+      throw new Error("应该拒绝");
+    };
+    const good = writeZip([{ path: "a.txt", data: encoder.encode("hello") }]);
+    // 用能压下去的内容（Deflate），把「解压后长度与声明不符」和「Store 头部自相矛盾」分开验证
+    const squeezable = writeZip([{ path: "a.txt", data: encoder.encode("x".repeat(4000)) }]);
+    const cases: [string, string][] = [
+      // 压根不是 ZIP / 不支持的结构 → 415
+      [codeOf(() => readZip(encoder.encode("not a zip at all"))), "HOBPACK_NOT_ZIP"],
+      [codeOf(() => readZip(setExternalMode(good, "a.txt", 0o120777))), "HOBPACK_PATH_REJECTED"],
+      // 结构能读、内容不合法 → 422
+      [codeOf(() => readZip(writeZip([{ path: "../evil.txt", data: encoder.encode("x") }]))), "HOBPACK_PATH_REJECTED"],
+      [codeOf(() => readZip(writeZip([{ path: "a.txt", data: encoder.encode("1") }, { path: "a.txt", data: encoder.encode("2") }]))), "HOBPACK_CONTENT_REJECTED"],
+      [codeOf(() => readZip(corruptPayload(good, "a.txt"))), "HOBPACK_CONTENT_REJECTED"],
+      [codeOf(() => readZip(lieAboutSize(squeezable, "a.txt", 3))), "HOBPACK_CONTENT_REJECTED"],
+      // Store 条目的压缩前/后长度写在同一个头里，自相矛盾属于结构损坏 → 415
+      [codeOf(() => readZip(lieAboutSize(good, "a.txt", 3))), "HOBPACK_NOT_ZIP"],
+      // 体积 / 条目数超限 → 413
+      [codeOf(() => readZip(good, { maxEntryBytes: 1 })), "HOBPACK_TOO_LARGE"],
+    ];
+    for (const [code, expected] of cases) expect(code).toBe(expected);
+    // HTTP 状态映射与接口文档一致
+    expect(ZIP_ERROR_STATUS).toEqual({
+      HOBPACK_NOT_ZIP: 415,
+      HOBPACK_TOO_LARGE: 413,
+      HOBPACK_PATH_REJECTED: 422,
+      HOBPACK_CONTENT_REJECTED: 422,
+    });
   });
 });
 

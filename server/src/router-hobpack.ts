@@ -16,7 +16,7 @@ import { previewExport, takeExport, type ExportRequest, type ExportSelection } f
 import { writeGuard } from "./router-write-guard.ts";
 import { commitImport, planImport, readStagedText, stageImport } from "./hobpack-import.ts";
 import { HobpackError } from "./hobpack-schema.ts";
-import { ZipError } from "./hobpack-zip.ts";
+import { ZIP_ERROR_STATUS, ZipError } from "./hobpack-zip.ts";
 import type { HobRuntime } from "./runtime.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -63,10 +63,8 @@ async function readLimitedBody(request: Request, limit: number): Promise<Uint8Ar
 
 function mapError(c: Context, error: unknown) {
   if (error instanceof HobpackError) return fail(c, error.status, error.code, error.message, error.issues.length ? error.issues : undefined);
-  if (error instanceof ZipError) {
-    const status = error.code === "HOBPACK_TOO_LARGE" ? 413 : 415;
-    return fail(c, status, error.code, error.message);
-  }
+  // ZIP 层的状态码按语义分档（415 不是 ZIP / 不支持的 ZIP，422 内容不合法，413 超限），见 ZIP_ERROR_STATUS
+  if (error instanceof ZipError) return fail(c, ZIP_ERROR_STATUS[error.code], error.code, error.message);
   const message = error instanceof Error ? error.message : String(error);
   return fail(c, 500, HOBPACK_ERROR_CODES.writeFailed, message);
 }

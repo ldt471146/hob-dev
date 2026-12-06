@@ -4,6 +4,8 @@ import { createApp } from "../src/http.ts";
 import { clearImportStaging } from "../src/hobpack-import.ts";
 import { clearExportSnapshots } from "../src/hobpack-export.ts";
 import { makeHob } from "./helpers.ts";
+import { writeZip } from "../src/hobpack-zip.ts";
+import { corruptPayload, setExternalMode } from "./hobpack-fixtures.ts";
 
 const HEADER = { "x-hob-pack-request": "1" };
 
@@ -97,6 +99,33 @@ describe("分享包接口", () => {
       const huge = await app.request("/api/packs/inspect", { method: "POST", headers: { cookie, "content-type": "application/zip", "content-length": String(11 * 1024 * 1024), ...HEADER }, body: new Uint8Array(16) });
       expect(huge.status).toBe(413);
       expect((await huge.json()).code).toBe("HOBPACK_TOO_LARGE");
+    } finally { hob.close(); }
+  });
+
+  it("是 ZIP 但内容不合法时返回 422（路径穿越 / 软链 / CRC / 重复条目），不是 415", async () => {
+    const hob = makeHob();
+    try {
+      const app = createApp(hob.runtime, { home: hob.home });
+      const login = await app.request("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "test" }) });
+      const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+      const inspect = (body: Uint8Array) => app.request("/api/packs/inspect", { method: "POST", headers: { cookie, "content-type": "application/zip", ...HEADER }, body });
+      const encoder = new TextEncoder();
+      const good = writeZip([{ path: "a.txt", data: encoder.encode("hello") }]);
+      const cases: [string, Uint8Array, string][] = [
+        ["路径穿越", writeZip([{ path: "../evil.txt", data: encoder.encode("x") }]), "HOBPACK_PATH_REJECTED"],
+        ["符号链接", setExternalMode(good, "a.txt", 0o120777), "HOBPACK_PATH_REJECTED"],
+        ["CRC 错", corruptPayload(good, "a.txt"), "HOBPACK_CONTENT_REJECTED"],
+        ["重复条目", writeZip([{ path: "a.txt", data: encoder.encode("1") }, { path: "a.txt", data: encoder.encode("2") }]), "HOBPACK_CONTENT_REJECTED"],
+      ];
+      for (const [label, bytes, code] of cases) {
+        const response = await inspect(bytes);
+        expect(response.status, label).toBe(422);
+        expect((await response.json()).code, label).toBe(code);
+      }
+      // 根本不是 ZIP 仍然 415
+      const notZip = await inspect(encoder.encode("definitely not a zip file at all"));
+      expect(notZip.status).toBe(415);
+      expect((await notZip.json()).code).toBe("HOBPACK_NOT_ZIP");
     } finally { hob.close(); }
   });
 });
