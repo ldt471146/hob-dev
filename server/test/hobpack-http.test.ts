@@ -87,6 +87,35 @@ describe("分享包接口", () => {
     } finally { clearImportStaging(); clearExportSnapshots(); hob.close(); }
   });
 
+  it("提交不带 choices 时沿用 plan 的选择（按设计文档的请求体也能走通）", async () => {
+    const hob = makeHob();
+    try {
+      hob.runtime.store.saveAssistant({ id: "writer", name: "写作", duty: "写", sprite: "blob:mint", primary: false, pinned: false, hidden: false, notify: true, createdAt: new Date().toISOString() });
+      const app = createApp(hob.runtime, { home: hob.home });
+      const login = await app.request("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "test" }) });
+      const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+      const post = (path: string, body: unknown, raw = false) => app.request(path, {
+        method: "POST",
+        headers: { cookie, "content-type": raw ? "application/zip" : "application/json", ...HEADER },
+        body: raw ? (body as Uint8Array) : JSON.stringify(body),
+      });
+      const preview = await (await post("/api/packs/export/preview", { kind: "assistant", id: "writer" })).json() as { exportId: string; packageSha256: string };
+      const download = await app.request(`/api/packs/exports/${preview.exportId}/download`, { headers: { cookie } });
+      const inspected = await (await post("/api/packs/inspect", new Uint8Array(await download.arrayBuffer()), true)).json() as { importId: string; planRevision: number; packageSha256: string };
+      const plan = await (await post("/api/packs/plan", { importId: inspected.importId, expectedRevision: inspected.planRevision, choices: { members: [{ ref: "a1", mode: "copy" }] } })).json() as { planRevision: number };
+      // 只带设计文档里的三个字段，不带 choices
+      const commit = await post("/api/packs/import", {
+        importId: inspected.importId,
+        expectedRevision: plan.planRevision,
+        packageSha256: inspected.packageSha256,
+      });
+      expect(commit.status).toBe(201);
+      const committed = await commit.json() as { assistants: { name: string; mode: string }[] };
+      expect(committed.assistants[0]).toMatchObject({ mode: "copy" });
+      expect(committed.assistants[0]!.name).toContain("副本");
+    } finally { clearImportStaging(); clearExportSnapshots(); hob.close(); }
+  });
+
   it("不是 ZIP、超过 10 MiB 的请求体拒绝", async () => {
     const hob = makeHob();
     try {

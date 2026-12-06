@@ -102,8 +102,9 @@ function metadataFrom(value: unknown): ExportRequest["metadata"] {
   return out;
 }
 
-function choicesFrom(value: unknown): HobpackChoices {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+/** 解析请求里的 choices；没传（或不是对象）返回 undefined，好让 commit 沿用 plan 存下的选择。 */
+function choicesFrom(value: unknown): HobpackChoices | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   const out: HobpackChoices = {};
   if (Array.isArray(raw.members)) {
@@ -197,7 +198,7 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
     if (typeof body.importId !== "string" || !body.importId) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("缺少 importId。"));
     if (!Number.isInteger(body.expectedRevision)) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("expectedRevision 要是整数。"));
     try {
-      const result = planImport(runtime, body.importId, body.expectedRevision as number, choicesFrom(body.choices));
+      const result = planImport(runtime, body.importId, body.expectedRevision as number, choicesFrom(body.choices) ?? {});
       return c.json(result, 200, NO_STORE);
     } catch (error) {
       return mapError(c, error);
@@ -234,12 +235,14 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
           return [{ path: entry.path, sha256: entry.sha256, decision: entry.decision as "retainDisabled" | "skip" }];
         })
       : [];
+    const parsedChoices = choicesFrom(body.choices);
     try {
       const result = await commitImport(runtime, {
         importId: body.importId,
         expectedRevision: body.expectedRevision as number,
         packageSha256: body.packageSha256,
-        choices: choicesFrom(body.choices),
+        // 不带 choices 就不传，服务端沿用 plan 里存的选择（设计文档的 commit 请求体没有 choices）
+        ...(parsedChoices ? { choices: parsedChoices } : {}),
         scriptDecisions,
         ...(body.configDecisions && typeof body.configDecisions === "object" && !Array.isArray(body.configDecisions) ? { configDecisions: body.configDecisions } : {}),
       });

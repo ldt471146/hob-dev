@@ -1,7 +1,7 @@
 // 导入：分两步——stage（校验 ZIP/清单/哈希/内容/脱敏，落到暂存目录）与 commit（按用户的选择建实体）。
 // 原则：先校验后写入；不调现有的 HTTP 创建流程；技能只进隔离区、不写技能索引；一切名字/ID 在目标侧重新分配。
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   HOBPACK_ERROR_CODES,
@@ -637,8 +637,31 @@ function appendImportRecord(home: string, record: Record<string, unknown>): void
   const list = importRecordPath(home);
   list.push(record);
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, JSON.stringify(list.slice(-200), null, 2), { mode: 0o600 });
-  renameSync(temp, path);
+  try {
+    writeFileSync(temp, JSON.stringify(list.slice(-200), null, 2), { mode: 0o600 });
+    renameSync(temp, path);
+  } catch (error) {
+    // 换名失败（目标被占成目录等）不能把 .tmp 留在 system/ 里
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/** commit 没带选择时沿用 plan 存下的选择：空对象也算没带（设计文档的 commit 请求体本来就没有 choices）。 */
+function commitChoices(request: HobpackChoices | undefined, record: StagedImport): HobpackChoices {
+  if (request && Object.keys(request).length) return request;
+  return record.choices ?? {};
+}
+
+/** 失败清理：删掉这次事务在隔离区建出来的空目录（叶子删完后 <importId>/<owner> 只剩空壳）。 */
+function pruneEmptyDirs(dir: string): void {
+  let entries: string[];
+  try { entries = readdirSync(dir); } catch { return; }
+  for (const entry of entries) {
+    const child = join(dir, entry);
+    try { if (statSync(child).isDirectory()) pruneEmptyDirs(child); } catch { /* 并发删掉了就算了 */ }
+  }
+  try { if (readdirSync(dir).length === 0) rmdirSync(dir); } catch { /* 删不掉就留着，不影响结果 */ }
 }
 
 /** 按用户的选择落地：先建助手（新建/副本/复用），再建群和空话题，最后把技能放进隔离区。 */
@@ -656,7 +679,7 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
   if (request.packageSha256 !== record.packageSha256) throw new HobpackError(422, HOBPACK_ERROR_CODES.hashMismatch, "包的哈希和预览时不一致");
   if (request.expectedRevision !== record.revision) throw new HobpackError(409, HOBPACK_ERROR_CODES.planStale, "计划已经变过了，请刷新后再试");
 
-  const choices = request.choices ?? record.choices ?? {};
+  const choices = commitChoices(request.choices, record);
   const { preview, issues, resolution } = buildPreview(runtime, record, choices);
   if (hasBlockingIssue(issues)) {
     throw new HobpackError(422, HOBPACK_ERROR_CODES.contentRejected, "包里有不能导入的内容，请先处理检查结果", issues.filter((entry) => entry.severity === "block"));
@@ -930,6 +953,8 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     for (const id of createdAssistantIds) rmSync(assistantDir(runtime.home, id), { recursive: true, force: true });
     for (const id of createdGroupIds) rmSync(groupDir(runtime.home, id), { recursive: true, force: true });
     for (const dir of quarantineDirs) rmSync(dir, { recursive: true, force: true });
+    // 只收空壳：复用的助手、之前就存在的隔离区目录不动
+    pruneEmptyDirs(join(hobpackQuarantineDir(runtime.home), record.id));
     throw error;
   }
 }

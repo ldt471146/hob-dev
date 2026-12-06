@@ -1,6 +1,6 @@
 // 导入测试：附录 B 最小包往返、坏哈希/坏版本、路径穿越、技能脚本默认停用与逐条确认、
 // 群成员的四种模式、话题模板、重名自动加后缀、脱敏命中拒绝提交。
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Assistant } from "../../shared/types.ts";
@@ -186,6 +186,72 @@ describe("导入 .hobpack", () => {
         choices: plan.choices,
       });
       expect(result.skills).toEqual([]);
+    } finally { clearImportStaging(); hob.close(); }
+  });
+
+  it("commit 不带 choices 时沿用 plan 存下的选择（不按默认重算）", async () => {
+    const hob = makeHob();
+    try {
+      const inspected = stageImport(hob.runtime, skillPack("weekly"));
+      const plan = planImport(hob.runtime, inspected.importId, inspected.planRevision, {
+        skillChoices: [{ owner: "assistant:a1", name: "weekly", include: false }],
+      });
+      expect(plan.preview.skillCount).toBe(0);
+      expect(plan.preview.scriptFileCount).toBe(0);
+      // 不带 choices、也不带 scriptDecisions：应该按 plan 走，不能要求脚本确认
+      const result = await commitImport(hob.runtime, {
+        importId: inspected.importId,
+        expectedRevision: plan.planRevision,
+        packageSha256: inspected.packageSha256,
+      });
+      expect(result.skills).toEqual([]);
+      expect(existsSync(join(hob.home, "system", "hobpack-quarantine", inspected.importId))).toBe(false);
+
+      // 空对象也算没带（设计文档的 commit 请求体本来就没有 choices）
+      const second = stageImport(hob.runtime, skillPack("weekly"));
+      const secondPlan = planImport(hob.runtime, second.importId, second.planRevision, {
+        skillChoices: [{ owner: "assistant:a1", name: "weekly", include: false }],
+      });
+      const empty = await commitImport(hob.runtime, {
+        importId: second.importId,
+        expectedRevision: secondPlan.planRevision,
+        packageSha256: second.packageSha256,
+        choices: {},
+      });
+      expect(empty.skills).toEqual([]);
+    } finally { clearImportStaging(); hob.close(); }
+  });
+
+  it("提交失败时不留下空隔离区目录和 .tmp 文件", async () => {
+    const hob = makeHob();
+    try {
+      const inspected = stageImport(hob.runtime, skillPack("weekly"));
+      // 故障注入：把导入记录文件换成目录，写记录（rename）时必然失败
+      const importsFile = join(hob.home, "system", "hobpack-imports.json");
+      expect(existsSync(importsFile)).toBe(false);
+      mkdirSync(importsFile);
+      const tempFiles = () => readdirSync(join(hob.home, "system")).filter((name) => name.endsWith(".tmp"));
+      expect(tempFiles()).toEqual([]);
+      await expect(commitImport(hob.runtime, {
+        importId: inspected.importId,
+        expectedRevision: inspected.planRevision,
+        packageSha256: inspected.packageSha256,
+        scriptDecisions: [{ path: "assistants/a1/skills/weekly/scripts/run.sh", sha256: sha256("#!/bin/sh\necho hi\n"), decision: "retainDisabled" }],
+      })).rejects.toThrow();
+      // 助手回滚、隔离区整棵 <importId> 收干净、没留 .tmp
+      expect(hob.runtime.store.assistants().some((assistant) => assistant.name === "周报助手")).toBe(false);
+      expect(existsSync(join(hob.home, "system", "hobpack-quarantine", inspected.importId))).toBe(false);
+      expect(tempFiles()).toEqual([]);
+      // 修好故障后重试同一个 importId 仍然能成功
+      rmSync(importsFile, { recursive: true, force: true });
+      const result = await commitImport(hob.runtime, {
+        importId: inspected.importId,
+        expectedRevision: inspected.planRevision,
+        packageSha256: inspected.packageSha256,
+        scriptDecisions: [{ path: "assistants/a1/skills/weekly/scripts/run.sh", sha256: sha256("#!/bin/sh\necho hi\n"), decision: "retainDisabled" }],
+      });
+      expect(result.skills).toEqual([{ owner: "assistant:a1", name: "weekly", status: "quarantined", files: 3, scripts: 1 }]);
+      expect(readFileSync(importsFile, "utf8")).toContain(result.importRecord);
     } finally { clearImportStaging(); hob.close(); }
   });
 
