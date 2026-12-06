@@ -20,6 +20,8 @@ sealed class LoginResult {
     data class Unreachable(val baseUrl: String, val reason: String) : LoginResult()
     data class NotHob(val baseUrl: String, val reason: String) : LoginResult()
     data class Failed(val baseUrl: String, val reason: String) : LoginResult()
+    /** 配对码换 cookie 失败：400 码不对 / 410 过期或已用过 */
+    data class PairFailed(val baseUrl: String, val status: Int, val message: String) : LoginResult()
 }
 
 /**
@@ -107,6 +109,41 @@ object HobApi {
                         }
                     }
                     401 -> LoginResult.WrongPassword(baseUrl)
+                    404 -> LoginResult.NotHob(baseUrl, "HTTP 404")
+                    else -> LoginResult.Failed(baseUrl, "HTTP ${response.code}")
+                }
+            }
+        } catch (e: Exception) {
+            LoginResult.Unreachable(baseUrl, describe(e))
+        }
+    }
+
+    /**
+     * 用配对码换登录 cookie：`POST /api/pair/claim {code}`（不需要登录）。
+     * 成功就是 Set-Cookie `hob=...`，和密码登录完全一样，后面走同一条注入路径。
+     */
+    fun claimPair(baseUrl: String, code: String): LoginResult {
+        val payload = JSONObject().put("code", code).toString()
+        val request = Request.Builder()
+            .url("$baseUrl/api/pair/claim")
+            .post(payload.toRequestBody(JSON))
+            .header("Accept", "application/json")
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                when (response.code) {
+                    200 -> {
+                        val cookie = response.headers("Set-Cookie")
+                            .firstOrNull { it.trimStart().startsWith(COOKIE_NAME) }
+                        if (cookie == null) LoginResult.Failed(baseUrl, "no-cookie")
+                        else LoginResult.Success(baseUrl, cookie)
+                    }
+                    400, 410 -> {
+                        val message = response.body?.string()
+                            ?.let { body -> runCatching { JSONObject(body).optString("error") }.getOrNull() }
+                            .orEmpty()
+                        LoginResult.PairFailed(baseUrl, response.code, message)
+                    }
                     404 -> LoginResult.NotHob(baseUrl, "HTTP 404")
                     else -> LoginResult.Failed(baseUrl, "HTTP ${response.code}")
                 }

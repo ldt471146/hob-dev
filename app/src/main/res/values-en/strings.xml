@@ -19,7 +19,6 @@
     <string name="err_not_hob">%1$s responded, but it does not look like Hob (%2$s).</string>
     <string name="err_bad_password">Wrong password</string>
     <string name="err_login_failed">Login failed: HTTP %1$d</string>
-    <string name="err_no_cookie">The server accepted the login but sent no cookie. A reverse proxy may be rewriting headers.</string>
     <string name="err_cookie_store">Signed in, but the system WebView may not have kept the session yet. If the page asks you to sign in again, just do it there.</string>
     <string name="err_storage_plain">Encrypted storage is unavailable on this device; the login only lasts for this run.</string>
 
@@ -67,4 +66,17 @@
     <string name="update_permission_title">Allow installing apps</string>
     <string name="update_permission_body">Android requires you to allow "Hob" to install apps before an update can be installed. Tap "Open settings", turn it on, then tap Update again.</string>
     <string name="update_permission_ok">Open settings</string>
+    <string name="pairing_scan">Scan QR code</string>
+    <string name="pairing_enter_code">Enter pairing code</string>
+    <string name="scan_prompt">Point at the QR code in Hob → Settings → Pair</string>
+    <string name="scan_need_camera">Scanning needs camera access. You can skip it and sign in with the password below.</string>
+    <string name="scan_not_pair_code">This QR code is not a Hob pairing code</string>
+    <string name="scan_bad_code">The pairing code in the QR code is malformed</string>
+    <string name="pair_code_title">Enter pairing code</string>
+    <string name="pair_code_hint">6 digits</string>
+    <string name="pair_code_empty">Enter the 6-digit pairing code</string>
+    <string name="pair_code_ok">Connect</string>
+    <string name="pair_checking">Pairing…</string>
+    <string name="err_pair_invalid">Wrong pairing code</string>
+    <string name="err_pair_expired">The pairing code expired or was already used; generate a new one in Hob</string>
 </resources>

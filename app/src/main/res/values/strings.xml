@@ -20,7 +20,6 @@
     <string name="err_not_hob">%1$s 有响应，但看起来不是 Hob（%2$s）。确认地址和端口对不对。</string>
     <string name="err_bad_password">密码不正确</string>
     <string name="err_login_failed">登录失败：HTTP %1$d</string>
-    <string name="err_no_cookie">服务器登录成功但没有下发登录 Cookie，可能是反代改写了响应头。</string>
     <string name="err_cookie_store">登录成功，但系统 WebView 可能还没写入登录状态。如果打开后要求重新登录，在网页里再登一次即可。</string>
     <string name="err_storage_plain">这台设备的加密存储不可用，登录信息只在本次运行期间有效。</string>
 
@@ -69,4 +68,17 @@
     <string name="update_permission_title">需要允许安装应用</string>
     <string name="update_permission_body">系统要求先允许「Hob」安装应用，才能装上更新。点「去设置」打开开关，回来再点一次更新。</string>
     <string name="update_permission_ok">去设置</string>
+    <string name="pairing_scan">扫码连接</string>
+    <string name="pairing_enter_code">输入配对码</string>
+    <string name="scan_prompt">对准 Hob「设置 → 配对」里的二维码</string>
+    <string name="scan_need_camera">扫码需要相机权限。不给也可以，用下面的密码登录。</string>
+    <string name="scan_not_pair_code">这个二维码不是 Hob 的配对码</string>
+    <string name="scan_bad_code">二维码里的配对码格式不对</string>
+    <string name="pair_code_title">输入配对码</string>
+    <string name="pair_code_hint">6 位数字</string>
+    <string name="pair_code_empty">请填 6 位配对码</string>
+    <string name="pair_code_ok">连接</string>
+    <string name="pair_checking">正在用配对码连接…</string>
+    <string name="err_pair_invalid">配对码不对</string>
+    <string name="err_pair_expired">配对码已过期或已经用过，请在 Hob 里重新生成一个</string>
 </resources>

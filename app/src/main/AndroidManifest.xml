@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -70,6 +71,20 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!--
+          扫码界面（zxing-android-embedded 自带）。库自己的清单里默认锁成 sensorLandscape，
+          这里覆盖成 fullSensor，避免某些机器上扫码界面被锁成横屏。
+        -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:clearTaskOnLaunch="true"
+            tools:ignore="DiscouragedApi"
+            tools:replace="android:screenOrientation"
+            android:screenOrientation="fullSensor"
+            android:stateNotNeeded="true"
+            android:theme="@style/zxing_CaptureTheme"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+
         <!-- 把 cacheDir/update/ 下的安装包临时暴露给系统安装器 -->
         <provider
             android:name="androidx.core.content.FileProvider"

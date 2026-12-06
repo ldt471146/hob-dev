@@ -4,9 +4,9 @@
 服务器提供（React SPA），本仓库不重写任何界面逻辑，也**不内置任何服务器地址**。
 
 - 包名：`com.hob.client`（debug 包是 `com.hob.client.debug`，两者可同时安装）
-- 版本：`1.0.1`（versionCode 2）
+- 版本：`1.0.2`（versionCode 3）
 - minSdk 26 / targetSdk 34 / compileSdk 34
-- 产物：`dist/HobClient-1.0.1-release.apk`（约 5.3 MB）、`dist/HobClient-1.0.1-debug.apk`（约 6.8 MB）
+- 产物：`dist/HobClient-1.0.2-release.apk`（约 5.5 MB）、`dist/HobClient-1.0.2-debug.apk`（约 7 MB）
 - 带 App 内自动更新：服务端 `/api/client/latest` + `/api/client/apk`，下载后校验 SHA-256 再交给系统安装器
 
 ## 目录结构
@@ -178,6 +178,24 @@ versionName "1.0.1"
    - 返回键：`canGoBack()` 就 `goBack()`，否则退出应用（`OnBackPressedCallback`）。
    - `onReceivedSslError` 一律 `cancel()`，坏证书绝不放行。
 
+## 扫码配对
+
+服务端接口（另一个任务在实现）：
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST {base}/api/pair/new` | 需登录，返回 `{ code: "123456", expiresAt: <ms> }` |
+| `POST {base}/api/pair/claim` | **不需要登录**，body `{ code }`；成功 `Set-Cookie: hob=...` + `{ ok: true }`，失败 400/410 + `{ error }` |
+
+二维码内容是一个 URI：`hob://connect?url=<URL 编码后的服务器地址>&code=<6 位数字>`
+
+客户端（`PairingActivity` + `PairUri`）：
+
+- **扫码连接**：`zxing-android-embedded`（纯离线解码，不联网、不依赖 Google Play 服务）。首次点会申请相机权限，拒绝就提示「可以用下面的密码登录」，不卡死。扫到码后只认 `hob://connect?...`，别的二维码报「不是 Hob 的配对码」。
+- **输入配对码**：地址用页面上那个输入框，弹窗填 6 位数字。
+- 两条路都是：先 `GET {url}/api/me` 确认是 Hob → `POST {url}/api/pair/claim {code}` → 拿到 `hob=...` cookie 后**和密码登录走同一条路**（`enterMain()`：存地址 + 注入 CookieManager + 进主界面）。
+- 失败提示按情况给：码不对（400）/ 过期或已用过（410，优先显示服务端返回的 `error`）/ 连不上 / 不是 Hob / 二维码不是配对码。
+
 ## 文件上传 / 下载
 
 - **上传**：`WebChromeClient.onShowFileChooser` → `ACTION_GET_CONTENT`（多选时用
@@ -262,7 +280,8 @@ versionName "1.0.1"
 2. 打开 Hob。第一屏是配对页：
    - 填服务器地址，例如 `https://grokbot.diecast.cloud` 或 `http://192.168.1.10:30148`
      （不写协议也能试）。
-   - 填密码，点「连接」。
+   - 或者点「扫码连接」扫 Hob 里的配对二维码，或点「输入配对码」填 6 位码（都不用输密码）。
+   - 也可以填密码，点「连接」。
    - 预期：连不上时给具体原因；密码错时显示「密码不正确」；成功后直接进 Hob 首页。
 3. 首页应该是你平时在浏览器里看到的界面，登录态已在，不需要再登一次。
 4. 逐项验收：
