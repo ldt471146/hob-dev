@@ -7,6 +7,7 @@ import { fileIcon } from "../file-icons.ts";
 import { Icon } from "../icons.tsx";
 import { jobStatusIcon } from "./status-meta.tsx";
 import { DetailRow } from "./DetailRow.tsx";
+import { ContextUsageCard } from "./ContextUsage.tsx";
 import { groupSidebarFiles, routineSummary, sidebarInfoValues } from "../sidebar-data.ts";
 import { assistantSessionKey, loadAssistantSkills, loadAssistantTopicConfig, loadGroupArtifacts, loadGroupProfile, loadSidebarCollections, loadSidebarFiles, loadSidebarJobs, openArtifact, openFilePreview, openJob, openPlugins, openSidebarPage, setGroupPanelRootTab, shallow, useAppSelect } from "../store.ts";
 import { exportConversationMarkdown } from "../download.ts";
@@ -123,6 +124,7 @@ export function PanelRootDetails({ groupId, topicId, part, desktopRow, modelsRow
         </button>
       ) : null}
     </div> : null}
+    {part !== "tabs" ? <ContextUsageCard assistantId={aid} topicId={topicId} groupId={groupId} /> : null}
     {part !== "info" ? <>
     <div className="sidebar-tabs" ref={tabsRef}><div className="seg" style={{ "--seg-count": tabs.length, "--seg-index": tabs.findIndex((entry) => entry.key === tab) } as React.CSSProperties}>{tabs.map(({ key, label }) => <button key={key} className={tab === key ? "on" : ""} onClick={() => selectTab(key)}>{label}</button>)}</div></div>
     {tab === "artifacts" && groupId ? <ArtifactList groupId={groupId} /> : <div key={tab} className="sidebar-tab-content"><div className="group-card sidebar-list">

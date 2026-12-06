@@ -2,6 +2,14 @@
 import { t } from "../../shared/i18n.ts";
 import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
 import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
+import {
+  CONTEXT_RESET_CONFIRM,
+  CONTEXT_WRITE_HEADER,
+  CONTEXT_WRITE_HEADER_VALUE,
+  type CompactContextResult,
+  type ContextUsage,
+  type ResetContextResult,
+} from "../../shared/context.ts";
 import type {
   CommunityDetailResult,
   CommunityInstallResult,
@@ -1020,5 +1028,27 @@ export const community = {
   },
   refresh(): Promise<{ snapshot: CommunitySnapshot }> {
     return req<{ snapshot: CommunitySnapshot }>("/api/community/refresh", json({}, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+};
+
+/**
+ * 助手上下文的用量 / 整理 / 清空（契约见 shared/context.ts）。写操作要带 `X-Hob-Context-Request: 1`，
+ * 服务端拿它挡跨站表单；单独成一组，不塞进 HobApi：演示（mock）里用不到，也不该让假后端去实现。
+ */
+const CONTEXT_WRITE_HEADERS = { [CONTEXT_WRITE_HEADER]: CONTEXT_WRITE_HEADER_VALUE };
+
+export const contextApi = {
+  /** 当前上下文的用量；助手话题带上 topicId。 */
+  usage(assistantId: string, topicId?: string): Promise<ContextUsage> {
+    return req<ContextUsage>(`/api/assistants/${encodeURIComponent(assistantId)}/context${queryString({ topicId })}`);
+  },
+  /** 手动整理一次：正在回复或已经在整理时服务端给 409。 */
+  compact(assistantId: string, topicId?: string): Promise<CompactContextResult> {
+    return req<CompactContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/compact`, json({ ...(topicId ? { topicId } : {}) }, "POST", CONTEXT_WRITE_HEADERS));
+  },
+  /** 清空对话历史：破坏性操作，请求体固定带 confirm（服务端也认这个）。 */
+  reset(assistantId: string, options: { keepSummary?: boolean; topicId?: string } = {}): Promise<ResetContextResult> {
+    const body = { confirm: CONTEXT_RESET_CONFIRM, ...(options.keepSummary !== undefined ? { keepSummary: options.keepSummary } : {}), ...(options.topicId ? { topicId: options.topicId } : {}) };
+    return req<ResetContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/context/reset`, json(body, "POST", CONTEXT_WRITE_HEADERS));
   },
 };

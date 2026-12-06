@@ -45,6 +45,36 @@
 .list-row :is(.nm, .pv, .mname, .mprev, .rprov, .history-content > span, .sidebar-row > span > *) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-card { border-radius: 16px; background: var(--field); overflow: hidden; box-shadow: inset 0 0 0 0.5px var(--surface-hairline); }
 .sidebar-card, .sidebar-info, .sidebar-list { margin-bottom: 14px; }
+/* 上下文用量（对话详情里）：标题 + 整理/清空、进度条、两行小字。 */
+.ctx-card { margin-bottom: 14px; padding: 12px var(--sidebar-inset); display: flex; flex-direction: column; gap: 8px; }
+.ctx-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--text2); }
+.ctx-acts { display: inline-flex; align-items: center; gap: 6px; }
+.ctx-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+  color: var(--text2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .ctx-btn:not(:disabled):hover { background: var(--sel); color: var(--text); }
+}
+.ctx-btn:disabled { opacity: 0.55; cursor: default; }
+.ctx-btn.danger { color: var(--danger); }
+.ctx-meter { height: 6px; border-radius: 999px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); overflow: hidden; }
+.ctx-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--t-mid) var(--ease-out), background-color var(--t-fast) var(--ease-soft); }
+.ctx-meter.warn .ctx-fill { background: var(--warn); }
+.ctx-meter.bad .ctx-fill { background: var(--danger); }
+.ctx-line { font-size: 12.5px; color: var(--text); font-variant-numeric: tabular-nums; }
+.ctx-note { font-size: 11.5px; color: var(--text3); line-height: 1.45; }
+.ctx-ok { font-size: 11.5px; color: var(--ok); }
+.ctx-error { font-size: 11.5px; color: var(--danger); }
+.ctx-warn { font-size: 12.5px; color: var(--text2); line-height: 1.5; }
+.ctx-check { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text); cursor: pointer; }
+.ctx-check > span { flex: 1; min-width: 0; }
+.ctx-check input[type="checkbox"]:not(.tog) { width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
 .sidebar-card { padding: 12px var(--sidebar-inset); overflow: visible; }
 .group-member-models-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 12px var(--sidebar-inset) 0; color: var(--text2); font-size: 12px; }
 .group-member-models-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
