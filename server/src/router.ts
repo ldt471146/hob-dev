@@ -6,9 +6,11 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { newId } from "./ids.ts";
 import { placeFields, placeOf, samePlace, sessionKey } from "./place.ts";
-import type { AgentSession, AgentSessionEvent, ProjectedSessionEntry, SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, AgentSessionEvent, CompactionEntry, ProjectedSessionEntry, SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import { resizeImage, SessionManager as SessionManagerImpl } from "@earendil-works/pi-coding-agent";
 import { t } from "../../shared/i18n.ts";
+import type { CompactContextResult, ContextModelInfo, ContextUsage, ResetContextResult } from "../../shared/context.ts";
+import { compactionStats, ContextError, estimateContext } from "./context-usage.ts";
 import { readTodos, releaseIdleTodos, todosBusy } from "./todos.ts";
 import { assistantTodosPath, assistantWorkDir, engineDir, systemDir } from "./config.ts";
 import type {
@@ -676,6 +678,8 @@ export class RouterManager {
   private suggestionEpoch = new Map<string, number>();
   /** 不在内存里的会话：上次查过的会话文件修改时间，文件没变就不再打开 */
   private idleChecked = new Map<string, number>();
+  /** 正在手动整理 / 清空上下文的会话键：挡住重复点击和并发压缩 */
+  private compacting = new Set<string>();
   private disposed = false;
   /** 启动后正在排队的自动续跑会话（键 → 任务令牌，供 isBusy / waitIdle / cancelPendingResume 使用）。 */
   private pendingResumes = new Map<string, { assistantId: string; place: Place; cancelled: boolean }>();
@@ -1575,6 +1579,205 @@ export class RouterManager {
 
   private async waitForCompaction(state: RouterState): Promise<void> {
     while (state.compactionPromise) await state.compactionPromise;
+  }
+
+  // ---------- 上下文：看用量、手动整理、清空 ----------
+
+  /** 这条会话当前的对话模型（含上下文窗口）；一个可用模型都没有时是 null。 */
+  private async conversationModelFor(assistant: Assistant, place?: Place): Promise<ContextModelInfo | null> {
+    await this.runtime.models.get();
+    const effective = assistantForPlace(this.store, assistant, place, this.runtime.models, this.runtime.settings.settings.models);
+    let ref: string;
+    try {
+      ref = conversationPick(this.runtime.settings.settings.models, effective).ref;
+    } catch {
+      return null;
+    }
+    const info = ref ? this.runtime.models.find(ref) : undefined;
+    if (!info) return ref ? { ref, name: ref, contextWindow: null } : null;
+    return { ref: info.ref, name: info.name, contextWindow: info.contextWindow ?? null };
+  }
+
+  /** 上下文用量：只读会话条目，不打开会话、不调模型。 */
+  async contextUsage(assistantId: string, place?: Place): Promise<ContextUsage> {
+    const assistant = this.assistant(assistantId);
+    const target = placeOf(place);
+    const entries = this.sessionEntries(assistantId, target);
+    const { messages, estimatedTokens } = estimateContext(entries);
+    const stats = compactionStats(entries);
+    const model = await this.conversationModelFor(assistant, target);
+    const contextWindow = model?.contextWindow ?? null;
+    const state = this.routers.get(sessionKey(assistantId, target));
+    return {
+      assistantId,
+      ...(target.topicId ? { topicId: target.topicId } : {}),
+      messages,
+      estimatedTokens,
+      estimated: true,
+      percent: contextWindow && contextWindow > 0 ? Math.round((estimatedTokens / contextWindow) * 1000) / 10 : null,
+      model,
+      compactionCount: stats.count,
+      lastCompactedAt: stats.lastAt,
+      lastCompactedTokens: stats.lastTokens,
+      busy: this.isBusy(assistantId, target),
+      compacting: this.compacting.has(sessionKey(assistantId, target)) || Boolean(state?.compactionPromise || state?.session?.isCompacting),
+    };
+  }
+
+  /** 群会话要按成员分开整理，这里不做：HTTP 层用同一个错误给出 400。 */
+  private assertNotGroup(place: Place): void {
+    if (place.groupId) throw new ContextError(400, "CONTEXT_UNSUPPORTED", t("群会话的上下文要按成员分开处理，这里不支持。"));
+  }
+
+  /**
+   * 手动整理一次上下文：复用 SDK 的 compact()（和自动压缩、闲置整理同一条摘要逻辑）。
+   * 正在回复（409 CONTEXT_BUSY）或已经在整理（409 CONTEXT_COMPACTING）时不压，绝不边跑边压。
+   */
+  async compactContext(assistantId: string, place?: Place): Promise<CompactContextResult> {
+    const target = placeOf(place);
+    this.assertNotGroup(target);
+    this.assistant(assistantId);
+    const key = sessionKey(assistantId, target);
+    while (this.rewinding.has(key)) await this.rewinding.get(key);
+    if (this.compacting.has(key)) throw new ContextError(409, "CONTEXT_COMPACTING", t("正在整理上下文，请稍等。"));
+    if (this.isBusy(assistantId, target)) throw new ContextError(409, "CONTEXT_BUSY", t("助手正在回复，等这一轮结束再整理。"));
+    const state = await this.ensure(assistantId, target);
+    // 打开会话这段时间里用户可能又发了一条：再确认一次，宁可不压也不边跑边压
+    if (this.isBusy(assistantId, target) || state.session?.isStreaming) throw new ContextError(409, "CONTEXT_BUSY", t("助手正在回复，等这一轮结束再整理。"));
+    if (this.compacting.has(key) || state.compactionPromise || state.session?.isCompacting) throw new ContextError(409, "CONTEXT_COMPACTING", t("正在整理上下文，请稍等。"));
+    const session = state.session;
+    if (!session) throw new ContextError(500, "CONTEXT_FAILED", t("会话还没打开，请稍后再试。"));
+    this.compacting.add(key);
+    // 新消息等这次整理完再进模型（和闲置整理用同一个字段）
+    const run = (async () => {
+      this.setActivity(state, { state: "thinking", label: t("正在整理前面的对话…") });
+      try {
+        return await session.compact();
+      } finally {
+        this.setActivity(state, null);
+      }
+    })();
+    const waiting = run.then(() => undefined, () => undefined);
+    state.compactionPromise = waiting;
+    try {
+      const result = await run;
+      // 这一轮已经整理过了，别再让闲置整理对同一轮重复压一次
+      state.compactedTurnAt = state.lastTurnEndedAt ?? this.lastTurnEndedAt(state);
+      // 整理已经结束：先放开标记再取用量，返回的用量里 compacting 是 false
+      this.compacting.delete(key);
+      if (state.compactionPromise === waiting) state.compactionPromise = undefined;
+      const usage = await this.contextUsage(assistantId, target);
+      return {
+        ok: true,
+        summary: result.summary,
+        tokensBefore: result.tokensBefore,
+        estimatedTokensAfter: result.estimatedTokensAfter ?? usage.estimatedTokens,
+        usage,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/Nothing to compact/i.test(message)) throw new ContextError(400, "CONTEXT_NOTHING_TO_COMPACT", t("这段对话还很短，没有可以整理的内容。"));
+      throw new ContextError(502, "CONTEXT_COMPACT_FAILED", t("整理上下文失败：{reason}", { reason: message }));
+    } finally {
+      this.compacting.delete(key);
+      if (state.compactionPromise === waiting) state.compactionPromise = undefined;
+      this.maybeRelease(state);
+      this.touch(state);
+    }
+  }
+
+  /**
+   * 清空上下文：只丢对话历史，助手档案、技能、记忆、任务都不动。
+   * keepSummary（默认 true）先把之前的要点压成一条摘要留着（复用 compact() 的摘要），
+   * false 就是彻底清空，模型什么都不记得。压缩保留摘要、对话照旧；清空是对话没了。
+   */
+  async resetContext(assistantId: string, options: { keepSummary?: boolean } = {}, place?: Place): Promise<ResetContextResult> {
+    const target = placeOf(place);
+    this.assertNotGroup(target);
+    this.assistant(assistantId);
+    const keepSummary = options.keepSummary !== false;
+    const key = sessionKey(assistantId, target);
+    while (this.rewinding.has(key)) await this.rewinding.get(key);
+    if (this.compacting.has(key)) throw new ContextError(409, "CONTEXT_COMPACTING", t("正在整理上下文，请稍等。"));
+    if (this.isBusy(assistantId, target)) throw new ContextError(409, "CONTEXT_BUSY", t("助手正在回复，等这一轮结束再清空。"));
+    this.compacting.add(key);
+    try {
+      const state = await this.ensure(assistantId, target);
+      if (this.isBusy(assistantId, target) || state.session?.isStreaming) throw new ContextError(409, "CONTEXT_BUSY", t("助手正在回复，等这一轮结束再清空。"));
+      if (state.compactionPromise || state.session?.isCompacting) throw new ContextError(409, "CONTEXT_COMPACTING", t("正在整理上下文，请稍等。"));
+      const file = this.sessionFile(assistantId, target);
+      const header = state.manager?.getHeader() ?? readSessionFile(file).header;
+      const entries = state.manager?.getEntries() ?? readSessionFile(file).entries;
+      const removedMessages = estimateContext(entries).messages;
+      if (!header || !entries.length) {
+        this.compacting.delete(key);
+        return { ok: true, keptSummary: false, summary: null, removedMessages, usage: await this.contextUsage(assistantId, target) };
+      }
+      const kept = keepSummary ? await this.summaryForReset(state, entries) : undefined;
+      // 对话里等着回答的问题随对话一起作废（和回退同一套处理）
+      for (const approval of this.store.approvals()) {
+        if (approval.assistantId !== assistantId || approval.source !== "router" || approval.status !== "pending" || !samePlace(placeOf(approval), target)) continue;
+        const expired = { ...approval, status: "expired" as const };
+        this.store.saveApproval(expired);
+        this.bus.emit({ type: "approval", approval: expired });
+      }
+      this.clearSuggestions(assistantId, target);
+      // 先把内存里的会话放掉，再整体重写文件（writeRewindFiles 会留一份备份）
+      this.forgetSession(assistantId, target);
+      writeRewindFiles([{ file, lines: kept ? [header, kept] : [header] }], () => this.saveStateOf(assistantId, {
+        reactions: {},
+        readAt: new Date().toISOString(),
+      }, target));
+      this.bus.emit({ type: "conversation-rewound", target: "assistant", id: assistantId, ...(target.topicId ? { topicId: target.topicId } : {}) });
+      this.publishPlaceSummary(assistantId, target);
+      // 已经写完：先放开标记再取用量，返回的用量里 compacting 是 false
+      this.compacting.delete(key);
+      return {
+        ok: true,
+        keptSummary: Boolean(kept),
+        summary: kept?.summary ?? null,
+        removedMessages,
+        usage: await this.contextUsage(assistantId, target),
+      };
+    } finally {
+      this.compacting.delete(key);
+    }
+  }
+
+  /**
+   * 清空前压一条摘要：复用 compact()（不另写一套摘要），把结果整理成一条自足的压缩条目
+   * —— 只留它自己，前面的条目全丢，模型看到的就是这条摘要。
+   */
+  private async summaryForReset(state: RouterState, entries: SessionEntry[]): Promise<CompactionEntry | undefined> {
+    const last = entries.at(-1);
+    if (!last) return undefined;
+    // 已经整理过、后面也没新内容：直接留现有的这条摘要
+    if (last.type === "compaction") return { ...last, parentId: null, firstKeptEntryId: last.id };
+    const session = state.session;
+    if (!session) return undefined;
+    let result: Awaited<ReturnType<AgentSession["compact"]>>;
+    try {
+      this.setActivity(state, { state: "thinking", label: t("正在整理前面的对话…") });
+      result = await session.compact();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // 太短、没有可整理的内容：没什么要点可留，照常清空
+      if (/Nothing to compact/i.test(message)) return undefined;
+      throw new ContextError(502, "CONTEXT_COMPACT_FAILED", t("清空前要压一条摘要，这一步失败了：{reason}。对话没有动。", { reason: message }));
+    } finally {
+      this.setActivity(state, null);
+    }
+    const id = newId("c-");
+    return {
+      type: "compaction",
+      id,
+      parentId: null,
+      timestamp: new Date().toISOString(),
+      summary: result.summary,
+      firstKeptEntryId: id,
+      tokensBefore: result.tokensBefore,
+      ...(result.usage ? { usage: result.usage } : {}),
+    };
   }
 
   /** 新条目的时间取会话条目自己的时间，和 GET /items 推导出来的一致。 */

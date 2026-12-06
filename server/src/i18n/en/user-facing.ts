@@ -159,11 +159,31 @@ const communityEn: Record<string, TranslationEntry> = {
   "GitHub 令牌格式不对。": "The GitHub token format is invalid.",
 };
 
+const contextEn: Record<string, TranslationEntry> = {
+  // 上下文用量 / 手动整理 / 清空
+  "缺少上下文写入标记，请求被拒绝。": "The context write header is missing, so the request was rejected.",
+  "群会话的上下文要按成员分开处理，这里不支持。": "A group conversation keeps one context per member; this endpoint only handles single chats and topics.",
+  "助手正在回复，等这一轮结束再整理。": "The assistant is still replying. Wait for this turn to finish before compacting.",
+  "助手正在回复，等这一轮结束再清空。": "The assistant is still replying. Wait for this turn to finish before clearing the context.",
+  "正在整理上下文，请稍等。": "The context is being compacted right now. Try again in a moment.",
+  "这段对话还很短，没有可以整理的内容。": "This conversation is too short to compact.",
+  "整理上下文失败：{reason}": "Compacting the context failed: {reason}",
+  "清空前要压一条摘要，这一步失败了：{reason}。对话没有动。": "Compacting a summary before clearing failed: {reason}. The conversation was left untouched.",
+  "会话还没打开，请稍后再试。": "The session is not open yet. Try again in a moment.",
+  "清空上下文会丢掉全部对话，请求体要带 confirm: \"reset\"。": "Clearing the context drops the whole conversation; the request body must include confirm: \"reset\".",
+  "keepSummary 只能是 true 或 false。": "keepSummary must be true or false.",
+  "话题 id 不合法。": "The topic id is invalid.",
+  "话题不存在。": "That topic does not exist.",
+  "请求体必须是 JSON 对象。": "The request body must be a JSON object.",
+  "正在整理前面的对话…": "Compacting the earlier conversation…",
+};
+
 /** English translations for server text shown to users. */
 export const userFacingEn: Record<string, TranslationEntry> = {
   ...jobActionsEn,
   ...hobpackEn,
   ...communityEn,
+  ...contextEn,
   // 连接配对
   "请填写 6 位配对码。": "Enter the 6-digit pairing code.",
   "兑换配对码只能用 POST。": "Pairing codes can only be redeemed with POST.",
