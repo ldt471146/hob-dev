@@ -10,7 +10,6 @@ export const hobpackEn = {
   "导出为 .hobpack": "Export as .hobpack",
   "导出「{name}」": "Export “{name}”",
   "正在打包并检查里面的内容…": "Packing and checking the contents…",
-  "已导出「{name}」": "Exported “{name}”",
   "已保存「{name}」": "Saved “{name}”",
   "仍然导出": "Export anyway",
   "导出已过期，请重新导出。": "This export expired; export it again.",
@@ -20,18 +19,13 @@ export const hobpackEn = {
     "This package cannot be produced yet: deal with the notes below, then export again.",
   "换一台 Hob，在市场页的「助手与群」里选这个文件就能导入；导入后默认停用，等你确认才启用。":
     "On another Hob, open “Assistants & groups” in the market and pick this file to import it. Everything starts disabled until you confirm.",
-  "类型": "Type",
   "作者": "Author",
   "版本": "Version",
-  "内容": "Contents",
   "体积": "Size",
-  "模型": "Models",
   "哈希": "Hash",
-  "未填写": "Not set",
   "只有基本档案": "Just the basic profile",
   "不依赖特定模型": "No particular model",
   "{size} · {n} 个文件": { one: "{size} · {n} file", other: "{size} · {n} files" },
-  "{n} 个助手": { one: "{n} assistant", other: "{n} assistants" },
   "{n} 个群": { one: "{n} group", other: "{n} groups" },
   "{n} 个技能": { one: "{n} skill", other: "{n} skills" },
   "{n} 个脚本": { one: "{n} script", other: "{n} scripts" },
@@ -70,7 +64,6 @@ export const hobpackEn = {
   // 导入：选文件
   "把 .hobpack 文件拖到这里": "Drop a .hobpack file here",
   "或者点下面的按钮选一个文件，最大 10 MB。": "Or pick one with the button below; 10 MB max.",
-  "选择文件": "Choose file",
   "正在检查这个包：结构、哈希、脚本和敏感内容…": "Checking the package: structure, hashes, scripts, and sensitive content…",
 
   // 导入：预览
@@ -82,12 +75,7 @@ export const hobpackEn = {
   "助手以「待激活」状态创建：不能接收消息，不参与自动选人。技能放进隔离区、不写技能索引，技能列表里看不到。任何脚本都不会自动运行。":
     "Assistants are created as “waiting for activation”: they cannot receive messages or be picked automatically. Skills go to quarantine and are not added to the skill index, so they stay out of the skill list. No script runs on its own.",
   "将创建": "Will create",
-  "成员": "Members",
-  "助手": "Assistant",
-  "群": "Group",
-  "群主": "Owner",
   "导入方式": "Import as",
-  "新建": "Create new",
   "另存为副本": "Save as copy",
   "复用现有助手": "Reuse existing assistant",
   "跳过": "Skip",
@@ -98,7 +86,6 @@ export const hobpackEn = {
   "至少要导入一个助手": "Import at least one assistant",
 
   // 导入：技能与脚本
-  "技能": "Skills",
   "默认都不导入": "none imported by default",
   "与本机通用技能同名": "same name as a general skill here",
   "有脚本选了「不导入」：整份技能会被跳过。": "A script is marked “don’t import”: the whole skill will be skipped.",
@@ -106,11 +93,8 @@ export const hobpackEn = {
   "这个脚本怎么处理": "What to do with this script",
   "仅存放，保持禁用": "Keep, stay disabled",
   "不导入": "Don’t import",
-  "查看": "View",
   "看文件": "Files",
   "收起文件": "Hide files",
-  "收起": "Hide",
-  "正在读取…": "Reading…",
 
   // 导入：话题、规则、提示词
   "话题模板": "Topic templates",
@@ -124,10 +108,7 @@ export const hobpackEn = {
   "舍弃": "Discard",
 
   // 导入：提交与完成
-  "确认导入": "Import",
-  "取消": "Cancel",
   "还有 {n} 项没有选完": { one: "{n} item still needs a choice", other: "{n} items still need a choice" },
-  "还有 {n} 项": { one: "{n} more", other: "{n} more" },
   "「{name}」还没选要复用哪个助手": "“{name}” still needs an assistant to reuse",
   "「{name}」的 {path} 还没选": "“{name}” still needs a decision for {path}",
   "已导入": "Imported",
