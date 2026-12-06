@@ -8,4 +8,5 @@
          页面加载后还会用页面自己上报的 theme-color 覆盖成精确值。 -->
     <color name="chrome_bg">#FFFFFF</color>
     <color name="chrome_icon">#1F2937</color>
+    <color name="danger">#B3261E</color>
 </resources>

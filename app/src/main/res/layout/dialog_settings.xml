@@ -12,9 +12,50 @@
         android:paddingLeft="24dp"
         android:paddingRight="24dp"
         android:paddingTop="4dp"
-        android:paddingBottom="12dp"
+        android:paddingBottom="8dp"
         android:textAppearance="?attr/textAppearanceBodyMedium"
         android:alpha="0.7" />
+
+    <!-- 换服务器 / 退出登录放在最上面：用户找不到退出登录，就别把它埋在列表底部 -->
+    <TextView
+        android:id="@+id/changeServerRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
+        android:gravity="center_vertical"
+        android:paddingLeft="24dp"
+        android:paddingRight="24dp"
+        android:text="@string/settings_change_server"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textStyle="bold"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <TextView
+        android:id="@+id/logoutRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
+        android:gravity="center_vertical"
+        android:paddingLeft="24dp"
+        android:paddingRight="24dp"
+        android:text="@string/settings_logout"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="@color/danger"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginLeft="24dp"
+        android:layout_marginRight="24dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
+        android:background="?attr/colorOutlineVariant"
+        android:alpha="0.4" />
 
     <LinearLayout
         android:id="@+id/checkUpdateRow"
@@ -45,32 +86,4 @@
             android:textAppearance="?attr/textAppearanceBodySmall"
             android:alpha="0.6" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/changeServerRow"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="56dp"
-        android:gravity="center_vertical"
-        android:paddingLeft="24dp"
-        android:paddingRight="24dp"
-        android:text="@string/settings_change_server"
-        android:textAppearance="?attr/textAppearanceBodyLarge"
-        android:background="?attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true" />
-
-    <TextView
-        android:id="@+id/logoutRow"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="56dp"
-        android:gravity="center_vertical"
-        android:paddingLeft="24dp"
-        android:paddingRight="24dp"
-        android:text="@string/settings_logout"
-        android:textAppearance="?attr/textAppearanceBodyLarge"
-        android:background="?attr/selectableItemBackground"
-        android:clickable="true"
-        android:focusable="true" />
 </LinearLayout>

@@ -6,7 +6,11 @@ import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -358,6 +362,7 @@ class MainActivity : AppCompatActivity() {
         if (color == chromeColor) return
         chromeColor = color
         topBar.setBackgroundColor(color)
+        styleMenuButton(color)
         window.statusBarColor = color
         window.navigationBarColor = color
         if (this::webView.isInitialized) webView.setBackgroundColor(color)
@@ -366,6 +371,26 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = lightBackground
             isAppearanceLightNavigationBars = lightBackground
         }
+    }
+
+    /**
+     * ⋮ 要看得出是个按钮：32dp 圆形浅底 + 水波纹。底色按顶栏明暗自动取（深底加白、浅底加黑），
+     * 这样页面换配色时也不会糊在一起。
+     */
+    private fun styleMenuButton(barColor: Int) {
+        val dark = Color.luminance(barColor) < 0.5f
+        val fill = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(28, 0, 0, 0)
+        val ripple = if (dark) Color.argb(70, 255, 255, 255) else Color.argb(56, 0, 0, 0)
+        val inset = (6 * resources.displayMetrics.density).toInt()
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill)
+        }
+        menuButton.background = RippleDrawable(
+            ColorStateList.valueOf(ripple),
+            InsetDrawable(circle, inset),
+            null,
+        )
     }
 
     /** 问网页当前的主题色（它自己维护 meta[name=theme-color]），让顶栏和页面颜色一致。 */
