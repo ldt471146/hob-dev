@@ -18,11 +18,19 @@ export interface HobConfig {
   /** scrypt 哈希，见 password.ts；明文密码在首次启动时转成它 */
   passwordHash: string;
   cookieSecret: string;
+  /**
+   * 是否信任反代头（X-Forwarded-For / X-Real-IP / X-Forwarded-Host/Proto）。
+   * 默认关闭：只认这次连接的对端地址，客户端自带的反代头一律不看。
+   * 只有 Hob 前面确实挂了一层反代（Caddy/nginx）时才打开，打开后取 XFF 的最后一跳。
+   * 开关来自环境变量 HOB_TRUST_PROXY（优先）或 config.json 的 trustProxy。
+   */
+  trustProxy?: boolean;
 }
 
 export const DEFAULT_CONFIG: Omit<HobConfig, "passwordHash" | "cookieSecret"> = {
   host: "127.0.0.1",
   port: 30148,
+  trustProxy: false,
 };
 
 export function expandHome(path: string): string {
@@ -189,6 +197,13 @@ function writeAtomic(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
+/** 布尔环境变量：没设返回 undefined（好让调用方回落到配置文件），设了就按 1/true/yes/on 判定。 */
+function envFlag(value: string | undefined): boolean | undefined {
+  const text = (value ?? "").trim().toLowerCase();
+  if (!text) return undefined;
+  return ["1", "true", "yes", "on"].includes(text);
+}
+
 /** 读 HOB_HOME/system/config.json；首次启动时创建（cookieSecret 随机生成）。
  * 密码存哈希：文件里还是明文 password，或者用了 HOB_PASSWORD，就转成哈希写回。
  */
@@ -222,6 +237,8 @@ export function loadConfig(home: string, env: NodeJS.ProcessEnv = process.env): 
     passwordHash,
     cookieSecret:
       typeof stored.cookieSecret === "string" && stored.cookieSecret ? stored.cookieSecret : randomBytes(32).toString("hex"),
+    // 环境变量优先（HOB_TRUST_PROXY=0 能关掉文件里的开关），否则看 config.json，默认不信任
+    trustProxy: envFlag(env.HOB_TRUST_PROXY) ?? stored.trustProxy === true,
   };
   if (needWrite) writeConfig(home, config);
   return config;
@@ -244,6 +261,7 @@ export function writeConfig(home: string, config: HobConfig): void {
     port: config.port,
     passwordHash: config.passwordHash,
     cookieSecret: config.cookieSecret,
+    trustProxy: config.trustProxy === true,
   };
   writeAtomic(join(systemDir(home), CONFIG_FILE), `${JSON.stringify(out, null, 2)}\n`);
 }

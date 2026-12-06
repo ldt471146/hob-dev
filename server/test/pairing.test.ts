@@ -1,13 +1,16 @@
 // 连接配对：一次性配对码换登录 Cookie（扫码 / 手填码连服务器）。
 // 码只在内存里，所以测试里用可控的时钟推进过期，不去等 5 分钟。
 import { describe, expect, it } from "vitest";
+import type { Context } from "hono";
 import type { PairCodeView } from "../../shared/types.ts";
 import { PAIR_GLOBAL_LIMIT, PAIR_IP_LIMIT, PAIR_MAX_WRONG, PAIR_TTL_MS, PairingStore, type PairingOptions } from "../src/pairing.ts";
+import { clientIp } from "../src/router-pair.ts";
 import { createApp } from "../src/http.ts";
 import { makeHob } from "./helpers.ts";
 
 interface Harness {
   app: ReturnType<typeof createApp>;
+  runtime: ReturnType<typeof makeHob>["runtime"];
   cookie: string;
   clock: { at: number };
   newCode: (headers?: Record<string, string>) => Promise<Response>;
@@ -31,6 +34,7 @@ async function setup(pairing: Omit<PairingOptions, "now"> = {}): Promise<Harness
   const cookie = login.headers.get("set-cookie")?.split(";")[0] ?? "";
   return {
     app,
+    runtime: hob.runtime,
     cookie,
     clock,
     newCode: (headers = {}) => app.request("/api/pair/new", { method: "POST", headers: { cookie, ...headers } }),
@@ -73,12 +77,18 @@ describe("连接配对：发码", () => {
     }
   });
 
-  it("地址优先 Origin，其次反代头，最后用请求自己的 Host", async () => {
+  it("地址优先 Origin，其次反代头（只在开启可信反代时），最后用请求自己的 Host", async () => {
     const hob = await setup();
     try {
       const fromOrigin = await body<PairCodeView>(await hob.qr({ origin: "http://192.168.1.9:30148" }));
       expect(fromOrigin.url).toBe("http://192.168.1.9:30148");
 
+      // 默认不信任反代头：伪造的 X-Forwarded-Host 不能把扫码地址带跑
+      const spoofed = await body<PairCodeView>(await hob.qr({ "x-forwarded-proto": "https", "x-forwarded-host": "evil.example.net" }));
+      expect(spoofed.url).toBe("http://localhost");
+
+      // 明确开启可信反代后才看反代头
+      hob.runtime.config.trustProxy = true;
       const fromForwarded = await body<PairCodeView>(await hob.qr({ "x-forwarded-proto": "https", "x-forwarded-host": "hob.diecast.cloud" }));
       expect(fromForwarded.url).toBe("https://hob.diecast.cloud");
       expect(fromForwarded.uri).toContain("url=https%3A%2F%2Fhob.diecast.cloud");
@@ -194,8 +204,9 @@ describe("连接配对：兑换", () => {
     }
   });
 
-  it("限流：同一 IP 超过额度就 429，换 IP 还能兑换", async () => {
+  it("限流：同一 IP 超过额度就 429，换 IP 还能兑换（开启可信反代时按 XFF 最后一跳算）", async () => {
     const hob = await setup({ ipLimit: 3, maxWrong: 100 });
+    hob.runtime.config.trustProxy = true;
     try {
       const view = await body<PairCodeView>(await hob.newCode());
       for (let i = 0; i < 3; i += 1) {
@@ -213,8 +224,7 @@ describe("连接配对：兑换", () => {
     }
   });
 
-  it("格式不对（不是 6 位数字）直接 400，不消耗码也不计错", async () => {
-    const hob = await setup();
+  it("格式不对（不是 6 位数字）直接 400，不消耗码也不计错", async () => {    const hob = await setup();
     try {
       const view = await body<PairCodeView>(await hob.newCode());
       for (const value of ["12345", "1234567", "abcdef", "", 123456, null]) {
@@ -251,6 +261,77 @@ describe("连接配对：兑换", () => {
     } finally {
       hob.close();
     }
+  });
+});
+
+describe("连接配对：限流键（反代信任）", () => {
+  it("默认只认 socket 地址：换 X-Forwarded-For / X-Real-IP 也绕不开单 IP 限流", async () => {
+    const hob = await setup({ ipLimit: 3, maxWrong: 100 });
+    try {
+      const view = await body<PairCodeView>(await hob.newCode());
+      for (let i = 0; i < 3; i += 1) {
+        // 每次换一个伪造的 XFF（测试请求没有 socket 信息 → 都归到同一档 unknown）
+        const res = await hob.claim("999999", { "x-forwarded-for": `203.0.113.${i + 1}` });
+        expect(res.status).toBe(400);
+      }
+      const blocked = await hob.claim(view.code, { "x-forwarded-for": "198.51.100.9" });
+      expect(blocked.status).toBe(429);
+      expect((await body<{ code: string }>(blocked)).code).toBe("PAIR_RATE_LIMITED");
+      expect(blocked.headers.get("set-cookie")).toBeNull();
+      // X-Real-IP 同样不认
+      const viaRealIp = await hob.claim(view.code, { "x-real-ip": "198.51.100.10" });
+      expect(viaRealIp.status).toBe(429);
+    } finally {
+      hob.close();
+    }
+  });
+
+  it("开启可信反代后按最后一跳计数：改第一段（客户端能伪造的那段）不影响限流", async () => {
+    const hob = await setup({ ipLimit: 3, maxWrong: 100 });
+    hob.runtime.config.trustProxy = true;
+    try {
+      const view = await body<PairCodeView>(await hob.newCode());
+      for (let i = 0; i < 3; i += 1) {
+        const res = await hob.claim("999999", { "x-forwarded-for": `10.0.0.${i + 1}, 203.0.113.7` });
+        expect(res.status).toBe(400);
+      }
+      const blocked = await hob.claim(view.code, { "x-forwarded-for": "10.9.9.9, 203.0.113.7" });
+      expect(blocked.status).toBe(429);
+      // 最后一跳不同的另一个来源不受这个额度影响
+      const other = await hob.claim(view.code, { "x-forwarded-for": "203.0.113.7, 198.51.100.9" });
+      expect(other.status).toBe(200);
+    } finally {
+      hob.close();
+    }
+  });
+});
+
+describe("clientIp", () => {
+  const fake = (headers: Record<string, string>, remote?: string): Context =>
+    ({
+      req: { header: (name: string) => headers[name.toLowerCase()] },
+      env: remote ? { incoming: { socket: { remoteAddress: remote } } } : undefined,
+    }) as unknown as Context;
+
+  it("默认不信任任何反代头，只取 socket 地址", () => {
+    expect(clientIp(fake({ "x-forwarded-for": "203.0.113.7" }, "10.1.2.3"))).toBe("10.1.2.3");
+    expect(clientIp(fake({ "x-real-ip": "203.0.113.7" }, "10.1.2.3"))).toBe("10.1.2.3");
+    expect(clientIp(fake({ "x-forwarded-for": "203.0.113.7" }))).toBe("unknown");
+    // IPv4-mapped IPv6 归一成 IPv4，同一个来源不会算成两个键
+    expect(clientIp(fake({}, "::ffff:10.1.2.3"))).toBe("10.1.2.3");
+  });
+
+  it("开启可信反代后取 XFF 最后一跳，而不是第一段", () => {
+    expect(clientIp(fake({ "x-forwarded-for": "1.1.1.1, 203.0.113.7" }, "127.0.0.1"), true)).toBe("203.0.113.7");
+    expect(clientIp(fake({ "x-forwarded-for": "1.1.1.1, 2.2.2.2, 203.0.113.7" }, "127.0.0.1"), true)).toBe("203.0.113.7");
+    // 带端口 / IPv4-mapped 的写法也能归一
+    expect(clientIp(fake({ "x-forwarded-for": "203.0.113.7:5555" }), true)).toBe("203.0.113.7");
+    expect(clientIp(fake({ "x-forwarded-for": "::ffff:203.0.113.7" }), true)).toBe("203.0.113.7");
+    // 没有 XFF 时退到 X-Real-IP
+    expect(clientIp(fake({ "x-real-ip": "203.0.113.8" }), true)).toBe("203.0.113.8");
+    // 最后一跳不是合法 IP：退回 socket，不采信更早的段（那些是客户端自己写的）
+    expect(clientIp(fake({ "x-forwarded-for": "203.0.113.7, not-an-ip" }, "127.0.0.1"), true)).toBe("127.0.0.1");
+    expect(clientIp(fake({}), true)).toBe("unknown");
   });
 });
 

@@ -146,6 +146,7 @@ npm run build && npm --prefix electron run build:win
 | `HOB_PORT` | `30148` | 后端 HTTP / WebSocket 端口 |
 | `HOB_HOST` | `127.0.0.1` | 监听地址 |
 | `HOB_PASSWORD` | — | 初始登录密码（仅首次启动需要） |
+| `HOB_TRUST_PROXY` | 关闭 | 只在 Hob 前面确实挂了反代时打开：信任 `X-Forwarded-For`/`X-Real-IP`/`X-Forwarded-Host`（取**最后一跳**）。默认关闭，只认连接的对端地址，客户端自带的反代头一律忽略。 |
 | `HOB_WEB_PORT` | `5173` | 前端 Vite 开发端口 |
 | `HOB_DESKTOP_URL` / `HOB_DESKTOP_TOKEN` | — | 可选云桌面服务地址与令牌 |
 

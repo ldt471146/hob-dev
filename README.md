@@ -144,6 +144,7 @@ All runtime data lives inside `HOB_HOME` (`~/.hob` by default), cleanly separate
 | `HOB_PORT` | `30148` | Backend HTTP / WebSocket port |
 | `HOB_HOST` | `127.0.0.1` | Bind address |
 | `HOB_PASSWORD` | — | Initial sign-in password (first launch only) |
+| `HOB_TRUST_PROXY` | off | Only set when Hob sits behind a reverse proxy: trust `X-Forwarded-For`/`X-Real-IP`/`X-Forwarded-Host` (the **last** hop). Off by default — the socket peer address is used and client-supplied proxy headers are ignored. |
 | `HOB_WEB_PORT` | `5173` | Vite dev server port |
 | `HOB_DESKTOP_URL` / `HOB_DESKTOP_TOKEN` | — | Optional cloud desktop connection |
 
