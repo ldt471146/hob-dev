@@ -4,9 +4,9 @@
 服务器提供（React SPA），本仓库不重写任何界面逻辑，也**不内置任何服务器地址**。
 
 - 包名：`com.hob.client`（debug 包是 `com.hob.client.debug`，两者可同时安装）
-- 版本：`1.0.3`（versionCode 4）
+- 版本：`1.0.4`（versionCode 5）
 - minSdk 26 / targetSdk 34 / compileSdk 34
-- 产物：`dist/HobClient-1.0.3-release.apk`（约 5.6 MB）、`dist/HobClient-1.0.3-debug.apk`（约 7 MB）
+- 产物：`dist/HobClient-1.0.4-release.apk`（约 5.6 MB）、`dist/HobClient-1.0.4-debug.apk`（约 7 MB）
 - 带 App 内自动更新：服务端 `/api/client/latest` + `/api/client/apk`，下载后校验 SHA-256 再交给系统安装器
 
 ## 目录结构
@@ -169,8 +169,10 @@ versionName "1.0.1"
 
 2. **WebView**（`MainActivity`）
    - 加载 `{base}/`。Cookie 在 `loadUrl` **之前**注入，所以首页直接就带着登录态。
-   - 顶部只有一条 44dp 的极简条：**不显示服务器地址**（地址在「设置」里看），无标题、无阴影、
-     和状态栏同色，右边一个 ⋮ 按钮（32dp 圆形浅底 + 水波纹，看得出是按钮；菜单：刷新 / 用系统浏览器打开 / 设置）。
+   - 顶部只有一条 40dp 的极简条：**不显示服务器地址**（地址在「设置」里看），无阴影、和状态栏同色。
+     左边是页面标题（WebView 的 `document.title`，SPA 没设标题时就是 Hob，超长省略号），
+     右边一个 ⋮ 按钮（32dp 圆形浅底 + 水波纹；菜单：刷新 / 用系统浏览器打开 / 设置）。
+     **不做浮动按钮**：Hob 网页手机版头部右上角有自己的一组按钮（`.chead-right`），浮上去会打架。
    - 设置弹窗里**最上面就是「换服务器 / 重新登录」和红色「退出登录」**，不用滚也找得到。
    - 顶栏颜色跟着页面走：页面自己维护 `<meta name="theme-color">`，注入一小段 JS 把它读回来
      （并盯住变化），状态栏、导航栏、顶栏一起上色，深色背景下自动切成浅色状态栏图标。

@@ -5,15 +5,28 @@
     android:orientation="vertical">
 
     <!--
-      顶部这一条：44dp、无标题、无阴影、背景和状态栏同色（@color/chrome_bg，运行时会被页面
-      自己上报的 theme-color 覆盖），右边只有一个 ⋮。不加标题是因为网页自己已经有一条头部，
-      再叠一个应用名就成了两条。
+      顶部这一条：40dp、无阴影、背景和状态栏同色（@color/chrome_bg，运行时会被页面自己上报的
+      theme-color 覆盖）。左边是页面标题（WebView 的 document.title，SPA 没设标题时就是 Hob），
+      右边一个 ⋮ 按钮。
     -->
     <FrameLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
         android:layout_height="@dimen/top_bar_height"
         android:background="@color/chrome_bg">
+
+        <TextView
+            android:id="@+id/pageTitle"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="46dp"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text="@string/app_name"
+            android:textColor="@color/chrome_icon"
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
 
         <ImageButton
             android:id="@+id/menuButton"

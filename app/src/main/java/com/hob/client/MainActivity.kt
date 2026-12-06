@@ -51,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -80,6 +81,14 @@ private const val CHROME_COLOR_JS = """
   try{
     var m=document.querySelector('meta[name="theme-color"]');
     if(m&&window.MutationObserver){new MutationObserver(report).observe(m,{attributes:true,attributeFilter:['content']});}
+  }catch(e){}
+  function title(){
+    try{if(window.HobAndroid&&window.HobAndroid.pageTitle)window.HobAndroid.pageTitle(document.title||'');}catch(e){}
+  }
+  title();
+  try{
+    var t=document.querySelector('title');
+    if(t&&window.MutationObserver){new MutationObserver(title).observe(t,{childList:true,characterData:true,subtree:true});}
   }catch(e){}
 })();
 """
@@ -113,6 +122,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var topBar: View
     private lateinit var menuButton: ImageButton
+    private lateinit var pageTitle: TextView
     private lateinit var progress: ProgressBar
     private lateinit var errorView: View
     private lateinit var errorBody: TextView
@@ -204,6 +214,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         topBar = findViewById(R.id.topBar)
         menuButton = findViewById(R.id.menuButton)
+        pageTitle = findViewById(R.id.pageTitle)
         progress = findViewById(R.id.progress)
         errorView = findViewById(R.id.errorView)
         errorBody = findViewById(R.id.errorBody)
@@ -381,7 +392,7 @@ class MainActivity : AppCompatActivity() {
         val dark = Color.luminance(barColor) < 0.5f
         val fill = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(28, 0, 0, 0)
         val ripple = if (dark) Color.argb(70, 255, 255, 255) else Color.argb(56, 0, 0, 0)
-        val inset = (6 * resources.displayMetrics.density).toInt()
+        val inset = (4 * resources.displayMetrics.density).toInt()
         val circle = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(fill)
@@ -391,6 +402,22 @@ class MainActivity : AppCompatActivity() {
             InsetDrawable(circle, inset),
             null,
         )
+    }
+
+    /**
+     * 顶栏左边的标题：取网页的 document.title（SPA 没设标题时就是 Hob）。
+     * 空标题回落到应用名，别留一条空白。
+     */
+    private fun updateTitle(raw: String?) {
+        val text = raw?.trim().orEmpty()
+        pageTitle.text = if (text.isEmpty()) getString(R.string.app_name) else text
+    }
+
+    /** evaluateJavascript 回传的是 JSON 字面量，取出里面的字符串。 */
+    private fun jsonString(raw: String?): String? = try {
+        if (raw == null || raw == "null") null else JSONTokener(raw).nextValue() as? String
+    } catch (e: Exception) {
+        null
     }
 
     /** 问网页当前的主题色（它自己维护 meta[name=theme-color]），让顶栏和页面颜色一致。 */
@@ -432,6 +459,7 @@ class MainActivity : AppCompatActivity() {
             // 出错时 onPageFinished 照样会来，别把错误页关掉
             if (!loadFailed) errorView.visibility = View.GONE
             reportChromeColor()
+            webView.evaluateJavascript("document.title") { value -> updateTitle(jsonString(value)) }
             deliverPendingShare()
         }
 
@@ -504,6 +532,10 @@ class MainActivity : AppCompatActivity() {
                 pendingPermissionWanted = wanted
                 permissionLauncher.launch(missing.toTypedArray())
             }
+        }
+
+        override fun onReceivedTitle(view: WebView?, title: String?) {
+            updateTitle(title)
         }
 
         override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
@@ -821,6 +853,12 @@ class MainActivity : AppCompatActivity() {
         fun chromeColor(color: String) {
             val parsed = parseCssColor(color) ?: return
             runOnUiThread { applyChromeColor(parsed) }
+        }
+
+        /** 网页换了 document.title（SPA 内部跳转）时同步到顶栏。 */
+        @JavascriptInterface
+        fun pageTitle(title: String) {
+            runOnUiThread { updateTitle(title) }
         }
 
         @JavascriptInterface
