@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自建 Hob 常见 http://ip:端口 部署，所以要允许明文 http。
+  https 仍然只信任系统 CA，不信任用户安装的 CA，也不允许 user 证书。
+  界面上会对 http 地址给出「不安全」提示（见 PairingActivity）。
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools" tools:ignore="InsecureBaseConfiguration">
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

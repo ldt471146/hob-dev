@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hob</string>
+
+    <!-- 配对页 -->
+    <string name="pairing_title">连接到你的 Hob</string>
+    <string name="pairing_subtitle">填你部署 Hob 的地址和密码。这台客户端不保存任何服务器地址的预设，连谁由你决定。</string>
+    <string name="pairing_url_label">服务器地址</string>
+    <string name="pairing_url_hint">例如 https://hob.example.com 或 http://192.168.1.10:30148</string>
+    <string name="pairing_password_label">密码</string>
+    <string name="pairing_connect">连接</string>
+    <string name="pairing_connecting">正在连接…</string>
+    <string name="pairing_insecure_http">⚠ 这是 http 明文连接：密码和聊天内容在网络上不加密，只在可信局域网里这样用。</string>
+    <string name="pairing_saved_server">上次连接：%1$s</string>
+
+    <string name="err_url_empty">请填写服务器地址</string>
+    <string name="err_url_invalid">地址格式不对，应该是 https://域名 或 http://ip:端口</string>
+    <string name="err_password_empty">请填写密码</string>
+    <string name="err_unreachable">连不上 %1$s（%2$s）。检查地址、端口、防火墙，以及手机是否和服务器在同一网络。</string>
+    <string name="err_not_hob">%1$s 有响应，但看起来不是 Hob（%2$s）。确认地址和端口对不对。</string>
+    <string name="err_bad_password">密码不正确</string>
+    <string name="err_login_failed">登录失败：HTTP %1$d</string>
+    <string name="err_no_cookie">服务器登录成功但没有下发登录 Cookie，可能是反代改写了响应头。</string>
+    <string name="err_cookie_store">登录成功，但系统 WebView 可能还没写入登录状态。如果打开后要求重新登录，在网页里再登一次即可。</string>
+    <string name="err_storage_plain">这台设备的加密存储不可用，登录信息只在本次运行期间有效。</string>
+
+    <!-- 主界面 -->
+    <string name="menu_reload">刷新</string>
+    <string name="menu_settings">设置</string>
+    <string name="menu_open_browser">用系统浏览器打开</string>
+    <string name="load_failed_title">打不开页面</string>
+    <string name="load_failed_body">%1$s</string>
+    <string name="retry">重试</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_server">服务器：%1$s</string>
+    <string name="settings_change_server">换服务器 / 重新登录</string>
+    <string name="settings_logout">退出登录</string>
+    <string name="settings_close">关闭</string>
+    <string name="settings_about">Hob 客户端 %1$s（%2$s）\n界面由服务器提供，本客户端只负责连接与显示。</string>
+    <string name="logout_confirm_title">退出登录？</string>
+    <string name="logout_confirm_body">会清掉这台设备上保存的登录状态，服务器上的数据不受影响。</string>
+    <string name="logout_confirm_ok">退出</string>
+    <string name="cancel">取消</string>
+    <string name="share_delivered">已把分享内容交给 Hob</string>
+    <string name="share_failed">分享内容没能自动带入，请在 Hob 里手动粘贴或选择文件</string>
+    <string name="share_http_no_files">服务器是 http，浏览器不启用后台服务，图片无法自动带入；请在 Hob 里用附件按钮选择</string>
+    <string name="share_too_big">分享的文件太大（上限 16 MB）</string>
+    <string name="download_started">开始下载 %1$s</string>
+    <string name="download_failed">下载失败</string>
+    <string name="download_blob_unsupported">这种下载方式暂不支持，请在网页里长按图片/文件另存</string>
+    <string name="chooser_pick_file">选择文件</string>
+    <string name="permission_denied">没有相应权限，语音/拍照功能不可用</string>
+</resources>

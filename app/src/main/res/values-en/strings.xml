@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hob</string>
+
+    <string name="pairing_title">Connect to your Hob</string>
+    <string name="pairing_subtitle">Enter the address of the Hob server you run and its password. This client ships with no server preset.</string>
+    <string name="pairing_url_label">Server address</string>
+    <string name="pairing_url_hint">e.g. https://hob.example.com or http://192.168.1.10:30148</string>
+    <string name="pairing_password_label">Password</string>
+    <string name="pairing_connect">Connect</string>
+    <string name="pairing_connecting">Connecting…</string>
+    <string name="pairing_insecure_http">⚠ Plain http: your password and chats are not encrypted on the wire. Only use this on a trusted LAN.</string>
+    <string name="pairing_saved_server">Last connected: %1$s</string>
+
+    <string name="err_url_empty">Enter a server address</string>
+    <string name="err_url_invalid">Invalid address, expected https://host or http://ip:port</string>
+    <string name="err_password_empty">Enter the password</string>
+    <string name="err_unreachable">Cannot reach %1$s (%2$s). Check the address, port, firewall, and whether the phone is on the same network.</string>
+    <string name="err_not_hob">%1$s responded, but it does not look like Hob (%2$s).</string>
+    <string name="err_bad_password">Wrong password</string>
+    <string name="err_login_failed">Login failed: HTTP %1$d</string>
+    <string name="err_no_cookie">The server accepted the login but sent no cookie. A reverse proxy may be rewriting headers.</string>
+    <string name="err_cookie_store">Signed in, but the system WebView may not have kept the session yet. If the page asks you to sign in again, just do it there.</string>
+    <string name="err_storage_plain">Encrypted storage is unavailable on this device; the login only lasts for this run.</string>
+
+    <string name="menu_reload">Reload</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_open_browser">Open in system browser</string>
+    <string name="load_failed_title">Cannot open the page</string>
+    <string name="load_failed_body">%1$s</string>
+    <string name="retry">Retry</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_server">Server: %1$s</string>
+    <string name="settings_change_server">Change server / sign in again</string>
+    <string name="settings_logout">Sign out</string>
+    <string name="settings_close">Close</string>
+    <string name="settings_about">Hob client %1$s (%2$s)\nThe UI comes from your server; this client only connects and displays it.</string>
+    <string name="logout_confirm_title">Sign out?</string>
+    <string name="logout_confirm_body">This clears the saved session on this device. Data on the server is untouched.</string>
+    <string name="logout_confirm_ok">Sign out</string>
+    <string name="cancel">Cancel</string>
+    <string name="share_delivered">Shared content handed to Hob</string>
+    <string name="share_failed">Could not bring the shared content in; paste or pick the file inside Hob</string>
+    <string name="share_http_no_files">The server is plain http, so no service worker and images cannot be attached automatically; use the attach button inside Hob</string>
+    <string name="share_too_big">Shared file too large (16 MB limit)</string>
+    <string name="download_started">Downloading %1$s</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_blob_unsupported">This download type is not supported; long-press the file inside the page instead</string>
+    <string name="chooser_pick_file">Pick a file</string>
+    <string name="permission_denied">Permission denied, voice/camera unavailable</string>
+</resources>
