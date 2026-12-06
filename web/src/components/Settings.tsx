@@ -2748,7 +2748,7 @@ function SearchProviderDetail({ provider, configured, busy, save }: { provider: 
   );
 }
 
-const REPO_URL = "https://github.com/Usernames686/hob/tree/my-hob";
+const REPO_URL = "https://github.com/ldt471146/hob-dev";
 const UPSTREAM_REPO_URL = "https://github.com/FFatTiger/hob";
 
 /** 关于页：版本、更新状态、数据目录，以及仓库入口。 */
@@ -2854,7 +2854,7 @@ export function AboutView({
             </button>
           </span>
         </div>
-        <LinkRow icon="github" label="GitHub" value="Usernames686/hob · my-hob" href={REPO_URL} />
+        <LinkRow icon="github" label="GitHub" value="ldt471146/hob-dev" href={REPO_URL} />
       </div>
     </>
   );
