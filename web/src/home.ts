@@ -16,7 +16,7 @@ export const RECENT_MS = 24 * 3600 * 1000;
  * 「对话」里的一行：助手或群。两种东西混在一起按最近消息排，
  * 位置（order）和置顶用同一套规则，群的位置记在本地（见 store 的 GroupPrefs）。
  */
-export type HomeFilter = "all" | "assistants" | "jobs" | "routines";
+export type HomeFilter = "all" | "assistants" | "groups" | "jobs" | "routines";
 export type HomeOrder = "recent" | "custom";
 
 /** 首页的一行：助手或群。 */
@@ -207,8 +207,10 @@ export interface HomeGroups {
   pins: ConversationEntry[];
   /** 等你处理节按最近活跃提上来的助手和群。 */
   attention: ConversationEntry[];
-  /** 第 2 节剩下的助手和群。 */
+  /** 助手一节剩下的助手（群不混在这里，见 groupRows）。 */
   rows: ConversationEntry[];
+  /** 群聊一节：没置顶、也不在等你处理里的群，排序规则和助手一样。 */
+  groupRows: ConversationEntry[];
   hidden: AssistantSummary[];
   asks: Approval[];
   live: Job[];
@@ -221,7 +223,8 @@ export interface HomeGroups {
 }
 
 /**
- * 首页：置顶下面依次是等你处理、助手（助手和群）、任务、定时任务。
+ * 首页：置顶下面依次是等你处理、助手、群聊、任务、定时任务。
+ * 助手和群分成两节（各自排序），群不会混在助手列表里。
  * 搜索时只列匹配的助手和群，其它组全隐藏。
  */
 export function homeGroups(s: HomeSource, now = Date.now()): HomeGroups {
@@ -255,7 +258,10 @@ export function homeGroups(s: HomeSource, now = Date.now()): HomeGroups {
   const byRecent = (a: ConversationEntry, b: ConversationEntry) =>
     Number(running.has(b)) - Number(running.has(a)) || byLast(a, b) || a.since.localeCompare(b.since) || a.id.localeCompare(b.id);
   const sortRows = (items: ConversationEntry[]) => [...items].sort(order === "custom" && !searching ? byListOrder : byRecent);
-  const rows = sortRows(remaining.filter((row) => !row.hidden));
+  // 先按同一套规则排好，再拆成助手、群聊两节（「固定顺序」的位置两节共用一条数轴）
+  const visible = sortRows(remaining.filter((row) => !row.hidden));
+  const rows = visible.filter((row): row is Extract<ConversationEntry, { kind: "assistant" }> => row.kind === "assistant");
+  const groupRows = visible.filter((row): row is Extract<ConversationEntry, { kind: "group" }> => row.kind === "group");
   const hidden = remaining.filter((row): row is Extract<ConversationEntry, { kind: "assistant" }> => row.kind === "assistant" && row.hidden).map((row) => row.a);
   const asks: Approval[] = searching
     ? []
@@ -270,27 +276,30 @@ export function homeGroups(s: HomeSource, now = Date.now()): HomeGroups {
         .sort(byEnded)
         .slice(0, RECENT);
   const routines = searching ? [] : s.routines.filter((r) => r.active).sort((a, b) => minuteOfDay(a) - minuteOfDay(b));
-  const filterRows = (rowsToShow: ConversationEntry[]) => {
-    if (searching) return rowsToShow;
-    if (filter === "assistants") return rowsToShow;
-    return filter === "all" ? rowsToShow : [];
-  };
-  const filteredAttention = filter === "all" || filter === "assistants" ? attention : [];
-  const filteredRows = filterRows(rows);
-  const filteredHidden = filter === "all" || filter === "assistants" ? hidden : [];
-  const filteredLive = filter === "routines" || filter === "assistants" ? [] : live;
-  const filteredRecent = filter === "routines" || filter === "assistants" ? [] : recent;
-  const tasks = filter === "routines" || filter === "assistants" ? [] : [...filteredLive, ...filteredRecent];
-  const filteredRoutines = filter === "jobs" || filter === "assistants" ? [] : routines;
+  const assistantsTab = filter === "all" || filter === "assistants";
+  const groupsTab = filter === "all" || filter === "groups";
+  // 等你处理：全部、助手两档照旧把助手和群都提上来，群聊这档只提群
+  const filteredAttention = assistantsTab ? attention : filter === "groups" ? attention.filter((row) => row.kind === "group") : [];
+  const filteredRows = assistantsTab ? rows : [];
+  const filteredGroups = groupsTab ? groupRows : [];
+  const filteredHidden = assistantsTab ? hidden : [];
+  // 任务和定时任务只在「全部 / 任务 / 定时任务」三档里出现
+  const noTasks = filter === "routines" || filter === "assistants" || filter === "groups";
+  const filteredLive = noTasks ? [] : live;
+  const filteredRecent = noTasks ? [] : recent;
+  const tasks = noTasks ? [] : [...filteredLive, ...filteredRecent];
+  const filteredRoutines = filter === "jobs" || filter === "assistants" || filter === "groups" ? [] : routines;
   const categoryHasContent = searching
-    ? Boolean(filteredRows.length || filteredHidden.length)
+    ? Boolean(filteredRows.length || filteredGroups.length || filteredHidden.length)
     : filter === "assistants"
       ? Boolean(filteredAttention.length || filteredRows.length || filteredHidden.length)
-      : filter === "jobs"
-        ? tasks.length > 0
-        : filter === "routines"
-          ? filteredRoutines.length > 0
-          : Boolean(filteredAttention.length || filteredRows.length || filteredHidden.length || tasks.length || filteredRoutines.length);
+      : filter === "groups"
+        ? Boolean(filteredAttention.length || filteredGroups.length)
+        : filter === "jobs"
+          ? tasks.length > 0
+          : filter === "routines"
+            ? filteredRoutines.length > 0
+            : Boolean(filteredAttention.length || filteredRows.length || filteredGroups.length || filteredHidden.length || tasks.length || filteredRoutines.length);
   const empty = !categoryHasContent;
-  return { searching, pins, attention: filteredAttention, rows: filteredRows, hidden: filteredHidden, asks, live: filteredLive, recent: filteredRecent, tasks, routines: filteredRoutines, empty };
+  return { searching, pins, attention: filteredAttention, rows: filteredRows, groupRows: filteredGroups, hidden: filteredHidden, asks, live: filteredLive, recent: filteredRecent, tasks, routines: filteredRoutines, empty };
 }

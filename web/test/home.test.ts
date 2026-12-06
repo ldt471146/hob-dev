@@ -175,17 +175,41 @@ describe("首页分组", () => {
       query: "",
     }, NOW);
     expect(result.attention.map((row) => row.id)).toEqual(["unread", "done", "stuck"]);
-    expect(result.rows.map((row) => row.id)).toEqual(["busy", "running", "quiet"]);
+    expect(result.rows.map((row) => row.id)).toEqual(["running", "quiet"]);
+    expect(result.groupRows.map((row) => row.id)).toEqual(["busy"]);
   });
   it("筛选只保留对应的首页分节", () => {
     const base = {
-      assistants: [asst("a")], jobs: index([job("live", "running", { startedAt: minsAgo(2) })]), approvals: {}, routines: [routine("r", true)], query: "",
+      assistants: [asst("a")], groups: [group("g", { last: { at: minsAgo(3), speaker: "user", text: "在吗" } })], jobs: index([job("live", "running", { startedAt: minsAgo(2) })]), approvals: {}, routines: [routine("r", true)], query: "",
     };
     expect(homeGroups({ ...base, homeFilter: "assistants" }, NOW).rows.map((row) => row.id)).toEqual(["a"]);
+    expect(homeGroups({ ...base, homeFilter: "assistants" }, NOW).groupRows).toEqual([]);
     expect(homeGroups({ ...base, homeFilter: "assistants" }, NOW).tasks).toEqual([]);
+    expect(homeGroups({ ...base, homeFilter: "groups" }, NOW).rows).toEqual([]);
+    expect(homeGroups({ ...base, homeFilter: "groups" }, NOW).groupRows.map((row) => row.id)).toEqual(["g"]);
+    expect(homeGroups({ ...base, homeFilter: "groups" }, NOW).tasks).toEqual([]);
+    expect(homeGroups({ ...base, homeFilter: "groups" }, NOW).routines).toEqual([]);
     expect(homeGroups({ ...base, homeFilter: "jobs" }, NOW).rows).toEqual([]);
+    expect(homeGroups({ ...base, homeFilter: "jobs" }, NOW).groupRows).toEqual([]);
     expect(homeGroups({ ...base, homeFilter: "jobs" }, NOW).tasks.map((item) => item.id)).toEqual(["live"]);
     expect(homeGroups({ ...base, homeFilter: "routines" }, NOW).routines.map((item) => item.id)).toEqual(["r"]);
+  });
+
+  it("群聊这一档只提群：等你处理里的群也留着，助手不进", () => {
+    const ask = (id: string, extra: Partial<Approval> = {}) => approval(`ap-${id}`, "pending", { assistantId: "hob", createdAt: minsAgo(2), ...extra });
+    const result = homeGroups({
+      assistants: [asst("hob", { last: { text: "请选", at: minsAgo(3) } })],
+      groups: [group("team", { last: { at: minsAgo(1), speaker: "hob", text: "请确认" } }), group("quiet", { last: { at: minsAgo(9), speaker: "hob", text: "在的" } })],
+      jobs: {},
+      approvals: index([ask("hob"), ask("team", { groupId: "team" })]),
+      routines: [],
+      query: "",
+      homeFilter: "groups",
+    }, NOW);
+    expect(result.attention.map((row) => row.id)).toEqual(["team"]);
+    expect(result.rows).toEqual([]);
+    expect(result.groupRows.map((row) => row.id)).toEqual(["quiet"]);
+    expect(result.empty).toBe(false);
   });
 
   it("固定顺序只作用于助手节，未排过的退回最近活跃", () => {
@@ -313,11 +337,11 @@ describe("置顶先后", () => {
   });
 });
 
-describe("群和助手混在一起", () => {
+describe("群和助手", () => {
   const source = (assistants: AssistantSummary[], groups: GroupSummary[], groupPrefs: Record<string, { pinned: boolean; pinOrder?: number }> = {}) =>
     homeGroups({ assistants, groups, groupPrefs, jobs: {}, approvals: {}, routines: [], query: "" }, NOW);
 
-  it("对话里群和助手按最近消息排在一起", () => {
+  it("助手和群分成两节：各自按最近消息排，群不混进助手", () => {
     const result = source(
       [
         asst("hob", { name: "Hob", last: { text: "刚看完了", at: minsAgo(30) } }),
@@ -325,8 +349,10 @@ describe("群和助手混在一起", () => {
       ],
       [group("g-home", { name: "家里机器", last: { at: minsAgo(10), speaker: "server", text: "开始检查下载目录" } })],
     );
-    expect(result.rows.map((row) => row.id)).toEqual(["house", "g-home", "hob"]);
-    expect(result.rows.map((row) => row.kind)).toEqual(["assistant", "group", "assistant"]);
+    expect(result.rows.map((row) => row.id)).toEqual(["house", "hob"]);
+    expect(result.rows.map((row) => row.kind)).toEqual(["assistant", "assistant"]);
+    expect(result.groupRows.map((row) => row.id)).toEqual(["g-home"]);
+    expect(result.groupRows.map((row) => row.kind)).toEqual(["group"]);
   });
 
   it("群置顶后排进头部那一排，位置和助手共用一条数轴", () => {
@@ -341,7 +367,7 @@ describe("群和助手混在一起", () => {
     expect(result.pins.map((row) => row.id)).toEqual(["page", "hob", "g-home"]);
   });
 
-  it("没排过位置的群排在排过的后面，按最近消息", () => {
+  it("群聊一节里没排过位置的群排在排过的后面，按最近消息", () => {
     const result = source(
       [asst("hob", { last: { text: "旧消息", at: minsAgo(90) } })],
       [
@@ -349,7 +375,8 @@ describe("群和助手混在一起", () => {
         group("g-new", { last: { at: minsAgo(3), speaker: "user", text: "新" } }),
       ],
     );
-    expect(result.rows.map((row) => row.id)).toEqual(["g-new", "g-old", "hob"]);
+    expect(result.rows.map((row) => row.id)).toEqual(["hob"]);
+    expect(result.groupRows.map((row) => row.id)).toEqual(["g-new", "g-old"]);
   });
 
   it("搜索同时命中群名和负责什么", () => {
@@ -366,7 +393,8 @@ describe("群和助手混在一起", () => {
       NOW,
     );
     expect(result.searching).toBe(true);
-    expect(result.rows.map((row) => row.id)).toEqual(["g-home"]);
+    expect(result.rows).toEqual([]);
+    expect(result.groupRows.map((row) => row.id)).toEqual(["g-home"]);
   });
 
   it("群里有没回答的提问卡，群那行记成等你；别的群的卡片不算", () => {
@@ -389,9 +417,10 @@ describe("群和助手混在一起", () => {
         group("t-two", { parentId: "g-topics", unread: 0, busy: ["qa"], last: { at: minsAgo(5), speaker: "qa", text: "验收中" } }),
       ],
     );
-    // 只剩群和助手两行；置顶那一排也不列话题
-    expect(result.rows.map((row) => row.id)).toEqual(["g-topics", "hob"]);
-    const row = result.rows.find((entry) => entry.id === "g-topics");
+    // 只剩群和助手两行（群在群聊那节）；置顶那一排也不列话题
+    expect(result.rows.map((row) => row.id)).toEqual(["hob"]);
+    expect(result.groupRows.map((row) => row.id)).toEqual(["g-topics"]);
+    const row = result.groupRows.find((entry) => entry.id === "g-topics");
     expect(row?.kind === "group" ? row.g.unread : null).toBe(3);
     expect(row?.kind === "group" ? row.g.busy : null).toEqual(["dev", "qa"]);
     // 预览和时间取综合和各话题里最新的那条，出自话题就带上话题名；有话题在动，群在首页里跟着往上排

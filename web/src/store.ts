@@ -219,7 +219,7 @@ export interface State {
   theme: Theme;
   palette: Palette;
   query: string;
-  homeFilter: "all" | "assistants" | "jobs" | "routines";
+  homeFilter: "all" | "assistants" | "groups" | "jobs" | "routines";
   homeOrder: "recent" | "custom";
   homeAttachments: Attachment[];
   awayDismissedAt: string;
@@ -395,9 +395,9 @@ function parsePanel(raw: string): PanelState {
   return { kind: "now" };
 }
 
-function storedHomeFilter(): "all" | "assistants" | "jobs" | "routines" {
+function storedHomeFilter(): "all" | "assistants" | "groups" | "jobs" | "routines" {
   const value = localStorage.getItem(HOME_FILTER_KEY);
-  return value === "assistants" || value === "jobs" || value === "routines" ? value : "all";
+  return value === "assistants" || value === "groups" || value === "jobs" || value === "routines" ? value : "all";
 }
 
 function storedHomeOrder(): "recent" | "custom" {

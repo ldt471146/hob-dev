@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
 import type { AssistantSummary, AssistantTopicSummary, GroupSummary, Job } from "../../../shared/types.ts";
 import { plainText } from "../../../shared/plain-text.ts";
-import { homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry } from "../home.ts";
+import { homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry, type HomeOrder } from "../home.ts";
 import { assistantStatus } from "../sidebar-data.ts";
 import { Icon } from "../icons.tsx";
 import { AssistantAvatar, type AvatarMark } from "../sprites.tsx";
@@ -19,6 +19,7 @@ import { JOB_STATUS, StatusTag, jobStatusMeta } from "./status-meta.tsx";
 import { Empty } from "./Empty.tsx";
 import { activityParts } from "./Panel.tsx";
 import { GroupRow } from "./Groups.tsx";
+import { NewGroupDialog } from "./GroupCreate.tsx";
 
 /** 行里的状态只看这几份数据：切页、打开别的对话都不牵动首页这些行。 */
 type StatusSource = Pick<State, "jobs" | "approvals" | "delegations"> & Partial<Pick<State, "assistantTopics">>;
@@ -261,6 +262,7 @@ function HomeFilters({ filter }: { filter: State["homeFilter"] }) {
   const options: { value: State["homeFilter"]; label: string }[] = [
     { value: "all", label: t("全部") },
     { value: "assistants", label: t("助手") },
+    { value: "groups", label: t("群聊") },
     { value: "jobs", label: t("任务") },
     { value: "routines", label: t("定时任务") },
   ];
@@ -308,36 +310,58 @@ function Face({ owner, size, moving }: { owner: AssistantSummary | undefined; si
   return <AssistantAvatar assistant={owner} size={size} petState={moving ? "thinking" : undefined} />;
 }
 
-/** 空的那一组显示提示。 */
-function Slot({ title, text }: { title: string; text: string }) {
+/** 空的那一组显示提示（可以带一个入口按钮）。 */
+function Slot({ title, text, action }: { title: string; text: string; action?: { label: string; onClick: () => void } }) {
   return (
     <Section title={title}>
-      <Empty>{text}</Empty>
+      <Empty action={action}>{text}</Empty>
     </Section>
   );
 }
 
 /**
- * 置顶下面那一串（等你处理、助手、任务、定时任务；收起的助手默认折起来，和手机一样）。
+ * 「最近活跃 / 固定顺序」和编辑把手：助手、群聊两节共用同一份顺序，
+ * 只出现在当前能看见的第一节标题右边，避免两个标题各挂一个。
+ */
+function OrderBar({ order, editing, onEdit }: { order: HomeOrder; editing: boolean; onEdit: (editing: boolean) => void }) {
+  return (
+    <span className="home-order-bar">
+      {order === "custom" ? (
+        <button className={`more home-edit${editing ? " on" : ""}`} onClick={() => onEdit(!editing)}>{editing ? t("完成") : t("编辑")}</button>
+      ) : null}
+      <button className="more home-order" onClick={() => { onEdit(false); setHomeOrder(order === "recent" ? "custom" : "recent"); }}>
+        <Icon name="updown" size={12} />{order === "recent" ? t("最近活跃") : t("固定顺序")}
+      </button>
+    </span>
+  );
+}
+
+/**
+ * 置顶下面那一串（等你处理、助手、群聊、任务、定时任务；收起的助手默认折起来，和手机一样）。
  * 行高（size）按各边的列表来：手机 36，桌面左栏 42。
- * markSel 只在桌面用：高亮当前打开的助手。
+ * markSel 只在桌面用：高亮当前打开的助手或群。
  */
 export const HomeSections = memo(function HomeSections({ size = 42, markSel = false }: { size?: number; markSel?: boolean }) {
   const s = useAppSelect(markSel ? pickHomeMarked : pickHome, shallow);
   const [folded, setFolded] = useState(true);
   // 固定顺序下点「编辑」才出拖动把手：平时手指在列表上是滚动
   const [editing, setEditing] = useState(false);
+  // 群聊空态里的「建群」：用的是左上角「+」菜单里的同一个对话框
+  const [creating, setCreating] = useState(false);
   const g = useMemo(() => homeGroups(s), [s]);
   const filter = g.searching ? "all" : s.homeFilter ?? "all";
   const order = s.homeOrder ?? "recent";
   const owner = (id: string) => s.assistants.find((a) => a.id === id);
   const showHidden = !folded || g.searching;
+  // 顺序控件只挂在能看见的第一节：有助手就先挂在助手，没有助手就挂到群聊
+  const assistantsShown = (filter === "all" || filter === "assistants") && Boolean(g.rows.length || g.hidden.length);
+  const orderBar = <OrderBar order={order} editing={editing} onEdit={setEditing} />;
 
   return (
     <>
       {!g.searching ? <HomeFilters filter={filter} /> : null}
 
-      {(filter === "all" || filter === "assistants") && g.attention.length ? (
+      {(filter === "all" || filter === "assistants" || filter === "groups") && g.attention.length ? (
         <Section title={t("等你处理")}>
           <ConversationRows rows={g.attention} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={false} allowPin={false} />
         </Section>
@@ -346,14 +370,7 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
       {(filter === "all" || filter === "assistants") && (g.rows.length || g.hidden.length) ? (
         <Section
           title={t("助手")}
-          more={<span className="home-order-bar">
-            {order === "custom" ? (
-              <button className={`more home-edit${editing ? " on" : ""}`} onClick={() => setEditing((v) => !v)}>{editing ? t("完成") : t("编辑")}</button>
-            ) : null}
-            <button className="more home-order" onClick={() => { setEditing(false); setHomeOrder(order === "recent" ? "custom" : "recent"); }}>
-              <Icon name="updown" size={12} />{order === "recent" ? t("最近活跃") : t("固定顺序")}
-            </button>
-          </span>}
+          more={orderBar}
         >
           <ConversationRows rows={g.rows} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin />
           {g.hidden.length && !g.searching ? (
@@ -370,6 +387,13 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
               {g.hidden.map((a) => <AssistantRow key={a.id} a={a} size={size} sel={markSel && a.id === s.sel} reorder={order === "custom" && editing} />)}
             </div>
           </div>
+        </Section>
+      ) : null}
+
+      {/* 群聊单独一节：头像、成员数、最后活动时间、未读/待处理标记都和置顶那排一致，行高和助手行一样 */}
+      {(filter === "all" || filter === "groups") && g.groupRows.length ? (
+        <Section title={t("群聊")} more={assistantsShown ? undefined : orderBar}>
+          <ConversationRows rows={g.groupRows} size={size} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin />
         </Section>
       ) : null}
 
@@ -430,6 +454,7 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
 
       {g.empty ? (
         filter === "assistants" ? <Slot title={t("助手")} text={t("助手会显示在这里")} />
+          : filter === "groups" ? <Slot title={t("群聊")} text={t("还没有群聊")} action={{ label: t("建群"), onClick: () => setCreating(true) }} />
           : filter === "jobs" ? <Slot title={t("任务")} text={t("分派的任务会显示在这里")} />
             : filter === "routines" ? <Slot title={t("定时任务")} text={t("定时任务会显示在这里")} />
               : <>
@@ -437,6 +462,8 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
                 <Slot title={t("定时任务")} text={t("定时任务会显示在这里")} />
               </>
       ) : null}
+
+      {creating ? <NewGroupDialog onClose={() => setCreating(false)} /> : null}
     </>
   );
 });
