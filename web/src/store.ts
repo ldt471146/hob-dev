@@ -233,6 +233,8 @@ export interface State {
   mobile: MobilePage;
   sheet: boolean; // 手机上右栏内容的全屏页
   menu: { id: string; x: number; y: number } | null; // 助手右键 / 长按菜单（视口坐标）
+  /** 行菜单里的「重命名」「删除」弹窗：非 null 时显示对应的对话框。 */
+  rowDialog: { mode: "rename" | "delete"; kind: "assistant" | "group"; id: string } | null;
   /** 要导出成 .hobpack 的对象；非 null 时显示导出预览弹窗。 */
   packExport: { kind: "assistant" | "group"; id: string } | null;
   /** 要投稿到社区的对象；"pick" = 先进「选一个助手/群」。非 null 时市场页直接打开投稿。 */
@@ -564,6 +566,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     mobile: "list",
     sheet: false,
     menu: null,
+    rowDialog: null,
     packExport: null,
     communityShare: null,
     tick: 0,
@@ -4237,6 +4240,15 @@ export function openAssistantMenu(id: string, x: number, y: number) {
 
 export function closeAssistantMenu() {
   if (state.menu) set({ menu: null });
+}
+
+/** 行菜单里的「重命名」「删除」：打开弹窗前先把菜单收掉，免得两个浮层叠在一起。 */
+export function openRowDialog(dialog: NonNullable<State["rowDialog"]>) {
+  set({ rowDialog: dialog, menu: null });
+}
+
+export function closeRowDialog() {
+  if (state.rowDialog) set({ rowDialog: null });
 }
 
 let knowledgeRequest = 0;

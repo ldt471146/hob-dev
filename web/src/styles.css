@@ -6032,6 +6032,10 @@ button:not(:disabled):active {
 .amenu button.sel {
   background: var(--hover-strong);
 }
+/* 菜单里最后一项是删除：红字，和别的项区分开 */
+.amenu button.danger {
+  color: var(--danger);
+}
 @media (hover: hover) {
   .tzlist button:hover,
   .amenu button:hover {
