@@ -54,6 +54,21 @@ export function cacheDir(home: string): string {
   return join(home, "cache");
 }
 
+/** 分享包导入的暂存目录：解压后的待审字节放这里，提交或过期后删掉（在 system/ 下，页面和工具都读不到）。 */
+export function hobpackStagingDir(home: string): string {
+  return join(home, "system", "hobpack-staging");
+}
+
+/** 导入后未启用的技能隔离区：不是技能加载路径，也不写技能索引。 */
+export function hobpackQuarantineDir(home: string): string {
+  return join(home, "system", "hobpack-quarantine");
+}
+
+/** 导入记录：哪些包进来过、技能在隔离区的哪一份、有没有启用。 */
+export function hobpackImportsFile(home: string): string {
+  return join(home, "system", "hobpack-imports.json");
+}
+
 /** 引擎目录（凭据、资源）：Hob 自己管，放在 HOB_HOME 里。 */
 export function engineDir(home: string): string {
   return join(home, "system", "engine");

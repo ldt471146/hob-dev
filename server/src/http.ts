@@ -85,6 +85,7 @@ import { DirtyWorktreeError } from "./worktree.ts";
 import { mountAssistantAvatarRoutes } from "./router-avatars.ts";
 import { mountPairRoutes } from "./router-pair.ts";
 import { mountClientRoutes } from "./router-client.ts";
+import { mountHobpackRoutes } from "./router-hobpack.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
 
 const COOKIE = "hob";
@@ -1454,6 +1455,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 安卓客户端分发：版本信息 + 安装包下载（见 router-client.ts）
   mountClientRoutes(app, options.home);
+
+  // 助手 / 群导出为 .hobpack、从文件导入（见 router-hobpack.ts）
+  mountHobpackRoutes(app, runtime);
 
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");
