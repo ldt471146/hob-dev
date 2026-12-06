@@ -1,0 +1,20 @@
+[Unit]
+Description=Hob dev instance, precompiled JS (isolated copy at /root/hob-dev)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/hob-dev
+Environment=NODE_ENV=production
+Environment=HOB_HOST=127.0.0.1
+Environment=HOB_PORT=30150
+Environment=HOB_HOME=/root/hob-dev-home
+ExecStart=/usr/bin/node --import /root/hob-dev/scripts/ts-strip-hook.mjs /root/hob-dev/dist/server/server/src/boot.js
+Restart=always
+RestartSec=5
+StandardOutput=append:/root/hob-dev-home/logs/hob-dev-precompiled.log
+StandardError=append:/root/hob-dev-home/logs/hob-dev-precompiled.log
+
+[Install]
+WantedBy=multi-user.target
