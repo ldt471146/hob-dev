@@ -1,5 +1,5 @@
 // 动效的时间调度：哪些条目标是“新到的”、状态切走之后还要留多久、列表增删怎么过渡。
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** 入场类名留这么久再摘掉，中间重渲染（流式追加）不会把动画掐断。 */
 const FRESH_MS = 900;
@@ -58,6 +58,8 @@ export interface Row<T> {
   item: T;
   key: string;
   state: "still" | "enter" | "leave";
+  /** 退场的行：原来在列表里的下标，渲染时插回原位（否则会掉到列表末尾，那一段高度来回跳）。 */
+  at?: number;
 }
 
 /**
@@ -77,7 +79,9 @@ export function useRows<T>(
   const prev = useRef<T[]>([]);
   const timers = useRef<number[]>([]);
 
-  useEffect(() => {
+  // 对账用 layout effect：消失的行要在这一帧就换成退场态（提交前再渲染一次），
+  // 拖到 effect 里会先画一帧“行没了”的样子，看着就是跳一下。
+  useLayoutEffect(() => {
     const keys = items.map(keyOf);
     if (known.current === null || tag.current !== resetTag) {
       known.current = new Set(keys);
@@ -86,7 +90,9 @@ export function useRows<T>(
       return;
     }
     const added = keys.filter((k) => !known.current!.has(k));
-    const removed = prev.current.filter((it) => !keys.includes(keyOf(it)));
+    const removed = prev.current
+      .map((item, at) => ({ item, at }))
+      .filter(({ item }) => !keys.includes(keyOf(item)));
     known.current = new Set(keys);
     prev.current = items;
     if (added.length) {
@@ -96,7 +102,7 @@ export function useRows<T>(
       );
     }
     if (removed.length) {
-      const rows = removed.map((item) => ({ item, key: keyOf(item), state: "leave" as const }));
+      const rows = removed.map(({ item, at }) => ({ item, key: keyOf(item), state: "leave" as const, at }));
       setGone((cur) => [...cur, ...rows]);
       timers.current.push(
         window.setTimeout(() => setGone((cur) => cur.filter((r) => !rows.some((x) => x.key === r.key))), exitMs),
@@ -115,5 +121,8 @@ export function useRows<T>(
     const key = keyOf(item);
     return { item, key, state: enter.includes(key) ? "enter" : "still" };
   });
-  return [...rows, ...gone];
+  // 退场的行插回原来的位置：下面的行不会先跳上来再跳回去
+  const out = [...rows];
+  for (const row of gone) out.splice(Math.min(row.at ?? out.length, out.length), 0, row);
+  return out;
 }

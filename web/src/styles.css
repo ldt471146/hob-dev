@@ -1070,7 +1070,17 @@ svg.i {
   }
 }
 .home-filter.on { background: var(--text); color: var(--bg); box-shadow: var(--shadow-xs); }
-.home-row-wrap{width:100%}.home-row-wrap.enter{animation:enter-rise var(--t-mid) var(--ease-in)}.home-row-wrap.leave{opacity:0;transition:opacity var(--t-fast) var(--ease-out)}
+.home-row-wrap { width: 100%; }
+.home-row-wrap.enter { animation: enter-rise var(--t-mid) var(--ease-in); }
+/* 一行消失（删除、收起）：原地淡出，高度一起收掉，下面的行滑上来，不要突然抽掉 */
+.home-row-wrap.leave {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  overflow: hidden;
+  animation: row-close var(--t-fast) var(--ease-out) both;
+}
+.home-row-wrap.leave > * { min-height: 0; }
 .home-order { white-space: nowrap; }
 .list-grip { margin-left: 4px; color: var(--text2); }
 .reorderable { padding-right: 40px; }
@@ -5055,6 +5065,12 @@ html:lang(en) .screen .v {
   from {
     grid-template-rows: 0fr;
     opacity: 0;
+  }
+}
+@keyframes row-close {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
   }
 }
 @keyframes unfold {

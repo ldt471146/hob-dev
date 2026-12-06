@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -88,5 +89,16 @@ describe("首页行菜单", () => {
     expect(text).toContain("删除「家里」？");
     expect(text).toContain("话题和时间线移进归档");
     expect(text).toContain("不会转交给其他助手");
+  });
+});
+
+describe("菜单和弹窗在同一棵树上", () => {
+  // 点「删除助手 / 重命名」是关菜单 + 开弹窗一起发生的，菜单 165ms 后才真卸载。
+  // 弹窗要是换到另一棵子树里，React 会把它整个卸掉重挂，遮罩和卡片的入场动画从头再播一遍，看着就是闪一下。
+  it("AssistantMenu 只有一个 return、弹窗只写一次：收起前后弹窗都在同一个位置", () => {
+    const src = readFileSync(new URL("./AssistantMenu.tsx", import.meta.url), "utf8");
+    const body = src.slice(src.indexOf("export function AssistantMenu"));
+    expect(body.match(/<RowMenuDialog \/>/g) ?? []).toHaveLength(1);
+    expect(body.match(/\breturn\b/g) ?? []).toHaveLength(1);
   });
 });
