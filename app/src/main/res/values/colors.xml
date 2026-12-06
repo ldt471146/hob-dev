@@ -3,4 +3,9 @@
     <color name="brand">#1F2937</color>
     <color name="ic_launcher_background">#1F2937</color>
     <color name="warn">#B3261E</color>
+
+    <!-- 顶部那一条（状态栏 + 工具栏）的底色。跟 Hob 网页浅色主题的背景色一致，
+         页面加载后还会用页面自己上报的 theme-color 覆盖成精确值。 -->
+    <color name="chrome_bg">#FFFFFF</color>
+    <color name="chrome_icon">#1F2937</color>
 </resources>

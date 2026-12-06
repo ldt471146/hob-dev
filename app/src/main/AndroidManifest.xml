@@ -16,6 +16,9 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <!-- App 内自动更新：下载完交给系统安装器（不静默安装） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".HobApp"
         android:allowBackup="false"
@@ -67,6 +70,16 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!-- 把 cacheDir/update/ 下的安装包临时暴露给系统安装器 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
     <!-- Android 11+ 查询系统浏览器/文件选择器时用到的包可见性 -->

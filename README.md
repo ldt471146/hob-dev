@@ -4,9 +4,10 @@
 服务器提供（React SPA），本仓库不重写任何界面逻辑，也**不内置任何服务器地址**。
 
 - 包名：`com.hob.client`（debug 包是 `com.hob.client.debug`，两者可同时安装）
-- 版本：`1.0.0`（versionCode 1）
+- 版本：`1.0.1`（versionCode 2）
 - minSdk 26 / targetSdk 34 / compileSdk 34
-- 产物：`dist/HobClient-1.0.0-release.apk`（约 5.3 MB）、`dist/HobClient-1.0.0-debug.apk`（约 6.8 MB）
+- 产物：`dist/HobClient-1.0.1-release.apk`（约 5.3 MB）、`dist/HobClient-1.0.1-debug.apk`（约 6.8 MB）
+- 带 App 内自动更新：服务端 `/api/client/latest` + `/api/client/apk`，下载后校验 SHA-256 再交给系统安装器
 
 ## 目录结构
 
@@ -26,16 +27,17 @@ hob-android/
 │       │   │   ├── Prefs.kt              # EncryptedSharedPreferences（Keystore 加密）
 │       │   │   └── ShareReceiver.kt      # 解析 ACTION_SEND，排队等页面加载完再送进去
 │       │   └── res/
-│       │       ├── layout/               # activity_pairing.xml / activity_main.xml
+│       │       ├── layout/               # activity_pairing / activity_main / dialog_settings / dialog_update_progress
 │       │       ├── menu/main.xml         # 刷新 / 系统浏览器打开 / 设置
 │       │       ├── values/ + values-en/  # 中文（默认）、英文
-│       │       └── xml/network_security_config.xml
+│       │       └── xml/                    # network_security_config / file_paths / backup 规则
 │       └── test/java/com/hob/client/HobApiTest.kt   # 11 个 JVM 单测（MockWebServer）
 ├── keystore/                             # 签名材料，权限 600，绝不入库
 │   ├── hob-release.jks
 │   ├── keystore.properties               # 给 Gradle 读
 │   └── keystore.txt                      # 人看的备份说明（含口令）
-├── scripts/build.sh                      # 一条命令出包并拷到 dist/
+├── scripts/build.sh                      # 一条命令出包并拷到 dist/（顺带发布到分发目录）
+├── scripts/publish-client.sh             # 把 release APK + version.json 发到服务端分发目录
 ├── local.properties                      # sdk.dir=/opt/android-sdk
 ├── gradle/wrapper/                       # Gradle 8.7 wrapper
 └── build.gradle / settings.gradle / gradle.properties
@@ -167,6 +169,10 @@ versionName "1.0.1"
 
 2. **WebView**（`MainActivity`）
    - 加载 `{base}/`。Cookie 在 `loadUrl` **之前**注入，所以首页直接就带着登录态。
+   - 顶部只有一条 44dp 的极简条：**不显示服务器地址**（地址在「设置」里看），无标题、无阴影、
+     和状态栏同色，右边只有一个 ⋮ 菜单（刷新 / 用系统浏览器打开 / 设置）。
+   - 顶栏颜色跟着页面走：页面自己维护 `<meta name="theme-color">`，注入一小段 JS 把它读回来
+     （并盯住变化），状态栏、导航栏、顶栏一起上色，深色背景下自动切成浅色状态栏图标。
    - `shouldOverrideUrlLoading`：同 host + 同端口 → 留在 WebView；其他 http/https →
      系统浏览器；`mailto:`/`tel:`/`intent:` 等 → 交给系统；`blob:`/`data:`/`content:` → 放行。
    - 返回键：`canGoBack()` 就 `goBack()`，否则退出应用（`OnBackPressedCallback`）。
@@ -183,6 +189,43 @@ versionName "1.0.1"
   `blob:` 下载不支持，会提示改用页面里长按另存。
 - **权限**：页面请求麦克风/摄像头时 `onPermissionRequest` 检查运行时权限，缺就先弹系统授权
   再 `grant()`；地理定位一律拒绝（Hob 用不到）。
+
+## App 内自动更新
+
+服务端接口（另一个任务在实现）：
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET {base}/api/client/latest` | 带登录 cookie，返回 `{versionCode, versionName, size, sha256, url, notes?}`；`404` 表示服务端还没有客户端版本 |
+| `GET {base}/api/client/apk` | APK 字节，支持 `Range`，带 `ETag` |
+
+客户端行为（`Updater.kt` + `MainActivity`）：
+
+1. 进主界面后**异步检查一次**，失败静默不打扰；「设置」里有一行「检查更新」，显示当前版本和结果
+   （已是最新 / 发现新版本 / 服务端还没有版本 / 检查失败原因）。
+2. `versionCode > BuildConfig.VERSION_CODE` 时弹对话框：版本号、安装包大小、更新说明、「更新」「稍后」。
+3. 下载到 `cacheDir/update/hob-client-<versionCode>.apk`，带进度条，支持从 `.part` 断点续传
+   （服务端返回 `206` 才续，否则从头下）；下完校验 **size 和 sha256**，不符就删掉重来。
+4. 用 `FileProvider`（`authorities = "${applicationId}.updates"`，只暴露 `cacheDir/update/`）+
+   `ACTION_VIEW` + `application/vnd.android.package-archive` + `FLAG_GRANT_READ_URI_PERMISSION`
+   拉起系统安装器。**不静默安装**（那需要系统签名/特殊权限）。
+5. 没有「安装未知应用」权限时先弹提示并跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`。
+6. 签名沿用 `keystore/hob-release.jks`——**换签名就装不上覆盖包**。
+
+### 发布给服务端
+
+```bash
+./scripts/build.sh all          # 编译 + 拷到 dist/ + 自动调用 publish-client.sh
+# 或单独发布（可带更新说明）：
+./scripts/publish-client.sh /root/hob-dev-home/client "这次更新了什么"
+```
+
+产出：
+
+- `/root/hob-dev-home/client/hob-client.apk`
+- `/root/hob-dev-home/client/version.json`：`{versionCode, versionName, size, sha256, notes?}`
+
+跳过自动发布：`HOB_SKIP_PUBLISH=1 ./scripts/build.sh all`。
 
 ## 分享接收（`ACTION_SEND`）
 
@@ -229,7 +272,10 @@ versionName "1.0.1"
    - [ ] 返回键：进入二级页面后按返回，回上一页而不是退出应用
    - [ ] 站外链接：点对话里的外部链接，应该用系统浏览器打开
    - [ ] 分享进来：在相册/浏览器里分享一段文字或一张图到 Hob，应该出现「收到分享」对话框
-   - [ ] 设置菜单（右上角 ⋮）：刷新 / 用系统浏览器打开 / 设置（换服务器、退出登录）
+   - [ ] 顶部：只有一条细条 + 右上角 ⋮，**不显示 IP/地址**；切到系统深色模式，状态栏图标应该看得见
+   - [ ] 设置菜单（右上角 ⋮）：刷新 / 用系统浏览器打开 / 设置（服务器地址、检查更新、换服务器、退出登录）
+   - [ ] 自动更新：服务端放了更高 versionCode 后，进应用会弹更新框；点更新 → 进度 → 系统安装器
+     → 覆盖安装成功（版本号变了）。第一次会要求「允许安装未知应用」
    - [ ] 杀掉应用重开：应该直接进首页（不用重新输密码）
    - [ ] 退出登录后再开：回到配对页
 5. 有问题的部分记下机型 + Android 版本 + 具体步骤，回来改。

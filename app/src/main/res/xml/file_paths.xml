@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只暴露 cacheDir/update/ 给系统安装器读，别的文件不给 -->
+<paths>
+    <cache-path name="updates" path="update/" />
+</paths>

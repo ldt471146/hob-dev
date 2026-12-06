@@ -34,7 +34,6 @@
     <string name="settings_change_server">Change server / sign in again</string>
     <string name="settings_logout">Sign out</string>
     <string name="settings_close">Close</string>
-    <string name="settings_about">Hob client %1$s (%2$s)\nThe UI comes from your server; this client only connects and displays it.</string>
     <string name="logout_confirm_title">Sign out?</string>
     <string name="logout_confirm_body">This clears the saved session on this device. Data on the server is untouched.</string>
     <string name="logout_confirm_ok">Sign out</string>
@@ -48,4 +47,24 @@
     <string name="download_blob_unsupported">This download type is not supported; long-press the file inside the page instead</string>
     <string name="chooser_pick_file">Pick a file</string>
     <string name="permission_denied">Permission denied, voice/camera unavailable</string>
+    <string name="settings_check_update">Check for updates</string>
+    <string name="update_current">Version %1$s (%2$d)</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">Up to date</string>
+    <string name="update_available">Version %1$s available</string>
+    <string name="update_none">The server has no client build yet</string>
+    <string name="update_failed">Check failed: %1$s</string>
+    <string name="update_dialog_title">Version %1$s available</string>
+    <string name="update_dialog_body">Download size %1$s</string>
+    <string name="update_dialog_body_notes">Download size %1$s\n\n%2$s</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading_title">Downloading update</string>
+    <string name="update_downloading">%1$d%% downloaded</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_download_failed">Download failed: %1$s</string>
+    <string name="update_install_failed">Cannot open the system installer</string>
+    <string name="update_permission_title">Allow installing apps</string>
+    <string name="update_permission_body">Android requires you to allow "Hob" to install apps before an update can be installed. Tap "Open settings", turn it on, then tap Update again.</string>
+    <string name="update_permission_ok">Open settings</string>
 </resources>

@@ -32,3 +32,9 @@ if [[ -f app/build/outputs/apk/debug/app-debug.apk ]]; then
 fi
 
 ls -lh dist/*.apk
+
+# release 包顺手发布到服务端分发目录（/api/client/latest 读的那份）。
+# 想跳过就设 HOB_SKIP_PUBLISH=1。
+if [[ -z "${HOB_SKIP_PUBLISH:-}" && -f dist/HobClient-${VERSION}-release.apk ]]; then
+  ./scripts/publish-client.sh || echo "（发布到分发目录失败，dist/ 里的包仍然可用）" >&2
+fi

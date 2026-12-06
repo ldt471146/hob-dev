@@ -5,11 +5,14 @@ import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import android.view.MenuItem
 import android.view.View
@@ -26,20 +29,26 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ImageButton
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 private const val JS_CHUNK = 200_000
@@ -50,6 +59,27 @@ private const val JS_CHUNK = 200_000
  * 再跳到 `/?share=<id>`，前端据此弹出「收到分享」对话框。所以这里只要在页面里组一个同样的
  * multipart 请求打过去就行，不需要碰任何界面逻辑。
  */
+/**
+ * 顶栏取色：网页自己维护 <meta name="theme-color">（换主题时会改），读它一次再盯着变化，
+ * 报给原生侧给状态栏/顶栏上色。失败一律忽略，用系统主题色兜底。
+ */
+private const val CHROME_COLOR_JS = """
+(function(){
+  function report(){
+    try{
+      var m=document.querySelector('meta[name="theme-color"]');
+      var c=m&&m.content?String(m.content).trim():'';
+      if(c&&window.HobAndroid&&window.HobAndroid.chromeColor)window.HobAndroid.chromeColor(c);
+    }catch(e){}
+  }
+  report();
+  try{
+    var m=document.querySelector('meta[name="theme-color"]');
+    if(m&&window.MutationObserver){new MutationObserver(report).observe(m,{attributes:true,attributeFilter:['content']});}
+  }catch(e){}
+})();
+"""
+
 private const val SHARE_JS = """
 window.__hobShareAdd=function(i,c){(window.__hobShare.parts[i]=window.__hobShare.parts[i]||[]).push(c);};
 window.__hobShareFinish=function(){
@@ -77,7 +107,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var webView: WebView
-    private lateinit var toolbar: MaterialToolbar
+    private lateinit var topBar: View
+    private lateinit var menuButton: ImageButton
     private lateinit var progress: ProgressBar
     private lateinit var errorView: View
     private lateinit var errorBody: TextView
@@ -86,6 +117,16 @@ class MainActivity : AppCompatActivity() {
     private var pageLoaded = false
     private var shareHandled = false
     private var loadFailed = false
+    private var chromeColor = 0
+
+    // 自动更新
+    private var updateChecking = false
+    private var updateDownloading = false
+    private var updateCancelled = false
+    private var settingsStatus: TextView? = null
+    private var progressDialog: AlertDialog? = null
+    private var progressText: TextView? = null
+    private var progressBar: ProgressBar? = null
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
@@ -157,14 +198,16 @@ class MainActivity : AppCompatActivity() {
         serverUrl = savedUrl
 
         setContentView(R.layout.activity_main)
-        toolbar = findViewById(R.id.toolbar)
+        topBar = findViewById(R.id.topBar)
+        menuButton = findViewById(R.id.menuButton)
         progress = findViewById(R.id.progress)
         errorView = findViewById(R.id.errorView)
         errorBody = findViewById(R.id.errorBody)
         findViewById<View>(R.id.retryButton).setOnClickListener { loadHome() }
+        menuButton.setOnClickListener { anchor -> showMenu(anchor) }
 
-        toolbar.title = Uri.parse(serverUrl).host ?: getString(R.string.app_name)
-        toolbar.setOnMenuItemClickListener { item -> onMenuItem(item) }
+        // 顶部这一条先按系统深浅色上色；页面加载完再用网页自己的 theme-color 精确覆盖
+        applyChromeColor(ContextCompat.getColor(this, R.color.chrome_bg))
 
         // 必须在 loadUrl 之前把登录 Cookie 塞进 WebView
         if (!WebCookies.install(serverUrl, savedCookie)) {
@@ -175,6 +218,8 @@ class MainActivity : AppCompatActivity() {
         setupWebView()
         setupBackNavigation()
         loadHome()
+        // 进主界面后异步查一次更新；失败静默，不打扰用户
+        runUpdateCheck(manual = false)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -241,6 +286,14 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    /** 顶部只有一枚 ⋮，菜单从这里弹出（刷新 / 系统浏览器打开 / 设置）。 */
+    private fun showMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menuInflater.inflate(R.menu.main, popup.menu)
+        popup.setOnMenuItemClickListener { item -> onMenuItem(item) }
+        popup.show()
+    }
+
     private fun onMenuItem(item: MenuItem): Boolean = when (item.itemId) {
         R.id.action_reload -> {
             loadHome()
@@ -289,6 +342,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // manifest 里声明了 uiMode，系统深浅色切换时 Activity 不会重建，这里手动重新上色
+        chromeColor = 0
+        applyChromeColor(ContextCompat.getColor(this, R.color.chrome_bg))
+        reportChromeColor()
+    }
+
+    /**
+     * 顶部这一条（状态栏 + 工具栏）统一上色：两者同色才不会看起来像两条。
+     * 深色背景自动切成浅色状态栏图标，反过来同理。
+     */
+    private fun applyChromeColor(color: Int) {
+        if (color == chromeColor) return
+        chromeColor = color
+        topBar.setBackgroundColor(color)
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        if (this::webView.isInitialized) webView.setBackgroundColor(color)
+        val lightBackground = Color.luminance(color) > 0.5f
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = lightBackground
+            isAppearanceLightNavigationBars = lightBackground
+        }
+    }
+
+    /** 问网页当前的主题色（它自己维护 meta[name=theme-color]），让顶栏和页面颜色一致。 */
+    private fun reportChromeColor() {
+        webView.evaluateJavascript(CHROME_COLOR_JS, null)
+    }
+
+    private fun parseCssColor(raw: String): Int? {
+        val text = raw.trim()
+        if (!text.startsWith("#")) return null
+        return try {
+            Color.parseColor(text)
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
     private fun showLoadError(reason: String) {
         progress.visibility = View.GONE
         errorBody.text = getString(R.string.load_failed_body, reason)
@@ -312,6 +406,7 @@ class MainActivity : AppCompatActivity() {
             pageLoaded = true
             // 出错时 onPageFinished 照样会来，别把错误页关掉
             if (!loadFailed) errorView.visibility = View.GONE
+            reportChromeColor()
             deliverPendingShare()
         }
 
@@ -405,15 +500,171 @@ class MainActivity : AppCompatActivity() {
     // ---- 设置 / 退出 -----------------------------------------------------
 
     private fun showSettings() {
-        val message = getString(R.string.settings_server, serverUrl) + "\n\n" +
-            getString(R.string.settings_about, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString())
-        MaterialAlertDialogBuilder(this)
+        val view = layoutInflater.inflate(R.layout.dialog_settings, null)
+        view.findViewById<TextView>(R.id.settingsServer).text = getString(R.string.settings_server, serverUrl)
+        val status = view.findViewById<TextView>(R.id.updateStatus)
+        status.text = getString(R.string.update_current, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        settingsStatus = status
+
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.settings_title)
-            .setMessage(message)
-            .setPositiveButton(R.string.settings_change_server) { _, _ -> goPairing() }
-            .setNeutralButton(R.string.settings_logout) { _, _ -> confirmLogout() }
+            .setView(view)
             .setNegativeButton(R.string.settings_close, null)
+            .create()
+        view.findViewById<View>(R.id.checkUpdateRow).setOnClickListener { runUpdateCheck(manual = true) }
+        view.findViewById<View>(R.id.changeServerRow).setOnClickListener {
+            dialog.dismiss()
+            goPairing()
+        }
+        view.findViewById<View>(R.id.logoutRow).setOnClickListener {
+            dialog.dismiss()
+            confirmLogout()
+        }
+        dialog.setOnDismissListener { settingsStatus = null }
+        dialog.show()
+    }
+
+    // ---- 自动更新 -------------------------------------------------------
+
+    private fun runUpdateCheck(manual: Boolean) {
+        if (updateChecking) return
+        updateChecking = true
+        if (manual) settingsStatus?.text = getString(R.string.update_checking)
+        lifecycleScope.launch {
+            val cookie = WebCookies.header(serverUrl)
+            val result = withContext(Dispatchers.IO) { Updater.check(serverUrl, cookie) }
+            updateChecking = false
+            when (result) {
+                is CheckResult.Newer -> {
+                    settingsStatus?.text = getString(R.string.update_available, result.release.versionName)
+                    promptUpdate(result.release)
+                }
+                is CheckResult.UpToDate -> {
+                    settingsStatus?.text = getString(R.string.update_up_to_date)
+                    if (manual) toast(R.string.update_up_to_date)
+                }
+                CheckResult.None -> {
+                    settingsStatus?.text = getString(R.string.update_none)
+                    if (manual) toast(R.string.update_none)
+                }
+                is CheckResult.Failed -> {
+                    settingsStatus?.text = getString(R.string.update_failed, result.reason)
+                    if (manual) toast(getString(R.string.update_failed, result.reason))
+                }
+            }
+        }
+    }
+
+    private fun promptUpdate(release: ClientRelease) {
+        if (isFinishing || isDestroyed) return
+        val size = formatSize(release.size)
+        val body = if (release.notes.isNullOrBlank()) {
+            getString(R.string.update_dialog_body, size)
+        } else {
+            getString(R.string.update_dialog_body_notes, size, release.notes)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.update_dialog_title, release.versionName))
+            .setMessage(body)
+            .setPositiveButton(R.string.update_now) { _, _ -> startUpdateDownload(release) }
+            .setNegativeButton(R.string.update_later, null)
             .show()
+    }
+
+    private fun startUpdateDownload(release: ClientRelease) {
+        if (updateDownloading) return
+        updateDownloading = true
+        updateCancelled = false
+
+        val view = layoutInflater.inflate(R.layout.dialog_update_progress, null)
+        progressText = view.findViewById(R.id.updateProgressText)
+        progressBar = view.findViewById(R.id.updateProgressBar)
+        progressText?.text = getString(R.string.update_downloading, 0)
+        progressDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.update_downloading_title)
+            .setView(view)
+            .setNegativeButton(R.string.update_cancel) { _, _ -> updateCancelled = true }
+            .setCancelable(false)
+            .show()
+
+        val dir = File(cacheDir, "update")
+        lifecycleScope.launch {
+            try {
+                val cookie = WebCookies.header(serverUrl)
+                val file = withContext(Dispatchers.IO) {
+                    Updater.download(
+                        baseUrl = serverUrl,
+                        cookie = cookie,
+                        release = release,
+                        dir = dir,
+                        onProgress = { written, total ->
+                            runOnUiThread {
+                                val percent = if (total > 0) ((written * 100) / total).toInt().coerceIn(0, 100) else 0
+                                progressBar?.progress = percent
+                                progressText?.text = getString(R.string.update_downloading, percent)
+                            }
+                        },
+                        isCancelled = { updateCancelled },
+                    )
+                }
+                dismissProgress()
+                updateDownloading = false
+                installApk(file)
+            } catch (e: Exception) {
+                dismissProgress()
+                updateDownloading = false
+                toast(getString(R.string.update_download_failed, e.message ?: e.javaClass.simpleName))
+            }
+        }
+    }
+
+    private fun dismissProgress() {
+        progressDialog?.dismiss()
+        progressDialog = null
+        progressText = null
+        progressBar = null
+    }
+
+    /** 交给系统安装器。签名必须和已装的包一致，否则系统会拒绝覆盖安装。 */
+    private fun installApk(file: File) {
+        // minSdk 26 就是 O，canRequestPackageInstalls() 一定能用
+        if (!packageManager.canRequestPackageInstalls()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.update_permission_title)
+                .setMessage(R.string.update_permission_body)
+                .setPositiveButton(R.string.update_permission_ok) { _, _ ->
+                    try {
+                        startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),
+                        )
+                    } catch (e: Exception) {
+                        toast(R.string.update_install_failed)
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            toast(R.string.update_install_failed)
+        }
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0) return "—"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1) {
+            String.format(Locale.US, "%.1f MB", mb)
+        } else {
+            String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+        }
     }
 
     private fun confirmLogout() {
@@ -540,6 +791,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private inner class ShareBridge {
+        /** 网页上报当前主题色（#rrggbb），用来给状态栏和顶栏上色。 */
+        @JavascriptInterface
+        fun chromeColor(color: String) {
+            val parsed = parseCssColor(color) ?: return
+            runOnUiThread { applyChromeColor(parsed) }
+        }
+
         @JavascriptInterface
         fun shareResult(result: String) {
             runOnUiThread {

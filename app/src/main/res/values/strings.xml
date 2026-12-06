@@ -36,7 +36,6 @@
     <string name="settings_change_server">换服务器 / 重新登录</string>
     <string name="settings_logout">退出登录</string>
     <string name="settings_close">关闭</string>
-    <string name="settings_about">Hob 客户端 %1$s（%2$s）\n界面由服务器提供，本客户端只负责连接与显示。</string>
     <string name="logout_confirm_title">退出登录？</string>
     <string name="logout_confirm_body">会清掉这台设备上保存的登录状态，服务器上的数据不受影响。</string>
     <string name="logout_confirm_ok">退出</string>
@@ -50,4 +49,24 @@
     <string name="download_blob_unsupported">这种下载方式暂不支持，请在网页里长按图片/文件另存</string>
     <string name="chooser_pick_file">选择文件</string>
     <string name="permission_denied">没有相应权限，语音/拍照功能不可用</string>
+    <string name="settings_check_update">检查更新</string>
+    <string name="update_current">当前版本 %1$s（%2$d）</string>
+    <string name="update_checking">正在检查…</string>
+    <string name="update_up_to_date">已是最新版本</string>
+    <string name="update_available">发现新版本 %1$s</string>
+    <string name="update_none">服务端还没有可用的客户端版本</string>
+    <string name="update_failed">检查失败：%1$s</string>
+    <string name="update_dialog_title">发现新版本 %1$s</string>
+    <string name="update_dialog_body">安装包 %1$s</string>
+    <string name="update_dialog_body_notes">安装包 %1$s\n\n%2$s</string>
+    <string name="update_now">更新</string>
+    <string name="update_later">稍后</string>
+    <string name="update_downloading_title">正在下载更新</string>
+    <string name="update_downloading">已下载 %1$d%%</string>
+    <string name="update_cancel">取消</string>
+    <string name="update_download_failed">下载失败：%1$s</string>
+    <string name="update_install_failed">打不开系统安装器</string>
+    <string name="update_permission_title">需要允许安装应用</string>
+    <string name="update_permission_body">系统要求先允许「Hob」安装应用，才能装上更新。点「去设置」打开开关，回来再点一次更新。</string>
+    <string name="update_permission_ok">去设置</string>
 </resources>

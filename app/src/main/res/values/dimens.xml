@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 顶部工具栏只有 44dp：不留标题，只放右侧一个 ⋮ -->
+    <dimen name="top_bar_height">44dp</dimen>
+</resources>

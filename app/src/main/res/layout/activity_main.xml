@@ -1,24 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    >
+    android:orientation="vertical">
 
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar"
+    <!--
+      顶部这一条：44dp、无标题、无阴影、背景和状态栏同色（@color/chrome_bg，运行时会被页面
+      自己上报的 theme-color 覆盖），右边只有一个 ⋮。不加标题是因为网页自己已经有一条头部，
+      再叠一个应用名就成了两条。
+    -->
+    <FrameLayout
+        android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        app:menu="@menu/main"
-        app:title="@string/app_name"
-        app:titleTextAppearance="?attr/textAppearanceTitleMedium" />
+        android:layout_height="@dimen/top_bar_height"
+        android:background="@color/chrome_bg">
+
+        <ImageButton
+            android:id="@+id/menuButton"
+            android:layout_width="@dimen/top_bar_height"
+            android:layout_height="@dimen/top_bar_height"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/menu_settings"
+            android:scaleType="center"
+            android:src="@drawable/ic_more_vert" />
+    </FrameLayout>
 
     <ProgressBar
         android:id="@+id/progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="3dp"
+        android:layout_height="2dp"
         android:indeterminate="true"
         android:visibility="gone" />
 
@@ -36,7 +49,7 @@
             android:id="@+id/errorView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="?attr/colorSurface"
+            android:background="@color/chrome_bg"
             android:gravity="center"
             android:orientation="vertical"
             android:padding="32dp"

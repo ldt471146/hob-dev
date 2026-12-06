@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式：跟 Hob 网页深色主题的背景色一致 -->
+    <color name="chrome_bg">#151516</color>
+    <color name="chrome_icon">#E6E6E8</color>
+</resources>
