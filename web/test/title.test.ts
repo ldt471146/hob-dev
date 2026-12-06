@@ -58,6 +58,9 @@ describe("页面标题", () => {
     expect(title({ page: "settings" })).toBe("设置 · Hob");
     expect(title({ page: "knowledge" }, false)).toBe("知识库 · Hob");
     expect(title({ page: "plugins" }, false)).toBe("插件 · Hob");
+    expect(title({ page: "plugins", pluginPage: "market" }, false)).toBe("插件 · Hob");
+    expect(title({ page: "plugins", pluginPage: "community" }, false)).toBe("助手与群 · Hob");
+    expect(title({ page: "plugins", pluginPage: "communityInstalled" }, false)).toBe("助手与群 · Hob");
     expect(title({ page: "stars" }, false)).toBe("收藏 · Hob");
   });
 

@@ -4,6 +4,7 @@ import { settingsEn } from "./settings.ts";
 import { pluginsEn } from "./plugins.ts";
 import { cardsEn } from "./cards.ts";
 import { hobpackEn } from "./hobpack.ts";
+import { communityEn } from "./community.ts";
 
 // 各区域一个文件，分票翻译时互不冲突；导入这个文件就把词条并进 t() 用的总表
-addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn });
+addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn });

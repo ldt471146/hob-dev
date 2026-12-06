@@ -169,7 +169,10 @@ export function pageTitleBase(s: TitleState, narrow: boolean, max = MAX_TITLE): 
   }
   if (s.page === "settings") return join([t("设置"), "Hob"], max);
   if (s.page === "knowledge") return join([t("知识库"), "Hob"], max);
-  if (s.page === "plugins") return join([s.pluginPage === "hobpack" ? t("助手与群") : t("插件"), "Hob"], max);
+  if (s.page === "plugins") {
+    const community = s.pluginPage === "community" || s.pluginPage === "communityInstalled" || s.pluginPage === "hobpack";
+    return join([community ? t("助手与群") : t("插件"), "Hob"], max);
+  }
   if (s.page === "stars") return join([t("收藏"), "Hob"], max);
   // 手机停在列表页：就算上次打开过对话，标题也回首页
   if (narrow && s.mobile === "list") return "Hob";

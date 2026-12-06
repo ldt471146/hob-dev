@@ -104,7 +104,7 @@ export interface WorklogState {
   hasMore: boolean;
   loading: boolean;
 }
-export type PluginPage = "installed" | "market" | "new" | "hobpack";
+export type PluginPage = "installed" | "market" | "new" | "hobpack" | "community" | "communityInstalled";
 export type MobilePage = "list" | "topics" | "chat";
 export type { SettingsSection } from "./route.ts";
 
@@ -235,6 +235,8 @@ export interface State {
   menu: { id: string; x: number; y: number } | null; // 助手右键 / 长按菜单（视口坐标）
   /** 要导出成 .hobpack 的对象；非 null 时显示导出预览弹窗。 */
   packExport: { kind: "assistant" | "group"; id: string } | null;
+  /** 要投稿到社区的对象；"pick" = 先进「选一个助手/群」。非 null 时市场页直接打开投稿。 */
+  communityShare: { kind: "assistant" | "group"; id: string } | "pick" | null;
   tick: number; // 定时刷新“进行中 · N 分钟”
   update: UpdateCheck | null; // 服务端 npm 版本检查结果
   updateReady: boolean; // 新版本装好了，等用户点「刷新」
@@ -563,6 +565,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     sheet: false,
     menu: null,
     packExport: null,
+    communityShare: null,
     tick: 0,
     update: null,
     updateReady: false,
@@ -4376,6 +4379,20 @@ export function openPackExport(kind: "assistant" | "group", id: string) {
 
 export function closePackExport() {
   set({ packExport: null });
+}
+
+/** 打开社区市场：发现 / 我安装的。 */
+export function openCommunity(page: "community" | "communityInstalled" = "community") {
+  set({ page: "plugins", pluginId: null, pluginPage: page, panelStack: [], sheet: false, scrollTarget: null });
+}
+
+/** 从助手 / 群的「⋯」菜单进投稿；"pick" 是先让人选一个。 */
+export function openCommunityShare(target: { kind: "assistant" | "group"; id: string } | "pick" = "pick") {
+  set({ communityShare: target, menu: null, page: "plugins", pluginId: null, pluginPage: "community", panelStack: [], sheet: false, scrollTarget: null });
+}
+
+export function closeCommunityShare() {
+  set({ communityShare: null });
 }
 export function closePlugins() { goHome(); }
 export function openKnowledge() {

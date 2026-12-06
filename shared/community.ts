@@ -1,5 +1,6 @@
 // 助手与群社区市场：远程索引（index.json）的契约、列表查询、详情与投稿的类型。
 // 这里全是纯函数，方便直接测；网络和文件读写分别在 server/src/community-index.ts 与 community-publish.ts。
+import type { HobpackInspectResult } from "./hobpack.ts";
 import { isSemver, newerPluginVersion } from "./plugin-version.ts";
 
 /** 默认索引：用户自己的公开仓库（包文件放 Release 附件，索引在 main 分支根目录）。 */
@@ -150,6 +151,23 @@ export interface CommunityDetailResult {
   inspection: CommunityInspection;
   snapshot: CommunitySnapshot;
   currentVersion: string;
+}
+
+/**
+ * 从社区装一个包：服务端下载 + 校验后把包交给导入流程，返回的仍是导入检查结果，
+ * 前端接着走 /api/packs/plan → /api/packs/import（和本地文件导入同一套界面）。
+ */
+export interface CommunityInstallResult extends HobpackInspectResult {
+  community: {
+    id: string;
+    version: string;
+    sha256: string;
+    license: string;
+    category: string;
+    sourceUrl?: string;
+  };
+  /** 索引和包清单对不上的地方（不拦安装，只提示）。 */
+  warnings?: string[];
 }
 
 export interface CommunitySettingsView {

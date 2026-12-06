@@ -2,7 +2,7 @@
 import { t } from "../../../shared/i18n.ts";
 import { useRef } from "react";
 import { useLeave } from "../motion.ts";
-import { closeAssistantMenu, openAssistantMenu, openAssistantPanel, openGroupSettings, openPackExport, patchAssistant, pinConversation, select, selectGroup, unpinConversation, useApp } from "../store.ts";
+import { closeAssistantMenu, openAssistantMenu, openAssistantPanel, openCommunityShare, openGroupSettings, openPackExport, patchAssistant, pinConversation, select, selectGroup, unpinConversation, useApp } from "../store.ts";
 import { useContextBox, useHoldMenu, type HoldMenuHandlers } from "./hold-menu.ts";
 
 export type AssistantMenuHandlers = HoldMenuHandlers;
@@ -55,7 +55,10 @@ export function AssistantMenu() {
           {t("编辑群")}
         </button>
         {/* 话题不能单独导出：包里只有整群 */}
-        {g.parentId ? null : <button onClick={() => run(() => openPackExport("group", g.id))}>{t("导出为 .hobpack")}</button>}
+        {g.parentId ? null : <>
+          <button onClick={() => run(() => openPackExport("group", g.id))}>{t("导出为 .hobpack")}</button>
+          <button onClick={() => run(() => openCommunityShare({ kind: "group", id: g.id }))}>{t("分享到社区…")}</button>
+        </>}
       </div>
     );
   }
@@ -81,6 +84,7 @@ export function AssistantMenu() {
         {t("助手设置")}
       </button>
       <button onClick={() => run(() => openPackExport("assistant", a!.id))}>{t("导出为 .hobpack")}</button>
+      <button onClick={() => run(() => openCommunityShare({ kind: "assistant", id: a!.id }))}>{t("分享到社区…")}</button>
     </div>
   );
 }

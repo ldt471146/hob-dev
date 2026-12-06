@@ -1,6 +1,18 @@
 // 真实客户端：REST 路由见 docs/architecture.md，事件契约见 shared/types.ts。
 import { t } from "../../shared/i18n.ts";
 import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
+import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
+import type {
+  CommunityDetailResult,
+  CommunityInstallResult,
+  CommunityListQuery,
+  CommunityListResult,
+  CommunityPublishRequest,
+  CommunityPublishResult,
+  CommunitySettingsPatch,
+  CommunitySettingsView,
+  CommunitySnapshot,
+} from "../../shared/community.ts";
 import type {
   HobpackChoices,
   HobpackExportPreview,
@@ -959,5 +971,54 @@ export const hobpack = {
   /** 提交导入；同一个 importId + 哈希重试返回同一份结果。 */
   commit(body: HobpackImportRequest): Promise<HobpackImportResult> {
     return req<HobpackImportResult>("/api/packs/import", json(body, "POST", PACK_WRITE_HEADERS));
+  },
+};
+
+const COMMUNITY_WRITE_HEADERS = { [COMMUNITY_WRITE_HEADER]: COMMUNITY_WRITE_HEADER_VALUE };
+
+function queryString(query: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === "") continue;
+    params.set(key, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/**
+ * 助手与群社区市场。索引在远端，服务端拉好快照、筛选排序分页也都在服务端做；
+ * 安装只负责「下载 + 校验 + 建导入暂存」，逐项确认仍旧走 /api/packs/*。
+ */
+export const community = {
+  list(query: CommunityListQuery = {}): Promise<CommunityListResult> {
+    return req<CommunityListResult>(`/api/community/packages${queryString({
+      kind: query.kind,
+      category: query.category,
+      q: query.q,
+      sort: query.sort,
+      page: query.page,
+      pageSize: query.pageSize,
+      includeWithdrawn: query.includeWithdrawn ? 1 : undefined,
+    })}`);
+  },
+  detail(id: string): Promise<CommunityDetailResult> {
+    return req<CommunityDetailResult>(`/api/community/packages/${encodeURIComponent(id)}`);
+  },
+  /** 下载 + 校验 + 建导入暂存；返回的东西和上传文件后的检查结果一样。 */
+  install(id: string, version?: string): Promise<CommunityInstallResult> {
+    return req<CommunityInstallResult>(`/api/community/install/${encodeURIComponent(id)}`, json(version ? { version } : {}, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  publish(body: CommunityPublishRequest): Promise<CommunityPublishResult> {
+    return req<CommunityPublishResult>("/api/community/publish", json(body, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  settings(): Promise<CommunitySettingsView> {
+    return req<CommunitySettingsView>("/api/community/settings");
+  },
+  saveSettings(patch: CommunitySettingsPatch): Promise<CommunitySettingsView> {
+    return req<CommunitySettingsView>("/api/community/settings", json(patch, "PUT", COMMUNITY_WRITE_HEADERS));
+  },
+  refresh(): Promise<{ snapshot: CommunitySnapshot }> {
+    return req<{ snapshot: CommunitySnapshot }>("/api/community/refresh", json({}, "POST", COMMUNITY_WRITE_HEADERS));
   },
 };
