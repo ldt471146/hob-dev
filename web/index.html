@@ -2,7 +2,9 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <!-- interactive-widget=resizes-content：手机键盘弹出时布局视口跟着缩，浮在底部的输入框不会被键盘盖住
+         （默认的 resizes-visual 只缩可视区，position: fixed 的输入框会停在键盘下面）。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#ffffff" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="manifest" id="manifest" href="/manifest.webmanifest?v=5" />

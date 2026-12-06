@@ -12706,3 +12706,172 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   .ob-body { padding: 18px 16px 14px; }
   .ob-callout { flex-direction: column; align-items: stretch; }
 }
+
+/* ==========================================================================
+   13. 手机端（≤767px）密度与留白
+   桌面端一律不受影响：这一节全部包在移动断点里。
+   手机屏幕窄，挤的感觉来自「边距没让出来 + 行高不匀 + 点按目标太小」，
+   不是字号：正文 14.5px、次要信息 12px 起，不再往下缩。
+   ========================================================================== */
+@media (max-width: 767px) {
+  /* ---- 全局：内容离屏幕边 12px（桌面 14px），列表、卡片、面板一起收 ---- */
+  :root {
+    --sidebar-inset: 12px;
+  }
+
+  /* ---- 顶部页头：收紧网页自己这一层，别在安卓 44dp 顶栏下面再叠一块空白 ---- */
+  /* 只动首页列表的页头：话题页那层有分割线，留白和这里不一样 */
+  .mpane.list > .mhead {
+    padding-top: calc(6px + env(safe-area-inset-top, 0px));
+    gap: 6px;
+  }
+  /* 34px 的图标钮在手机上偏小：放到 38px，六个按钮在 360dp 下仍放得下 */
+  .mhead .me {
+    width: 38px;
+    height: 38px;
+  }
+  .mhead .hob-icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+  /* 对话页页头的内容只占 60px（12 + 胶囊 44 + 4），消息区不必再空出 74px */
+  .mpane.chat {
+    --head-h: calc(68px + env(safe-area-inset-top, 0px));
+  }
+  .chead.mobile .ccap.ccap-pill {
+    max-width: min(240px, 100% - 116px);
+  }
+
+  /* ---- 首页列表：行高松一档，标题和摘要之间留 3px，分组标题贴着它的第一行 ---- */
+  .mlist {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+  .mlist .home-row {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .home-row .pv {
+    margin-top: 3px;
+  }
+  .mlist .gt {
+    padding: 18px 10px 2px;
+  }
+  /* 「全部」「编辑」「最近活跃」原来是 12px 的小字、点按区 16px 高：撑到 30px，位置不变 */
+  .mlist .gt .more {
+    padding: 6px 8px;
+    margin: -6px 0;
+    border-radius: 8px;
+    font-size: 12.5px;
+  }
+  .home-filters {
+    padding-bottom: 4px;
+  }
+  .home-filter {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+  /* 置顶头像下面的职责：11.5 → 12，次要信息不再往下缩 */
+  .pin .sub {
+    font-size: 12px;
+  }
+  /* 状态胶囊、话题时间戳、离开摘要的时间：11.5 → 12，和其余次要信息一个字号 */
+  .st,
+  .topic-stamp,
+  .away-tm {
+    font-size: 12px;
+  }
+
+  /* ---- 对话页 ---- */
+  /* 消息列和输入框同一条 12px 边线 */
+  .mmsgs {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  /* 气泡内边距左右统一 14px（用户气泡原来多 1px）；任务卡、提问卡这些卡片有自己的内边距，不动 */
+  .mmsgs .hov > .b:not(.jobcard, .q, .topiccard, .delegation-card),
+  .mmsgs .hov > .u {
+    padding: 10px 14px;
+  }
+  /* 表格：列最小宽度 9.5em → 7.5em，一屏能多看见一列再横向滑；行内边距跟着收 */
+  .tablecard th,
+  .tablecard td {
+    min-width: 7.5em;
+    padding: 9px 12px;
+  }
+  /* 页头副标题 11px 太小 */
+  .ccap.ccap-pill .ccap-sub {
+    font-size: 12px;
+  }
+  /* 输入框：发送键 34 → 38、加号 32 → 36，拇指按得准 */
+  .mcomp .sendbtn {
+    width: 38px;
+    height: 38px;
+  }
+  .mcomp .pl,
+  .mcomp.compact .pl {
+    width: 36px;
+    height: 36px;
+  }
+  /* 任务卡：标题和状态两行之间松 4px，说明块跟着松一点，窄屏上一眼能扫完 */
+  .b.jobcard .tt {
+    row-gap: 4px;
+    column-gap: 10px;
+  }
+  .b.jobcard .jnote {
+    margin-top: 8px;
+    padding: 8px 10px;
+    gap: 6px;
+    line-height: 1.55;
+  }
+  /* 「补充要求」「停止」原来只有 30px 高 */
+  .b.jobcard .acts {
+    margin-top: 9px;
+  }
+  .b.jobcard .acts .hob-btn {
+    height: 34px;
+    padding: 0 13px;
+  }
+  /* 转进来的消息上面那行小字：11.5 → 12 */
+  .forwarded-line {
+    font-size: 12px;
+  }
+
+  /* ---- 设置 / 任务详情 / 文件预览 / 收藏 / 知识库：底部让开手势条 ---- */
+  /* 右栏在手机上是整页（助手信息、群信息、技能…），最后一行别压在手势条上 */
+  .mfull .panel {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .setpage.narrow .setmain {
+    padding: 12px 12px calc(32px + env(safe-area-inset-bottom, 0px));
+  }
+  .setpage.narrow .setintro {
+    margin-bottom: 18px;
+  }
+  .setpage.narrow .group + .group {
+    margin-top: 20px;
+  }
+  .setpage.narrow .formcard {
+    padding: 14px;
+  }
+  .jdbody {
+    padding-bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+  }
+  .fp-body {
+    padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+  .stars-page.narrow .stars-main {
+    padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+  }
+  .knowledge-list {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* ---- 表单和分段控件按指头尺寸来 ---- */
+  .field {
+    padding: 11px 14px;
+  }
+  .seg > button {
+    height: 36px;
+  }
+}

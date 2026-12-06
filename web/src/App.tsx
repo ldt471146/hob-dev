@@ -28,6 +28,7 @@ import { conversations, pinList } from "./home.ts";
 import { isEditableElement, resolveDesktopShortcut } from "./shortcuts.ts";
 import { clampSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN, sideWidthForKey } from "./sidebar-resize.ts";
 import { isNarrow, updateStatusColor } from "./theme.ts";
+import { pageTitle, pickTitle } from "./title.ts";
 import { useDesktopScreens } from "./desktop-screens.ts";
 import { Avatar } from "./sprites.tsx";
 
@@ -323,13 +324,12 @@ export function App() {
 
   useEffect(watchVisibleTicks, []);
 
+  // 标签页 / 安卓客户端顶栏的标题：跟着当前这页走（助手名、话题、设置、任务…）
+  const titleState = useAppSelect(pickTitle, shallow);
+  const title = pageTitle(titleState, narrow);
   useEffect(() => {
-    const n =
-      s.assistants.reduce((sum, a) => sum + a.unread, 0) +
-      s.assistantTopics.reduce((sum, t) => sum + t.unread, 0) +
-      s.groups.reduce((sum, g) => sum + g.unread, 0);
-    document.title = n > 0 ? `(${n}) Hob` : "Hob";
-  }, [s.assistants, s.assistantTopics, s.groups]);
+    document.title = title;
+  }, [title]);
 
   useEffect(() => {
     if (!s.notice) return;
