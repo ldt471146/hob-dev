@@ -66,6 +66,7 @@ import type {
   ProviderImportView,
   ProvidersView,
   PushSubscriptionJson,
+  PairCodeView,
   PushView,
   Routine,
   RoutineTick,
@@ -271,6 +272,10 @@ export interface HobApi {
   imageTest(body: { image?: ImageSettings; apiKey?: string }): Promise<ImageTestResult>;
   changePassword(old: string, next: string): Promise<void>;
   about(): Promise<AboutInfo>;
+  /** 连接配对：发一个新码（旧的作废） */
+  pairNew(): Promise<PairCodeView>;
+  /** 连接配对：当前有效码（没有就现发一个） */
+  pairQr(): Promise<PairCodeView>;
   usage(): Promise<UsageView>;
   putUsagePrice(body: UsagePricePatch): Promise<UsagePriceSaved>;
   memory(): Promise<MemoryConfig>;
@@ -509,6 +514,8 @@ export const realApi: HobApi = {
   imageTest: (body) => req<ImageTestResult>("/api/image/test", json(body)),
   changePassword: (old, next) => req<void>("/api/password", json({ old, new: next })),
   about: () => req<AboutInfo>("/api/about"),
+  pairNew: () => req<PairCodeView>("/api/pair/new", { method: "POST" }),
+  pairQr: () => req<PairCodeView>("/api/pair/qr"),
   usage: () => req<UsageView>("/api/usage"),
   putUsagePrice: (body) => req<UsagePriceSaved>("/api/usage/price", json(body, "PUT")),
   memory: () => req<MemoryConfig>("/api/memory"),

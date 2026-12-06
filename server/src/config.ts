@@ -76,6 +76,21 @@ export function assistantFilesDir(home: string, id: string, kind?: "uploads" | "
   return kind ? join(assistantDir(home, id), "files", kind) : join(assistantDir(home, id), "files");
 }
 
+/** 安卓客户端分发目录：version.json（发布流程写）+ hob-client.apk（只由 /api/client/* 给）。 */
+export function clientDir(home: string): string {
+  return join(home, "client");
+}
+
+/** 客户端版本信息，发布流程写。 */
+export function clientVersionPath(home: string): string {
+  return join(clientDir(home), "version.json");
+}
+
+/** 客户端安装包。 */
+export function clientApkPath(home: string): string {
+  return join(clientDir(home), "hob-client.apk");
+}
+
 /** 助手的自定义图片头像：跟助手目录一起归档、备份和迁移（不由通用文件接口开放）。 */
 export function assistantAvatarsDir(home: string, id: string): string {
   return join(assistantDir(home, id), "files", "avatars");

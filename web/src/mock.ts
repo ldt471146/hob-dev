@@ -33,6 +33,7 @@ import type {
   MemoryConfig,
   MemoryProvider,
   ModelPick,
+  PairCodeView,
   Profile,
   Routine,
   RoutineRun,
@@ -2704,6 +2705,13 @@ export function mockJobActions(jobs: Record<string, Job>, emit: (event: HobEvent
 
 export function createMock(scene: SceneId = "s1"): HobApi {
   const db = buildDb(scene);
+  // 连接配对：演示环境给一个固定码，5 分钟有效
+  let pair: { code: string; expiresAt: string } | null = null;
+  const pairView = (): PairCodeView => {
+    if (!pair || Date.parse(pair.expiresAt) <= Date.now()) pair = { code: "426913", expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() };
+    const url = "http://localhost:30148";
+    return { code: pair.code, expiresAt: pair.expiresAt, url, uri: `hob://connect?url=${encodeURIComponent(url)}&code=${pair.code}` };
+  };
   const en = englishDemo(scene);
   const L: Say = (zh, english) => (en ? english : zh);
   if (scene === "plugin-demo") {
@@ -4396,6 +4404,11 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     changePassword: async (old) => {
       if (old !== "test") throw new ApiError(403, "旧密码不正确");
     },
+    pairNew: async () => {
+      pair = { code: String(100000 + Math.floor(Math.random() * 900000)), expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() };
+      return pairView();
+    },
+    pairQr: async () => pairView(),
     about: async () => ({
       version: "1.16.0",
       home: "/var/lib/hob",

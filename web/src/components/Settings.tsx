@@ -103,6 +103,7 @@ import { DesktopGeneralCard, DesktopUpdaterCard } from "./DesktopSettingsCards.t
 import { desktopBridge, desktopUpdateBridge } from "../desktop-bridge.ts";
 import { useDesktopEnvironment } from "../desktop-state.ts";
 import { PageHead, Group, PalettePicker, Seg, LinkRow, SetNavHead, UpdateDot, useUpdateVersion } from "./SettingsParts.tsx";
+import { PairSection } from "./PairPhone.tsx";
 import { UsageSection } from "./Usage.tsx";
 import { MemoryInspector } from "./MemoryInspector.tsx";
 import { ModelConfigDialog } from "./providers/ModelConfigDialog.tsx";
@@ -166,7 +167,7 @@ function AutoField({ value, placeholder, multiline, onSave }: { value: string; p
 }
 
 const SECTION_GROUPS: { id: "basics" | "capabilities" | "workspace" | "usage"; items: SettingsSection[] }[] = [
-  { id: "basics", items: ["general", "rules", "push"] },
+  { id: "basics", items: ["general", "rules", "push", "pair"] },
   { id: "capabilities", items: ["providers", "memory", "image", "knowledge", "search"] },
   { id: "workspace", items: ["skills", "desktop", "work"] },
   { id: "usage", items: ["usage", "about"] },
@@ -196,6 +197,7 @@ function sectionLabel(id: SettingsSection): string {
     case "work": return t("任务");
     case "usage": return t("消耗");
     case "push": return t("通知");
+    case "pair": return t("连接手机");
     case "about": return t("关于");
   }
 }
@@ -215,6 +217,7 @@ function sectionIcon(id: SettingsSection): IconName {
     case "desktop": return "monitor";
     case "work": return "tasks";
     case "usage": return "chart";
+    case "pair": return "phone";
     case "about": return "info";
   }
 }
@@ -416,6 +419,8 @@ export function SettingsPage({ narrow, leaving }: { narrow: boolean; leaving: bo
             <UsageSection />
           ) : current === "push" ? (
             <PushSection />
+          ) : current === "pair" ? (
+            <PairSection />
           ) : current === "about" ? (
             <AboutSection />
           ) : (

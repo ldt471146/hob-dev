@@ -1492,6 +1492,14 @@ export interface PushView {
   devices: PushDevice[]; // 新的在前
 }
 
+/** 连接配对：一次性配对码（6 位数字、5 分钟、单次使用；只在服务端内存里）。 */
+export interface PairCodeView {
+  code: string; // 6 位数字，可能带前导零
+  expiresAt: Iso; // 过期时间
+  url: string; // 服务器对外的地址，如 https://hob.example.com
+  uri: string; // App 扫码/深链用的 hob://connect?url=…&code=…
+}
+
 /** 浏览器 PushSubscription.toJSON() 的形状（POST /api/push/subscribe 回传）。 */
 export interface PushSubscriptionJson {
   endpoint: string;

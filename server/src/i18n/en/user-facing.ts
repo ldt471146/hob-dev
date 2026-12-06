@@ -16,6 +16,18 @@ export const jobActionsEn: Record<string, TranslationEntry> = {
 /** English translations for server text shown to users. */
 export const userFacingEn: Record<string, TranslationEntry> = {
   ...jobActionsEn,
+  // 连接配对
+  "请填写 6 位配对码。": "Enter the 6-digit pairing code.",
+  "兑换配对码只能用 POST。": "Pairing codes can only be redeemed with POST.",
+  "还没有可用的客户端版本": "No app version is available yet.",
+  "客户端安装包不存在": "The app package is missing.",
+  "客户端版本信息有误，请重新发布。": "The app version file is invalid — publish it again.",
+  "配对码不对，请重新核对。": "That pairing code is not right. Check it and try again.",
+  "配对码已过期，请在服务器上刷新后重试。": "This pairing code has expired. Refresh it on the server and try again.",
+  "配对码已经用过了，请在服务器上刷新后重试。": "This pairing code was already used. Refresh it on the server and try again.",
+  "配对码已失效，请在服务器上刷新后重试。": "This pairing code is no longer valid. Refresh it on the server and try again.",
+  "这个配对码错得太多次，已经作废，请在服务器上刷新后重试。": "Too many wrong attempts with this code — it has been cancelled. Refresh it on the server and try again.",
+  "尝试次数太多，请稍后再试。": "Too many attempts. Try again in a minute.",
   // 图片头像
   "图片不存在": "Image not found.",
   "缺少头像写入标记，请求被拒绝。": "The avatar write header is missing, so the request was rejected.",

@@ -83,6 +83,9 @@ import {
 } from "./local-memory.ts";
 import { DirtyWorktreeError } from "./worktree.ts";
 import { mountAssistantAvatarRoutes } from "./router-avatars.ts";
+import { mountPairRoutes } from "./router-pair.ts";
+import { mountClientRoutes } from "./router-client.ts";
+import { PairingStore, type PairingOptions } from "./pairing.ts";
 
 const COOKIE = "hob";
 const THIRTY_DAYS = 30 * 24 * 3600;
@@ -98,10 +101,12 @@ async function optionalJobOptions(request: Request): Promise<Record<string, unkn
   throw new Error("请求体必须是 JSON 对象。");
 }
 
-export function createApp(runtime: HobRuntime, options: { webDir?: string; home: string }): Hono {
+export function createApp(runtime: HobRuntime, options: { webDir?: string; home: string; pairing?: PairingOptions }): Hono {
   const { store, bus, router, jobs, routines, config } = runtime;
   const app = new Hono();
   const sendMessage = createChatMessageSender();
+  // 配对码只在这个进程的内存里：重启就全部失效
+  const pairing = new PairingStore(options.pairing);
   app.use("*", async (c, next) => {
     await next();
     if (c.res.status < 400 || !c.res.headers.get("content-type")?.includes("application/json")) return;
@@ -115,7 +120,8 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   const workDirs = () => [...new Set([...store.jobs().flatMap((job) => (job.cwd ? [job.cwd] : [])), ...allowedWorkspaceDirs(store)])];
 
   app.use("/api/*", async (c, next) => {
-    if (c.req.path === "/api/login") return next();
+    // 登录和配对兑换是给还没有 Cookie 的客户端用的，其余 /api/* 一律要登录
+    if (c.req.path === "/api/login" || c.req.path === "/api/pair/claim") return next();
     if (!validCookie(config, getCookie(c, COOKIE))) return c.json({ error: "未登录" }, 401);
     return next();
   });
@@ -1442,6 +1448,12 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 图片头像：上传、读取、切回内置果冻（见 router-avatars.ts）
   mountAssistantAvatarRoutes(app, runtime);
+
+  // 连接配对：一次性配对码换登录 Cookie（见 router-pair.ts）
+  mountPairRoutes(app, runtime, pairing);
+
+  // 安卓客户端分发：版本信息 + 安装包下载（见 router-client.ts）
+  mountClientRoutes(app, options.home);
 
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");

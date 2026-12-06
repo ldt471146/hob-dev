@@ -52,6 +52,7 @@ import type {
   Profile,
   ProviderImportView,
   ProvidersView,
+  PairCodeView,
   PushView,
   RewindResult,
   Routine,
@@ -1194,6 +1195,24 @@ export async function loadPush(): Promise<PushResult> {
     return { ok: true, view: await api.push() };
   } catch (e) {
     return { ok: false, error: t("无法读取推送设置：{error}", { error: errText(e) }) };
+  }
+}
+
+/** 连接配对：拿当前有效码（没有就现发一个）。 */
+export async function currentPairCode(): Promise<{ ok: true; view: PairCodeView } | { ok: false; error: string }> {
+  try {
+    return { ok: true, view: await api.pairQr() };
+  } catch (e) {
+    return { ok: false, error: t("无法生成配对码：{error}", { error: errText(e) }) };
+  }
+}
+
+/** 连接配对：换一个新码（旧码立刻作废）。 */
+export async function newPairCode(): Promise<{ ok: true; view: PairCodeView } | { ok: false; error: string }> {
+  try {
+    return { ok: true, view: await api.pairNew() };
+  } catch (e) {
+    return { ok: false, error: t("无法生成配对码：{error}", { error: errText(e) }) };
   }
 }
 
