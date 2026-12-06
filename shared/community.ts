@@ -174,6 +174,8 @@ export interface CommunitySettingsView {
   indexUrl: string;
   repo: string;
   branch: string;
+  /** 是否显式允许 http:// 索引（默认 false；明文索引可被中途篡改）。 */
+  allowInsecureIndex: boolean;
   tokenConfigured: boolean;
   /** 令牌只写不读回；这里只说有没有。 */
   categories: readonly string[];
@@ -188,6 +190,8 @@ export interface CommunitySettingsPatch {
   indexUrl?: string;
   repo?: string;
   branch?: string;
+  /** 打开后允许 http:// 索引；只给自建内网部署用。 */
+  allowInsecureIndex?: boolean;
   token?: string;
   clearToken?: boolean;
 }

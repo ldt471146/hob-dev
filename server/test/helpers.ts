@@ -45,6 +45,8 @@ export interface MakeHobOptions {
   pushSender?: PushSender;
   /** 测试注入假的服务商接口（拉模型列表用） */
   fetchImpl?: typeof fetch;
+  /** 测试注入的 DNS 解析器；注入了 fetchImpl 又没给这个，默认把所有域名解析成一个公网地址 */
+  resolveHost?: (hostname: string) => Promise<string[]>;
   /** 引擎的重试预算：失败用例把间隔调小，不干等十几秒 */
   retry?: { maxRetries?: number; baseDelayMs?: number };
 }
@@ -125,6 +127,8 @@ export function makeHob(overrides: Partial<HobConfig> = {}, options: MakeHobOpti
     pi,
     ...(options.pushSender ? { pushSender: options.pushSender } : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
+    ...(!options.resolveHost && options.fetchImpl ? { resolveHost: async () => ["93.184.216.34"] } : {}),
   });
   return {
     runtime,

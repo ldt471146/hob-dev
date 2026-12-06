@@ -107,6 +107,8 @@ export interface CreateRuntimeOptions {
   pushSender?: PushSender;
   /** 测试注入假的服务商接口（拉模型列表用）和价格表接口（价格用） */
   fetchImpl?: typeof fetch;
+  /** 测试注入的 DNS 解析器（社区索引地址校验用；默认走系统 DNS） */
+  resolveHost?: (hostname: string) => Promise<string[]>;
   /** 测试用：覆盖供应商插件的 Bun 下载地址、闲置超时等 */
   providerPlugins?: Pick<ProviderPluginManagerOptions, "bunOptions" | "hostIdleMs" | "hostScriptPath">;
 }
@@ -217,6 +219,7 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
   });
   runtime.community = new CommunityIndex(options.home, {
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
     // 只给自测用：允许 http://127.0.0.1 的包地址，生产默认只认 https
     allowLoopbackHttp: process.env.HOB_COMMUNITY_ALLOW_LOOPBACK_HTTP === "1",
   });

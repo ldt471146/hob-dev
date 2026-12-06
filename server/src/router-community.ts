@@ -224,6 +224,11 @@ export function mountCommunityRoutes(app: Hono, runtime: HobRuntime): void {
         patch[key] = body[key] as string;
       }
     }
+    // http 索引要显式打开：默认 false，打开后明文索引可被链路上的人篡改
+    if (body.allowInsecureIndex !== undefined) {
+      if (typeof body.allowInsecureIndex !== "boolean") return fail(c, 400, COMMUNITY_ERROR_CODES.badRequest, t("allowInsecureIndex 要是布尔值。"));
+      patch.allowInsecureIndex = body.allowInsecureIndex;
+    }
     try {
       runtime.community.saveSettings(patch);
       if (body.clearToken === true) writeSecret(runtime.home, COMMUNITY_TOKEN_SECRET, "");

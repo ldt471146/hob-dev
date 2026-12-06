@@ -28,6 +28,7 @@ import {
 import { t } from "../../shared/i18n.ts";
 import { communityCacheDir, communitySettingsFile } from "./config.ts";
 import { CommunityError } from "./community-errors.ts";
+import { BlockedAddressError, createSafeFetch, isBlockedHostLiteral, resolveHostAddresses } from "./community-net.ts";
 import { summarizePack } from "./community-package.ts";
 import { readSecrets } from "./secrets.ts";
 import { readCurrentVersion } from "./update-check.ts";
@@ -49,6 +50,8 @@ export interface CommunitySettings {
   indexUrl: string;
   repo: string;
   branch: string;
+  /** 显式允许 http:// 索引（默认 false；明文索引可被链路上的人篡改）。 */
+  allowInsecureIndex: boolean;
 }
 
 interface CacheRecord {
@@ -77,6 +80,8 @@ export interface CommunityIndexOptions {
   inspectionTtlMs?: number;
   /** 允许 http://127.0.0.1 这类本机包地址（只给自测用，默认关）。 */
   allowLoopbackHttp?: boolean;
+  /** 测试注入的 DNS 解析器；默认走系统 DNS。 */
+  resolveHost?: (hostname: string) => Promise<string[]>;
 }
 
 function reason(error: unknown): string {
@@ -91,7 +96,11 @@ export function communityIndexUrlFor(repo: string, branch: string): string {
   return `https://raw.githubusercontent.com/${repo}/${branch}/index.json`;
 }
 
-function checkIndexUrl(value: string): string {
+/**
+ * 索引地址校验：默认只认 https；http 需要显式打开 allowInsecureIndex。
+ * 内网 / 回环地址在这里先拦字面量，域名解析结果在每次真正发请求时再核对（见 community-net.ts）。
+ */
+function checkIndexUrl(value: string, allowInsecureIndex: boolean, allowPrivate = false): string {
   const url = value.trim();
   if (!url) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("索引地址不能为空。"));
   let parsed: URL;
@@ -100,17 +109,22 @@ function checkIndexUrl(value: string): string {
   } catch {
     throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("索引地址不是合法的网址。"));
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("索引地址只能是 http:// 或 https://。"));
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && allowInsecureIndex)) {
+    throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, allowInsecureIndex
+      ? t("索引地址只能是 http:// 或 https://。")
+      : t("索引地址必须是 https://（http 明文索引可被中途篡改，确实要用请在设置里打开「允许 http 索引」）。"));
   }
   if (parsed.username || parsed.password) {
     throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("索引地址里不能带账号密码。"));
+  }
+  if (!allowPrivate && isBlockedHostLiteral(parsed.hostname)) {
+    throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("索引地址不能指向内网、回环或保留地址。"));
   }
   return parsed.toString();
 }
 
 /** 读配置；文件坏了或字段不对就退回默认值，不让一个坏 JSON 把社区整个挡住。 */
-export function readCommunitySettings(home: string): CommunitySettings {
+export function readCommunitySettings(home: string, allowPrivate = false): CommunitySettings {
   let raw: Record<string, unknown> = {};
   const path = communitySettingsFile(home);
   try {
@@ -121,18 +135,19 @@ export function readCommunitySettings(home: string): CommunitySettings {
   } catch { /* 用默认值 */ }
   const repo = typeof raw.repo === "string" && REPO_RE.test(raw.repo) ? raw.repo : COMMUNITY_REPO_DEFAULT;
   const branch = typeof raw.branch === "string" && BRANCH_RE.test(raw.branch) && !/^[-/]/.test(raw.branch) ? raw.branch : COMMUNITY_BRANCH_DEFAULT;
+  const allowInsecureIndex = raw.allowInsecureIndex === true;
   let indexUrl = COMMUNITY_INDEX_URL_DEFAULT;
   if (typeof raw.indexUrl === "string" && raw.indexUrl.trim()) {
-    try { indexUrl = checkIndexUrl(raw.indexUrl); } catch { indexUrl = communityIndexUrlFor(repo, branch); }
+    try { indexUrl = checkIndexUrl(raw.indexUrl, allowInsecureIndex, allowPrivate); } catch { indexUrl = communityIndexUrlFor(repo, branch); }
   } else {
     indexUrl = communityIndexUrlFor(repo, branch);
   }
-  return { indexUrl, repo, branch };
+  return { indexUrl, repo, branch, allowInsecureIndex };
 }
 
 /** 保存配置：令牌不在这个文件里（见 secrets.json），这里只有地址、仓库和分支。 */
-export function saveCommunitySettings(home: string, patch: CommunitySettingsPatch): CommunitySettings {
-  const current = readCommunitySettings(home);
+export function saveCommunitySettings(home: string, patch: CommunitySettingsPatch, allowPrivate = false): CommunitySettings {
+  const current = readCommunitySettings(home, allowPrivate);
   const next: CommunitySettings = { ...current };
   if (patch.repo !== undefined) {
     const repo = patch.repo.trim();
@@ -146,8 +161,11 @@ export function saveCommunitySettings(home: string, patch: CommunitySettingsPatc
     }
     next.branch = branch;
   }
-  if (patch.indexUrl !== undefined) next.indexUrl = checkIndexUrl(patch.indexUrl);
+  if (patch.allowInsecureIndex !== undefined) next.allowInsecureIndex = patch.allowInsecureIndex === true;
+  if (patch.indexUrl !== undefined) next.indexUrl = checkIndexUrl(patch.indexUrl, next.allowInsecureIndex, allowPrivate);
   else if (patch.repo !== undefined || patch.branch !== undefined) next.indexUrl = communityIndexUrlFor(next.repo, next.branch);
+  // 关掉开关时现有地址也必须过一遍校验，别留下一个 http 地址继续用
+  else next.indexUrl = checkIndexUrl(next.indexUrl, next.allowInsecureIndex, allowPrivate);
   mkdirSync(join(home, "system"), { recursive: true });
   const path = communitySettingsFile(home);
   const temp = `${path}.${process.pid}.tmp`;
@@ -221,6 +239,7 @@ export class CommunityIndex {
   private readonly ttlMs: number;
   private readonly inspectionTtlMs: number;
   private readonly allowLoopbackHttp: boolean;
+  private readonly safeFetch: (url: string | URL, request: Parameters<ReturnType<typeof createSafeFetch>>[1]) => Promise<Response>;
   private state?: SnapshotState;
   private pending?: Promise<SnapshotState>;
   private readonly inspections = new Map<string, { at: number; value: CommunityInspection }>();
@@ -232,15 +251,19 @@ export class CommunityIndex {
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.inspectionTtlMs = options.inspectionTtlMs ?? DEFAULT_INSPECTION_TTL_MS;
     this.allowLoopbackHttp = options.allowLoopbackHttp ?? false;
+    this.safeFetch = createSafeFetch({
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      resolveHost: options.resolveHost ?? resolveHostAddresses,
+    });
   }
 
   settings(): CommunitySettings {
-    return readCommunitySettings(this.home);
+    return readCommunitySettings(this.home, this.allowLoopbackHttp);
   }
 
   saveSettings(patch: CommunitySettingsPatch): CommunitySettings {
     const previous = this.settings();
-    const next = saveCommunitySettings(this.home, patch);
+    const next = saveCommunitySettings(this.home, patch, this.allowLoopbackHttp);
     if (next.indexUrl !== previous.indexUrl) this.invalidate();
     return next;
   }
@@ -319,10 +342,13 @@ export class CommunityIndex {
     if (usable?.etag) headers["if-none-match"] = usable.etag;
     else if (usable?.lastModified) headers["if-modified-since"] = usable.lastModified;
     try {
-      const response = await this.fetchImpl(settings.indexUrl, {
+      // 逐跳校验（重定向到内网会被拒），并共享一个超时预算
+      const response = await this.safeFetch(settings.indexUrl, {
         headers,
-        redirect: "follow",
-        signal: AbortSignal.timeout(this.timeoutMs),
+        timeoutMs: this.timeoutMs,
+        allowInsecure: settings.allowInsecureIndex,
+        // 只给自测：HOB_COMMUNITY_ALLOW_LOOPBACK_HTTP=1 时允许回环 / 内网索引
+        allowPrivate: this.allowLoopbackHttp,
       });
       if (response.status === 304 && usable) {
         const record: CacheRecord = { ...usable, fetchedAt: new Date(at).toISOString() };
@@ -436,12 +462,14 @@ export class CommunityIndex {
     const url = checkArtifactUrl(entry.downloadUrl, this.allowLoopbackHttp);
     let response: Response;
     try {
-      response = await this.fetchImpl(url.toString(), {
+      response = await this.safeFetch(url.toString(), {
         headers: { accept: "application/zip, application/octet-stream" },
-        redirect: "follow",
-        signal: AbortSignal.timeout(this.timeoutMs * 3),
+        timeoutMs: this.timeoutMs * 3,
+        allowInsecure: false,
+        allowPrivate: this.allowLoopbackHttp,
       });
     } catch (error) {
+      if (error instanceof BlockedAddressError) throw new CommunityError(502, COMMUNITY_ERROR_CODES.artifactUnavailable, t("包的下载地址不能指向内网、回环或保留地址。"));
       throw new CommunityError(502, COMMUNITY_ERROR_CODES.artifactUnavailable, t("包下载失败：{error}", { error: reason(error) }));
     }
     if (!response.ok) throw new CommunityError(502, COMMUNITY_ERROR_CODES.artifactUnavailable, t("包下载失败（HTTP {status}）。", { status: response.status }));

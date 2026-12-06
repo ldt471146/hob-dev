@@ -42,6 +42,8 @@ function indexJson(packages: unknown[]): string {
 
 interface FakeNet {
   fetch: typeof fetch;
+  /** 测试里的域名一律解析成公网地址（社区索引会核对解析结果）。 */
+  resolveHost: (hostname: string) => Promise<string[]>;
   calls: { url: string; headers: Record<string, string> }[];
   /** 下一次索引请求返回什么。 */
   mode: "ok" | "304" | "boom" | "huge";
@@ -53,6 +55,7 @@ interface FakeNet {
 function fakeNet(body: string): FakeNet {
   const net: FakeNet = {
     calls: [],
+    resolveHost: async () => ["93.184.216.34"],
     mode: "ok",
     body,
     etag: '"v1"',
@@ -83,7 +86,7 @@ describe("社区索引", () => {
     const home = temp();
     const net = fakeNet(indexJson([raw({ id: "weekly" }), raw({ id: "reviewer", kind: "group" })]));
     let clock = 1_000_000;
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch, now: () => clock, ttlMs: 60_000 });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost, now: () => clock, ttlMs: 60_000 });
     index.saveSettings({ indexUrl: INDEX_URL });
 
     const first = await index.list({});
@@ -112,7 +115,7 @@ describe("社区索引", () => {
 
     // 断网：新实例（模拟进程重启）读磁盘缓存，列表照常、标 stale
     net.mode = "boom";
-    const restarted = new CommunityIndex(home, { fetchImpl: net.fetch, now: () => clock });
+    const restarted = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost, now: () => clock });
     const offline = await restarted.list({});
     expect(offline.total).toBe(2);
     expect(offline.snapshot.stale).toBe(true);
@@ -123,7 +126,7 @@ describe("社区索引", () => {
     const home = temp();
     const net = fakeNet(indexJson([]));
     net.mode = "boom";
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
     await expect(index.list({})).rejects.toMatchObject({ status: 502, code: COMMUNITY_ERROR_CODES.indexUnavailable });
   });
@@ -132,7 +135,7 @@ describe("社区索引", () => {
     const home = temp();
     const net = fakeNet(indexJson([raw({ id: "weekly" })]));
     let clock = 1_000_000;
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch, now: () => clock, ttlMs: 1000 });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost, now: () => clock, ttlMs: 1000 });
     index.saveSettings({ indexUrl: INDEX_URL });
     expect((await index.list({})).total).toBe(1);
     clock += 5000;
@@ -153,7 +156,7 @@ describe("社区索引", () => {
       raw({ id: "good", version: "2.0.0", kind: "group" }),
       raw({ id: "unknown-status", status: "pending" }),
     ]));
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
     const result = await index.list({});
     expect(result.items.map((item) => item.id).sort()).toEqual(["good", "unknown-status"]);
@@ -178,7 +181,7 @@ describe("社区索引", () => {
       }));
     }
     const net = fakeNet(indexJson(packages));
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
 
     const page1 = await index.list({ pageSize: 10, page: 1 });
@@ -226,7 +229,7 @@ describe("社区索引", () => {
       raw({ id: "weekly", version: "1.1.0", sha256: sha256(pack), size: pack.byteLength }),
     ]));
     net.artifact = pack;
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
     const detail = await index.detail("weekly");
     expect(detail.versions.map((version) => version.version)).toEqual(["1.1.0", "1.0.0"]);
@@ -263,7 +266,7 @@ describe("社区索引", () => {
       raw({ id: "plain", sha256: good, size: pack.byteLength, downloadUrl: "http://example.test/x.hobpack" }),
     ]));
     net.artifact = pack;
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
 
     const { entry } = await index.resolve("weekly");
@@ -291,7 +294,7 @@ describe("社区索引", () => {
   it("低于 minHobVersion 的包标为不兼容", async () => {
     const home = temp();
     const net = fakeNet(indexJson([raw({ id: "future", minHobVersion: "99.0.0" }), raw({ id: "now", minHobVersion: "1.0.0" })]));
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
     const result = await index.list({});
     expect(result.items.find((item) => item.id === "future")?.compatible).toBe(false);
@@ -327,7 +330,7 @@ describe("社区索引", () => {
       license: "MIT",
       installs: null,
     })]));
-    const index = new CommunityIndex(home, { fetchImpl: net.fetch });
+    const index = new CommunityIndex(home, { fetchImpl: net.fetch, resolveHost: net.resolveHost });
     index.saveSettings({ indexUrl: INDEX_URL });
     const item = (await index.list({})).items[0] as CommunityPackageVersion;
     expect(item).toMatchObject({
