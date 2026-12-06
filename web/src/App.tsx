@@ -5,6 +5,7 @@ import { watchDesktopState } from "./desktop-state.ts";
 import { AssistantMenu } from "./components/AssistantMenu.tsx";
 import { Chat, ChatPage } from "./components/Chat.tsx";
 import { NewAssistantDialog } from "./components/AssistantCreate.tsx";
+import { HobpackExportDialog } from "./components/HobpackExport.tsx";
 import { ShareInboxDialog } from "./components/ShareInboxDialog.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { DropFiles } from "./components/DropFiles.tsx";
@@ -466,6 +467,7 @@ export function App() {
   const pushPrompt = desktopBridge() ? null : <PushPrompt />;
   const dialogs = <>
     <CommandPalette />
+    <HobpackExportDialog />
     {s.sharedInbox && <ShareInboxDialog />}
     {s.assistantCreateOpen && <NewAssistantDialog onClose={() => setAssistantCreateOpen(false)} />}
     {desktopPrefsBridge() && <LazyPageBoundary key="DesktopOnboarding"><DesktopOnboarding /></LazyPageBoundary>}

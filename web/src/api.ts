@@ -1,5 +1,16 @@
 // 真实客户端：REST 路由见 docs/architecture.md，事件契约见 shared/types.ts。
 import { t } from "../../shared/i18n.ts";
+import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
+import type {
+  HobpackChoices,
+  HobpackExportPreview,
+  HobpackImportRequest,
+  HobpackImportResult,
+  HobpackInspectResult,
+  HobpackIssue,
+  HobpackKind,
+  HobpackPlanResult,
+} from "../../shared/hobpack.ts";
 import type {
   StarRequest,
   StarredMessage,
@@ -91,9 +102,15 @@ export type KnowledgeQuery = { origin?: KnowledgeOrigin; collection?: string; ki
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** 服务端给的稳定错误码（分享包接口用它分支，不匹配文案）。 */
+  code?: string;
+  /** 分享包接口附带的逐项问题。 */
+  issues?: HobpackIssue[];
+  constructor(status: number, message: string, code?: string, issues?: HobpackIssue[]) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.issues = issues;
   }
 }
 
@@ -106,17 +123,44 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
+    let code: string | undefined;
+    let issues: HobpackIssue[] | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      const body = (await res.json()) as { error?: string; code?: string; issues?: unknown };
       if (body?.error) message = body.error;
+      if (typeof body?.code === "string") code = body.code;
+      if (Array.isArray(body.issues)) issues = body.issues as HobpackIssue[];
     } catch {
       /* 非 JSON 错误体，保留状态码 */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code, issues);
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** 要字节流的接口：错误体和 req() 一样解析成 ApiError。 */
+async function reqBytes(path: string): Promise<ArrayBuffer> {
+  let res: Response;
+  try {
+    res = await fetch(path, { credentials: "same-origin" });
+  } catch (e) {
+    throw new ApiError(0, t("无法连接 Hob：{error}", { error: e instanceof Error ? e.message : String(e) }));
+  }
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    let code: string | undefined;
+    try {
+      const body = (await res.json()) as { error?: string; code?: string };
+      if (body?.error) message = body.error;
+      if (typeof body?.code === "string") code = body.code;
+    } catch {
+      /* 非 JSON 错误体，保留状态码 */
+    }
+    throw new ApiError(res.status, message, code);
+  }
+  return res.arrayBuffer();
 }
 
 function json(body: unknown, method = "POST", headers?: Record<string, string>): RequestInit {
@@ -878,5 +922,42 @@ export const realApi: HobApi = {
       sse?.close();
       sse = null;
     };
+  },
+};
+
+/**
+ * 分享包（.hobpack）的接口。写操作要带 `X-Hob-Pack-Request: 1`，服务端拿它挡跨站表单；
+ * 单独成一组，不塞进 HobApi：演示（mock）里用不到，也不该让假后端去实现。
+ */
+const PACK_WRITE_HEADERS = { [HOBPACK_WRITE_HEADER]: HOBPACK_WRITE_HEADER_VALUE };
+
+export const hobpack = {
+  /** 导出预览：返回清单、脱敏检查结果和一次性 exportId（有它才能下载）。 */
+  exportPreview(body: { kind: HobpackKind; id: string; metadata?: { description?: string; author?: string; version?: string; sourceUrl?: string } }): Promise<HobpackExportPreview> {
+    return req<HobpackExportPreview>("/api/packs/export/preview", json(body, "POST", PACK_WRITE_HEADERS));
+  },
+  /** 下载预览时算过哈希的那份字节；过期（410）会抛 ApiError。 */
+  exportBytes(exportId: string): Promise<ArrayBuffer> {
+    return reqBytes(`/api/packs/exports/${encodeURIComponent(exportId)}/download`);
+  },
+  /** 上传 ZIP 原始字节做检查（不要 base64）。 */
+  inspect(bytes: ArrayBuffer): Promise<HobpackInspectResult> {
+    return req<HobpackInspectResult>("/api/packs/inspect", {
+      method: "POST",
+      headers: { "content-type": "application/zip", ...PACK_WRITE_HEADERS },
+      body: bytes,
+    });
+  },
+  /** 改选择后重算预览，计划版本加一。 */
+  plan(importId: string, expectedRevision: number, choices: HobpackChoices): Promise<HobpackPlanResult> {
+    return req<HobpackPlanResult>("/api/packs/plan", json({ importId, expectedRevision, choices }, "POST", PACK_WRITE_HEADERS));
+  },
+  /** 逐页看包里的文本文件（脚本、SKILL.md、参考资料）；path 用包内相对路径。 */
+  file(importId: string, path: string): Promise<{ path: string; sha256: string; text: string }> {
+    return req<{ path: string; sha256: string; text: string }>(`/api/packs/imports/${encodeURIComponent(importId)}/files?path=${encodeURIComponent(path)}`);
+  },
+  /** 提交导入；同一个 importId + 哈希重试返回同一份结果。 */
+  commit(body: HobpackImportRequest): Promise<HobpackImportResult> {
+    return req<HobpackImportResult>("/api/packs/import", json(body, "POST", PACK_WRITE_HEADERS));
   },
 };

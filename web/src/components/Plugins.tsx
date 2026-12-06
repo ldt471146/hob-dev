@@ -10,6 +10,7 @@ import { addCustomPlugin, addPluginSource, clearPluginInstallProgress, deletePlu
 import { DialogShell } from "./DialogShell.tsx";
 import { Select } from "./Select.tsx";
 import { PluginDetail } from "./PluginDetail.tsx";
+import { HobpackImport } from "./HobpackImport.tsx";
 import { PluginInstallView, PluginPreInstallDetail, type CatalogPluginItem } from "./PluginMarketViews.tsx";
 import { hasProviderContribution, hobExtension, isUnofficialPlugin, pluginOverallStatus, pluginPublisher, pluginSummaryText, pluginUpdateVersion, type PluginBadgeStatus } from "./plugin-meta.ts";
 import "./plugins.css";
@@ -29,11 +30,13 @@ export function PluginNav({ narrow, page, pluginId, view, catalog, pluginUpdates
   if (narrow) return <nav className="home-filters plugin-categories" aria-label={t("插件分类")}>
     <button className={`home-filter${page === "installed" ? " on" : ""}`} onClick={() => choose("installed")}>{t("已安装")}</button>
     <button className={`home-filter${page === "market" ? " on" : ""}`} onClick={() => choose("market")}>{t("市场")}</button>
+    <button className={`home-filter${page === "hobpack" ? " on" : ""}`} onClick={() => choose("hobpack")}>{t("助手与群")}</button>
   </nav>;
   return <nav className="setnav" aria-label={t("插件分类")}>
     <SetNavHead title={t("插件")} onBack={closePlugins} />
     <div className="setnav-scroll">
-    <button className={`navrow plugin-market-nav${!pluginId && page !== "new" ? " sel" : ""}`} onClick={() => choose("market")}><Icon name="plugin" size={18} />{t("市场")}</button>
+    <button className={`navrow plugin-market-nav${!pluginId && page !== "new" && page !== "hobpack" ? " sel" : ""}`} onClick={() => choose("market")}><Icon name="plugin" size={18} />{t("市场")}</button>
+    <button className={`navrow plugin-market-nav${!pluginId && page === "hobpack" ? " sel" : ""}`} onClick={() => choose("hobpack")}><Icon name="users" size={18} />{t("助手与群")}</button>
     <div className="knowledge-label">{t("已安装的插件")}</div>
     {sortInstalled(view?.plugins ?? []).map((item) => {
       const name = pluginName(item.manifest, item.plugin.id);
@@ -289,7 +292,10 @@ export function Plugins({ narrow, leaving }: { narrow: boolean; leaving: boolean
   const hasProviderCards = shown.some((item) => hasProviderContribution(item.manifest, item.hasProviders));
   const check = <button className="hob-icon-btn" title={t("检查更新")} aria-label={t("检查更新")} disabled={checking} onClick={() => { setChecking(true); run(() => refreshPluginSources().finally(() => setChecking(false))); }}><Icon name={checking ? "spin" : "retry"} size={18} className={checking ? "spin" : undefined} /></button>;
   const plus = <span className="plugin-head-actions">{check}<button className="hob-icon-btn" title={t("添加插件源")} aria-label={t("添加插件源")} onClick={() => setSourceDialog(true)}><Icon name="plus" size={18} /></button></span>;
-  const landing = s.pluginPage === "market" || (s.pluginPage === "installed" && !narrow) ? <>
+  const landing = s.pluginPage === "hobpack" ? <>
+    {!narrow && <PluginHeading title={t("助手与群")} description={t("导入别人分享的助手或群；自己的一键导出成 .hobpack。")} />}
+    <HobpackImport />
+  </> : s.pluginPage === "market" || (s.pluginPage === "installed" && !narrow) ? <>
     {!narrow && <div className="plugin-market-heading"><div><PluginHeading title={t("市场")} description={t("安装插件后，助手可使用它的模型和工具。")} /></div>{plus}</div>}
     {sources.filter(source => source.error).map(source => <div className="badline" key={source.id}>{source.updatedAt ? t("「{name}」没有更新：{error}（上次更新 {time}）", { name: sourceName(source), error: source.error!, time: fmtWhen(source.updatedAt) }) : t("「{name}」读取失败：{error}", { name: sourceName(source), error: source.error! })}</div>)}
     {error && <div className="badline" role="alert">{error}</div>}{view?.migrationErrors.map((message) => <div className="badline" key={message}>{message}</div>)}
@@ -320,7 +326,7 @@ export function Plugins({ narrow, leaving }: { narrow: boolean; leaving: boolean
   </>;
   const inSubView = Boolean(s.pluginId || marketDetail || installing);
   return <main className={`setpage plugins${narrow ? " narrow" : ""}${leaving ? " leaving" : ""}`}>
-    {narrow ? <div className="sethead"><button className="hob-icon-btn" title={inSubView ? t("返回插件") : t("返回 Hob")} aria-label={inSubView ? t("返回插件") : t("返回 Hob")} onClick={() => installing ? (clearPluginInstallProgress(installing.item.id), setInstalling(null)) : marketDetail ? setMarketDetail(null) : s.pluginId ? openPlugins() : closePlugins()}><Icon name="left" size={17} /></button><span className="t">{t("插件")}</span>{!inSubView && (s.pluginPage === "market" ? plus : s.pluginPage === "installed" ? <button className="hob-icon-btn" title={t("添加自定义 MCP")} aria-label={t("添加自定义 MCP")} onClick={() => openPlugins(null, "new")}><Icon name="plus" size={18} /></button> : null)}</div> : null}
+    {narrow ? <div className="sethead"><button className="hob-icon-btn" title={inSubView ? t("返回插件") : t("返回 Hob")} aria-label={inSubView ? t("返回插件") : t("返回 Hob")} onClick={() => installing ? (clearPluginInstallProgress(installing.item.id), setInstalling(null)) : marketDetail ? setMarketDetail(null) : s.pluginId ? openPlugins() : closePlugins()}><Icon name="left" size={17} /></button><span className="t">{s.pluginPage === "hobpack" ? t("助手与群") : t("插件")}</span>{!inSubView && (s.pluginPage === "market" ? plus : s.pluginPage === "installed" ? <button className="hob-icon-btn" title={t("添加自定义 MCP")} aria-label={t("添加自定义 MCP")} onClick={() => openPlugins(null, "new")}><Icon name="plus" size={18} /></button> : null)}</div> : null}
     {(!narrow || !inSubView) ? <PluginNav narrow={narrow} page={s.pluginPage} pluginId={s.pluginId} view={view} catalog={catalog} pluginUpdates={s.pluginUpdates} onSelectMarket={() => { setMarketDetail(null); if (installing) { clearPluginInstallProgress(installing.item.id); setInstalling(null); } }} /> : null}
     <section className="setmain plugin-main">{s.pluginId ? <PluginDetail id={s.pluginId} /> : installing ? <PluginInstallView item={installing.item} progress={s.pluginInstall[installing.item.id]} host={view?.providerHost} done={installing.done} error={installing.error} onBack={() => { clearPluginInstallProgress(installing.item.id); setInstalling(null); }} onOpenPlugin={() => { const id = installing.item.id; clearPluginInstallProgress(id); setInstalling(null); openPlugins(id); }} onRetry={() => void startInstall(installing.item)} /> : marketDetail ? <PluginPreInstallDetail item={marketDetail} sourceLabel={sourceName({ id: marketDetail.source ?? "", name: marketDetail.sourceName ?? "" })} error={error} busy={installBusy} onBack={() => setMarketDetail(null)} onInstall={() => void startInstall(marketDetail)} /> : <div className="plugin-content">{landing}</div>}</section>
     {sourceDialog && <SourceDialog sources={sources} refresh={refresh} onClose={() => setSourceDialog(false)} />}

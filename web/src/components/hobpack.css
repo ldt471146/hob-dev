@@ -1,0 +1,146 @@
+/* 分享包（.hobpack）的导出预览和导入确认。只写新类，不覆盖 .plugin-*；社区市场下一轮接着用同一套。 */
+
+/* ---------- 通用小件 ---------- */
+.hobpack-page { display: flex; flex-direction: column; gap: 4px; }
+.hobpack-note { margin-top: 8px; color: var(--text3); font-size: 12px; line-height: 1.6; }
+.hobpack-mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.hobpack-kind { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); color: var(--text2); font-size: 11px; font-weight: 500; line-height: 1.6; }
+.hobpack-tag { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 11px; font-weight: 500; }
+
+/* ---------- 导出预览弹窗 ---------- */
+.gcreate-card.hobpack-dialog { width: min(520px, 100%); }
+.hobpack-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hobpack-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 500; }
+.hobpack-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 4px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); font-size: 13px; line-height: 1.5; }
+.hobpack-kv dt { color: var(--text3); font-size: 12.5px; white-space: nowrap; }
+.hobpack-kv dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text); }
+.hobpack-done { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--ok) 12%, var(--field)); color: var(--text); font-size: 13.5px; line-height: 1.5; }
+.hobpack-done .i { color: var(--ok); }
+.hobpack-warn { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--field)); color: var(--text2); font-size: 12.5px; line-height: 1.6; }
+.hobpack-warn .i { flex: none; margin-top: 1px; color: var(--accent); }
+.hobpack-warn-title { margin-bottom: 2px; color: var(--text); font-size: 13px; font-weight: 500; }
+.hobpack-warn.big { margin: 14px 0 0; padding: 14px 16px; border-radius: 16px; font-size: 13px; }
+.hobpack-warn.big .hobpack-warn-title { font-size: 14px; }
+
+/* ---------- 问题列表（脱敏扫描 / 计划冲突） ---------- */
+.hobpack-issues { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.hobpack-issue-group { padding: 10px 12px; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); }
+.hobpack-issue-group.block { background: color-mix(in srgb, var(--danger) 9%, var(--field)); }
+.hobpack-issue-head { margin-bottom: 6px; color: var(--text2); font-size: 12px; font-weight: 500; }
+.hobpack-issue-group.block .hobpack-issue-head { color: var(--danger); }
+.hobpack-issue-group ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.hobpack-issue-group li { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.55; }
+.hobpack-issue-ic { flex: none; margin-top: 2px; }
+.hobpack-issue-ic.block { color: var(--danger); }
+.hobpack-issue-dot { flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--text3); }
+.hobpack-issue-dot.warn { background: var(--accent); }
+.hobpack-issue-text { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.hobpack-issue-where { display: block; margin-top: 1px; color: var(--text3); font: 11.5px/1.5 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.hobpack-issue-action { flex: none; color: var(--text3); font-size: 11.5px; white-space: nowrap; }
+.hobpack-issues.compact { margin-top: 10px; gap: 8px; }
+.hobpack-issues.compact .hobpack-issue-group { padding: 8px 10px; border-radius: 12px; }
+
+/* ---------- 骨架 / 加载 ---------- */
+.hobpack-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.hobpack-skel-line { display: block; height: 11px; border-radius: 999px; background: var(--field); animation: hobpack-shimmer 1.4s ease-in-out infinite; }
+.hobpack-skel-line.w40 { width: 40%; }
+.hobpack-skel-line.w60 { width: 60%; }
+.hobpack-skel-line.w75 { width: 75%; }
+.hobpack-skel-line.w90 { width: 90%; }
+@keyframes hobpack-shimmer { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .hobpack-skel-line { animation: none; } }
+
+/* ---------- 导入：拖放区 ---------- */
+.hobpack-drop { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 18px; padding: 34px 20px; border-radius: 18px; background: var(--field); box-shadow: inset 0 0 0 1px var(--surface-hairline); color: var(--text2); text-align: center; transition: background-color var(--t-fast) var(--ease-soft), box-shadow var(--t-fast) var(--ease-soft); }
+.hobpack-drop > .i { color: var(--text3); }
+.hobpack-drop.over { background: color-mix(in srgb, var(--accent) 8%, var(--field)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
+.hobpack-drop-title { color: var(--text); font-size: 15px; font-weight: 500; }
+.hobpack-drop-sub { color: var(--text3); font-size: 12.5px; line-height: 1.6; }
+.hobpack-drop .hob-btn { margin-top: 8px; }
+.hobpack-file { display: none; }
+
+/* ---------- 导入：预览头部 ---------- */
+.hobpack-hero { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.hobpack-hero-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hobpack-hero-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.hobpack-hero-meta { color: var(--text3); font-size: 12.5px; line-height: 1.5; }
+.hobpack-hero-desc { margin-top: 4px; color: var(--text2); font-size: 13.5px; line-height: 1.6; white-space: pre-line; }
+
+/* ---------- 导入：分区 ---------- */
+.hobpack-section { padding-top: 22px; }
+.hobpack-section h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--text2); font-size: 16px; font-weight: 500; }
+.hobpack-count { color: var(--text3); font-size: 12px; font-weight: 400; }
+.hobpack-counts { margin-top: 8px; color: var(--text); font-size: 14px; line-height: 1.6; }
+
+/* ---------- 导入：成员 ---------- */
+.hobpack-members { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 6px; border-radius: 16px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); }
+.hobpack-member { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; background: var(--bg); }
+.hobpack-member-main { flex: 1; min-width: 140px; }
+.hobpack-member-name { display: flex; align-items: center; font-size: 14px; font-weight: 500; }
+.hobpack-member-sub { margin-top: 2px; color: var(--text3); font-size: 12px; line-height: 1.5; }
+.hobpack-member .select-trigger { flex: none; }
+
+/* ---------- 导入：技能 ---------- */
+.hobpack-skill { margin-top: 10px; padding: 12px 14px; border-radius: 16px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); transition: background-color var(--t-fast) var(--ease-soft); }
+.hobpack-skill.on { background: var(--field); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.hobpack-skill-head { display: flex; align-items: flex-start; gap: 10px; }
+.hobpack-skill-label { display: flex; flex: 1; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; }
+.hobpack-skill-head input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.hobpack-skill-head .hobpack-link { margin-top: 2px; }
+.hobpack-skill-text { flex: 1; min-width: 0; }
+.hobpack-skill-name { display: block; font-size: 14.5px; font-weight: 500; }
+.hobpack-skill-sub { display: block; margin-top: 2px; color: var(--text3); font-size: 12px; line-height: 1.5; }
+.hobpack-skill-desc { margin: 6px 0 0 26px; color: var(--text2); font-size: 12.5px; line-height: 1.55; }
+.hobpack-files { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 0 26px; }
+.hobpack-file { border-radius: 10px; }
+.hobpack-file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 10px; background: var(--bg); }
+.hobpack-file-path { flex: 1; min-width: 120px; overflow-wrap: anywhere; color: var(--text); font: 12px/1.5 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+.hobpack-file-path.script { color: var(--accent); }
+.hobpack-file-size { flex: none; color: var(--text3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.hobpack-link { flex: none; padding: 0 2px; border: 0; background: none; color: var(--text2); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.hobpack-link:hover { color: var(--text); }
+.hobpack-choice { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 10px; background: var(--field); }
+.hobpack-choice button { padding: 4px 9px; border: 0; border-radius: 8px; background: none; color: var(--text2); font: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast) var(--ease-soft), color var(--t-fast) var(--ease-soft); }
+.hobpack-choice button.on { background: var(--card); color: var(--text); box-shadow: var(--shadow-xs), inset 0 0 0 0.5px var(--surface-hairline); }
+.hobpack-choice button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hobpack-code { max-height: 40vh; margin: 6px 0 4px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--bg); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); color: var(--text); font: 12px/1.6 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; tab-size: 2; }
+
+/* ---------- 导入：话题 / 规则 / 提示词 ---------- */
+.hobpack-topics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.hobpack-topic { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); font-size: 13px; cursor: pointer; }
+.hobpack-topic input { width: 15px; height: 15px; accent-color: var(--accent); }
+.hobpack-config { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--field); }
+.hobpack-config.off { opacity: .55; }
+.hobpack-config-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; color: var(--text3); font-size: 12px; }
+.hobpack-config-text { margin-top: 6px; color: var(--text); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- 导入：底部操作 / 完成 ---------- */
+.hobpack-submit { display: flex; align-items: center; gap: 10px; margin-top: 24px; padding-top: 16px; border-top: 0.5px solid var(--line); }
+.hobpack-submit .hob-btn-primary { margin-left: auto; }
+.hobpack-problems { margin: 4px 0 0; padding-left: 18px; color: var(--text2); font-size: 12px; line-height: 1.6; }
+.hobpack-created { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); list-style: none; font-size: 13.5px; line-height: 1.5; }
+.hobpack-created li { display: flex; align-items: center; gap: 8px; }
+.hobpack-created li .i { flex: none; color: var(--text3); }
+
+/* ---------- 手机 ---------- */
+@media (max-width: 767px) {
+  .hobpack-drop { margin-top: 12px; padding: 26px 16px; border-radius: 16px; }
+  .hobpack-hero-name { font-size: 19px; }
+  .hobpack-warn.big { padding: 12px 13px; }
+  .hobpack-section { padding-top: 18px; }
+  .hobpack-section h2 { font-size: 15px; }
+  .hobpack-member { gap: 8px; padding: 10px; }
+  .hobpack-member-main { flex-basis: 100%; }
+  .hobpack-member .select-trigger { flex: 1; }
+  .hobpack-skill { padding: 11px 12px; }
+  .hobpack-skill-desc, .hobpack-files { margin-left: 0; }
+  .hobpack-file-row { gap: 6px; }
+  .hobpack-file-path { flex-basis: 100%; }
+  .hobpack-choice { flex: 1; }
+  .hobpack-choice button { flex: 1; padding: 9px 6px; font-size: 12.5px; }
+  .hobpack-code { max-height: 40vh; }
+  .hobpack-submit { position: sticky; bottom: 0; margin-top: 20px; padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--bg); }
+  .hobpack-submit .hob-btn { flex: 1; height: 40px; }
+  .hobpack-submit .hob-btn-primary { margin-left: 0; }
+  .gcreate-card.hobpack-dialog { width: 100%; }
+}

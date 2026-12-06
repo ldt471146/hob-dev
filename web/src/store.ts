@@ -104,7 +104,7 @@ export interface WorklogState {
   hasMore: boolean;
   loading: boolean;
 }
-export type PluginPage = "installed" | "market" | "new";
+export type PluginPage = "installed" | "market" | "new" | "hobpack";
 export type MobilePage = "list" | "topics" | "chat";
 export type { SettingsSection } from "./route.ts";
 
@@ -233,6 +233,8 @@ export interface State {
   mobile: MobilePage;
   sheet: boolean; // 手机上右栏内容的全屏页
   menu: { id: string; x: number; y: number } | null; // 助手右键 / 长按菜单（视口坐标）
+  /** 要导出成 .hobpack 的对象；非 null 时显示导出预览弹窗。 */
+  packExport: { kind: "assistant" | "group"; id: string } | null;
   tick: number; // 定时刷新“进行中 · N 分钟”
   update: UpdateCheck | null; // 服务端 npm 版本检查结果
   updateReady: boolean; // 新版本装好了，等用户点「刷新」
@@ -560,6 +562,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     mobile: "list",
     sheet: false,
     menu: null,
+    packExport: null,
     tick: 0,
     update: null,
     updateReady: false,
@@ -4364,6 +4367,15 @@ export async function jumpToCurrentItem(itemId: string) {
 
 export function openPlugins(pluginId: string | null = null, pluginPage: PluginPage = "installed") {
   set({ page: "plugins", pluginId, pluginPage: pluginId ? "installed" : pluginPage, panelStack: [], sheet: false, scrollTarget: null });
+}
+
+/** 打开「导出为 .hobpack」的预览弹窗（助手 / 群菜单里点进来的）。 */
+export function openPackExport(kind: "assistant" | "group", id: string) {
+  set({ packExport: { kind, id }, menu: null });
+}
+
+export function closePackExport() {
+  set({ packExport: null });
 }
 export function closePlugins() { goHome(); }
 export function openKnowledge() {

@@ -4,7 +4,7 @@ import type { PanelPage } from "./panel-stack.ts";
 export const SETTINGS_SECTIONS = ["general", "rules", "providers", "models", "memory", "image", "knowledge", "search", "skills", "desktop", "work", "usage", "push", "pair", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-type RouteState = { page: "main" | "settings" | "knowledge" | "plugins" | "stars"; pluginId?: string | null; pluginPage?: "installed" | "market" | "new"; section: SettingsSection | null; sel: string | null; gsel?: string | null; tsel?: string | null; mobile: "list" | "topics" | "chat"; panelStack?: PanelPage[] };
+type RouteState = { page: "main" | "settings" | "knowledge" | "plugins" | "stars"; pluginId?: string | null; pluginPage?: "installed" | "market" | "new" | "hobpack"; section: SettingsSection | null; sel: string | null; gsel?: string | null; tsel?: string | null; mobile: "list" | "topics" | "chat"; panelStack?: PanelPage[] };
 
 function decode(arg: string | undefined): string | null {
   try {
@@ -30,11 +30,11 @@ function panelHash(page: PanelPage): string {
 }
 
 /** 地址里的 hash：刷新时据此回到原来那页。 */
-export function parseRoute(hash: string): { sel: string | null; topic?: string; group?: string; settings: boolean; section: SettingsSection | null; knowledge?: boolean; stars?: boolean; plugins?: boolean; pluginId?: string | null; pluginPage?: "installed" | "market" | "new"; panel?: PanelPage } {
+export function parseRoute(hash: string): { sel: string | null; topic?: string; group?: string; settings: boolean; section: SettingsSection | null; knowledge?: boolean; stars?: boolean; plugins?: boolean; pluginId?: string | null; pluginPage?: "installed" | "market" | "new" | "hobpack"; panel?: PanelPage } {
   const [kind, arg, panel, panelArg, subPanel, subPanelArg, subPanelName] = hash.replace(/^#\/?/, "").split("/");
   const value = decode(arg);
   if (kind === "plugins") {
-    if (value === "market" || value === "new") return { sel: null, settings: false, section: null, plugins: true, pluginId: null, pluginPage: value };
+    if (value === "market" || value === "new" || value === "hobpack") return { sel: null, settings: false, section: null, plugins: true, pluginId: null, pluginPage: value };
     return { sel: null, settings: false, section: null, plugins: true, pluginId: value, pluginPage: "installed" };
   }
   if (kind === "stars") return { sel: null, settings: false, section: null, stars: true };
@@ -67,7 +67,7 @@ export function routeHash(s: RouteState, narrow: boolean): string {
   const topHash = top ? panelHash(top) : "";
   if (s.page === "plugins") {
     if (s.pluginId) return `#/plugins/${encodeURIComponent(s.pluginId)}`;
-    return s.pluginPage === "market" || s.pluginPage === "new" ? `#/plugins/${s.pluginPage}` : "#/plugins";
+    return s.pluginPage === "market" || s.pluginPage === "new" || s.pluginPage === "hobpack" ? `#/plugins/${s.pluginPage}` : "#/plugins";
   }
   if (s.page === "stars") return "#/stars";
   if (s.page === "knowledge") return "#/knowledge";

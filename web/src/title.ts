@@ -13,6 +13,7 @@ export type TitleState = Pick<
   State,
   | "phase"
   | "page"
+  | "pluginPage"
   | "sel"
   | "gsel"
   | "tsel"
@@ -38,6 +39,7 @@ export const MAX_TITLE = 22;
 export const pickTitle = (s: State): TitleState => ({
   phase: s.phase,
   page: s.page,
+  pluginPage: s.pluginPage,
   sel: s.sel,
   gsel: s.gsel,
   tsel: s.tsel,
@@ -167,7 +169,7 @@ export function pageTitleBase(s: TitleState, narrow: boolean, max = MAX_TITLE): 
   }
   if (s.page === "settings") return join([t("设置"), "Hob"], max);
   if (s.page === "knowledge") return join([t("知识库"), "Hob"], max);
-  if (s.page === "plugins") return join([t("插件"), "Hob"], max);
+  if (s.page === "plugins") return join([s.pluginPage === "hobpack" ? t("助手与群") : t("插件"), "Hob"], max);
   if (s.page === "stars") return join([t("收藏"), "Hob"], max);
   // 手机停在列表页：就算上次打开过对话，标题也回首页
   if (narrow && s.mobile === "list") return "Hob";
