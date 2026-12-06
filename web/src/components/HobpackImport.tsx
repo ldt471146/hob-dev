@@ -140,7 +140,7 @@ export function HobpackImport() {
           }}
         >
           <Icon name="dl" size={22} />
-          <div className="hobpack-drop-title">{t("把 .hobpack 文件拖到这里")}</div>
+          <div className="hobpack-drop-title">{t("把导出的文件拖到这里")}</div>
           <div className="hobpack-drop-sub">{t("或者点下面的按钮选一个文件，最大 10 MB。")}</div>
           <button type="button" className="hob-btn hob-btn-primary" onClick={() => input.current?.click()}>{t("选择文件")}</button>
           <input
@@ -157,7 +157,7 @@ export function HobpackImport() {
         </div>
         {error ? <div className="badline" role="alert">{error}</div> : null}
         <div className="hobpack-note">{t("导入后一律停用：技能进隔离区，助手的能力默认关闭，不会自动运行任何脚本。")}</div>
-        <div className="hobpack-note">{t("要导出：助手或群的「⋯」菜单里点「导出为 .hobpack」。")}</div>
+        <div className="hobpack-note">{t("要导出：助手或群的「⋯」菜单里点「导出助手」或「导出群」。")}</div>
       </div>
     );
   }

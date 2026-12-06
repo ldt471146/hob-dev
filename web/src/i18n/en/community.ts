@@ -6,8 +6,7 @@ export const communityEn = {
   "分享到社区": "Share to community",
   "分享到社区…": "Share to community…",
   "包详情": "Package",
-  "导入分享包": "Import a package",
-  "导入本地分享包": "Import a local package",
+  "导入助手或群": "Import an assistant or group",
   "别人分享的助手和群：先看清单、逐项确认，导入后一律停用。":
     "Assistants and groups others shared: read the list, confirm each item, and everything starts disabled.",
   "返回市场": "Back to market",

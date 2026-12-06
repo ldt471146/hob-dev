@@ -8,6 +8,8 @@
 .dark .hobpack-icon.k-group { background: linear-gradient(155deg, color-mix(in srgb, var(--text) 14%, var(--card)), color-mix(in srgb, var(--text) 5%, var(--card))); }
 
 /* ---------- 市场切换（插件 / 助手与群） ---------- */
+/* 两个面板都挂在同一个内容区里，只切可见性：来回切不重新挂载，列表不会先闪骨架、高度也不会先塌下去 */
+.market-panel[hidden] { display: none; }
 .market-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .market-switch { flex: none; padding-top: 2px; }
 .market-switch .seg { width: 208px; }
@@ -24,15 +26,15 @@
 .community-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .select-trigger.community-sort { height: 38px; border-radius: 12px; }
 .community-share-btn { gap: 4px; }
-.community-kind-filter { margin-top: 10px; }
+.community-kind-filter { margin-top: 12px; }
 .community-cat-filter { margin-top: 2px; }
 .community-filter-n { margin-left: 5px; color: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; }
 .home-filter.on .community-filter-n { color: inherit; opacity: .6; }
 .community-inline-link { margin-left: 8px; }
 
-/* ---------- 卡片栅格 ---------- */
+/* 卡片栅格：列宽、间距、卡片内边距跟插件市场（.plugin-grid / .plugin-card）一致，切分段时卡片位置不跳 */
 .plugins .setmain > .plugin-content:has(.community-grid) { max-width: 880px; }
-.community-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
+.community-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 14px; }
 .community-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; border-radius: 16px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease-soft), box-shadow var(--t-mid) var(--ease-in), transform var(--t-mid) var(--ease-in); }
 .community-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .community-card:active { transform: translateY(0) scale(.996); }
@@ -180,8 +182,8 @@
   .community-head-actions { width: 100%; justify-content: space-between; }
   .community-head-actions .hob-icon-btn { margin-left: auto; }
   .select-trigger.community-sort { height: 36px; }
-  .community-grid { grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
-  .community-card { gap: 9px; padding: 14px; }
+  .community-grid { grid-template-columns: 1fr; gap: 8px; margin-top: 14px; }
+  .community-card { gap: 8px; padding: 14px; }
   .community-card-desc { min-height: 0; }
   .community-empty { padding: 26px 16px; border-radius: 16px; }
   .community-empty.large { padding: 30px 16px; }

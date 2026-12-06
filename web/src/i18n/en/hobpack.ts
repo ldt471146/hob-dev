@@ -2,12 +2,13 @@
 export const hobpackEn = {
   // 入口与页面
   "助手与群": "Assistants & groups",
-  "导入别人分享的助手或群；自己的一键导出成 .hobpack。": "Import an assistant or group someone shared, or export yours as a .hobpack in one click.",
-  "要导出：助手或群的「⋯」菜单里点「导出为 .hobpack」。": "To export: open the ⋯ menu on an assistant or group and choose “Export as .hobpack”.",
+  "导入别人分享的助手或群；自己的一键导出后发给他们。": "Import assistants or groups someone shared; export your own in one click to send to them.",
+  "要导出：助手或群的「⋯」菜单里点「导出助手」或「导出群」。": "To export: open the ⋯ menu on an assistant or group and choose “Export assistant” or “Export group”.",
   "导入后一律停用：技能进隔离区，助手的能力默认关闭，不会自动运行任何脚本。": "Everything starts disabled: skills go to quarantine, assistants get no abilities, and no script ever runs on its own.",
 
   // 导出
-  "导出为 .hobpack": "Export as .hobpack",
+  "导出助手": "Export assistant",
+  "导出群": "Export group",
   "导出「{name}」": "Export “{name}”",
   "正在打包并检查里面的内容…": "Packing and checking the contents…",
   "已导出「{name}」": "Exported “{name}”",
@@ -68,7 +69,7 @@ export const hobpackEn = {
   "这次请求被拒绝了，刷新页面再试。": "The request was rejected; reload the page and try again.",
 
   // 导入：选文件
-  "把 .hobpack 文件拖到这里": "Drop a .hobpack file here",
+  "把导出的文件拖到这里": "Drop the exported file here",
   "或者点下面的按钮选一个文件，最大 10 MB。": "Or pick one with the button below; 10 MB max.",
   "选择文件": "Choose file",
   "正在检查这个包：结构、哈希、脚本和敏感内容…": "Checking the package: structure, hashes, scripts, and sensitive content…",

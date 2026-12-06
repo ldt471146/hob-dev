@@ -1,4 +1,4 @@
-// 导出为 .hobpack：菜单点一下先算预览（清单 + 脱敏检查），干净就直接存盘，
+// 导出助手 / 群：菜单点一下先算预览（清单 + 脱敏检查），干净就直接存盘，
 // 有扫描命中就先列出来让人确认 —— 整个过程最多两次点击。
 import { useEffect, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
@@ -112,7 +112,7 @@ export function HobpackExportDialog() {
     }
   };
 
-  const title = name ? t("导出「{name}」", { name }) : t("导出为 .hobpack");
+  const title = name ? t("导出「{name}」", { name }) : kind === "group" ? t("导出群") : t("导出助手");
   const close = () => closePackExport();
   const blocked = phase.stage === "ready" && phase.preview.blocked;
   const actions = phase.stage === "error"

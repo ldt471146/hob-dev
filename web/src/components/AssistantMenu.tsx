@@ -56,7 +56,7 @@ export function AssistantMenu() {
         </button>
         {/* 话题不能单独导出：包里只有整群 */}
         {g.parentId ? null : <>
-          <button onClick={() => run(() => openPackExport("group", g.id))}>{t("导出为 .hobpack")}</button>
+          <button onClick={() => run(() => openPackExport("group", g.id))}>{t("导出群")}</button>
           <button onClick={() => run(() => openCommunityShare({ kind: "group", id: g.id }))}>{t("分享到社区…")}</button>
         </>}
       </div>
@@ -83,7 +83,7 @@ export function AssistantMenu() {
       >
         {t("助手设置")}
       </button>
-      <button onClick={() => run(() => openPackExport("assistant", a!.id))}>{t("导出为 .hobpack")}</button>
+      <button onClick={() => run(() => openPackExport("assistant", a!.id))}>{t("导出助手")}</button>
       <button onClick={() => run(() => openCommunityShare({ kind: "assistant", id: a!.id }))}>{t("分享到社区…")}</button>
     </div>
   );

@@ -60,7 +60,7 @@ describe("分享包的错误文案", () => {
 describe("导入页", () => {
   it("默认是拖放区，并写明导入后一律停用", () => {
     const html = renderToStaticMarkup(<HobpackImport />);
-    expect(html).toContain("把 .hobpack 文件拖到这里");
+    expect(html).toContain("把导出的文件拖到这里");
     expect(html).toContain("选择文件");
     expect(html).toContain("type=\"file\"");
     expect(html).toContain("导入后一律停用");

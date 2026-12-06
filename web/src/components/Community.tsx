@@ -24,8 +24,22 @@ type KindFilter = "all" | CommunityKind;
 /** 菜单里点了「分享到社区」时，市场页直接把投稿页打开。 */
 const pickShare = (s: State) => s.communityShare;
 
-export function Community({ page, onSub, onNavigate }: {
+/** 发现页上一次的结果（筛选条件 + 列表）：面板被切走再切回来时先拿它铺满，不会先闪一下骨架。 */
+type DiscoverCache = {
+  query: string;
+  words: string;
+  kind: KindFilter;
+  category: string;
+  sort: CommunitySort;
+  items: CommunityListResult["items"];
+  data: CommunityListResult;
+};
+let lastDiscover: DiscoverCache | null = null;
+
+export function Community({ page, active = true, onSub, onNavigate }: {
   page: CommunityPage;
+  /** 面板现在是不是在台前；切到「插件」那边时退回列表页，但列表本身留着。 */
+  active?: boolean;
   /** 手机标题栏要知道现在进到哪一层（详情 / 安装 / 投稿），以及返回时回到哪。 */
   onSub: (sub: { title: string; back: () => void } | null) => void;
   onNavigate: (page: CommunityPage) => void;
@@ -44,6 +58,15 @@ export function Community({ page, onSub, onNavigate }: {
     setSharing(true);
     closeCommunityShare();
   }, [shareRequest]);
+
+  // 面板被切到背后（点了「插件」）时回到列表页，和以前一样；列表数据留在 Discover 里，切回来不用重新拉
+  useEffect(() => {
+    if (active) return;
+    setDetailId(null);
+    setInstallId(null);
+    setSharing(false);
+    setShareTarget(null);
+  }, [active]);
 
   useEffect(() => {
     if (installId) onSub({ title: t("安装"), back: () => setInstallId(null) });
@@ -110,15 +133,15 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
   /** 索引叫什么名字：「我安装的」里显示「来自 …」。 */
   onSnapshot: (name: string) => void;
 }) {
-  const [items, setItems] = useState<CommunityListResult["items"]>([]);
-  const [data, setData] = useState<CommunityListResult | null>(null);
+  const [items, setItems] = useState<CommunityListResult["items"]>(lastDiscover?.items ?? []);
+  const [data, setData] = useState<CommunityListResult | null>(lastDiscover?.data ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [query, setQuery] = useState("");
-  const [words, setWords] = useState("");
-  const [kind, setKind] = useState<KindFilter>("all");
-  const [category, setCategory] = useState("all");
-  const [sort, setSort] = useState<CommunitySort>("updated");
+  const [query, setQuery] = useState(lastDiscover?.query ?? "");
+  const [words, setWords] = useState(lastDiscover?.words ?? "");
+  const [kind, setKind] = useState<KindFilter>(lastDiscover?.kind ?? "all");
+  const [category, setCategory] = useState(lastDiscover?.category ?? "all");
+  const [sort, setSort] = useState<CommunitySort>(lastDiscover?.sort ?? "updated");
   const [page, setPage] = useState(1);
   const [tick, setTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -128,10 +151,9 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  // 换了筛选条件就回到第一页、清空累积的结果
+  // 换了筛选条件就回到第一页；旧列表先留着，新数据到了再换 —— 不然每点一下筛选都先闪一遍骨架
   useEffect(() => {
     setPage(1);
-    setItems([]);
   }, [kind, category, sort, words]);
 
   useEffect(() => {
@@ -152,6 +174,8 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
         if (result.snapshot?.name) onSnapshot(result.snapshot.name);
         setItems((prev) => (page === 1 ? result.items : [...prev, ...result.items]));
         setError("");
+        // 第一页的结果存一份：面板被卸载（进详情、导入助手或群、手机「我安装的」）再回来时直接铺出来
+        if (page === 1) lastDiscover = { query: words, words, kind, category, sort, items: result.items, data: result };
       } catch (failure) {
         if (live) setError(communityErrorText(failure));
       } finally {
