@@ -86,6 +86,7 @@ import { mountAssistantAvatarRoutes } from "./router-avatars.ts";
 import { mountPairRoutes } from "./router-pair.ts";
 import { mountClientRoutes } from "./router-client.ts";
 import { mountHobpackRoutes } from "./router-hobpack.ts";
+import { mountCommunityRoutes } from "./router-community.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
 
 const COOKIE = "hob";
@@ -1458,6 +1459,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 助手 / 群导出为 .hobpack、从文件导入（见 router-hobpack.ts）
   mountHobpackRoutes(app, runtime);
+
+  // 助手与群社区市场：列表 / 详情 / 安装 / 投稿 / 下架（见 router-community.ts）
+  mountCommunityRoutes(app, runtime);
 
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");

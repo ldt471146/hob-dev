@@ -42,6 +42,8 @@ import { UsageService as UsageServiceImpl } from "./usage.ts";
 import { UpdateChecker } from "./update-check.ts";
 import { PluginUpdateChecker } from "./plugin-updates.ts";
 import { applyNetworkProxy } from "./network-proxy.ts";
+import { CommunityIndex } from "./community-index.ts";
+import { CommunityPublisher } from "./community-publish.ts";
 
 /**
  * 进程内的全部服务。构造时先建 store/bus/pi，再把 router / jobs / routines 挂上去
@@ -87,6 +89,10 @@ export interface HobRuntime {
   update: UpdateChecker;
   /** 插件更新检查：定时拉插件源并比对已安装插件版本，定时由 main.ts 启动 */
   pluginUpdates: PluginUpdateChecker;
+  /** 助手与群社区市场：远程索引、本地缓存、包下载校验（见 community-index.ts） */
+  community: CommunityIndex;
+  /** 社区投稿 / 下架：走配置的 GitHub 令牌写索引仓库（见 community-publish.ts） */
+  communityPublisher: CommunityPublisher;
 }
 
 export interface CreateRuntimeOptions {
@@ -208,6 +214,14 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
   runtime.pluginUpdates = new PluginUpdateChecker({
     store: plugins.store,
     onChange: (updates) => bus.emit({ type: "plugin-updates", updates }),
+  });
+  runtime.community = new CommunityIndex(options.home, {
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    // 只给自测用：允许 http://127.0.0.1 的包地址，生产默认只认 https
+    allowLoopbackHttp: process.env.HOB_COMMUNITY_ALLOW_LOOPBACK_HTTP === "1",
+  });
+  runtime.communityPublisher = new CommunityPublisher(options.home, runtime.community, {
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
   plugins.store.onChanged = () => runtime.pluginUpdates.refresh();
   plugins.store.sources.onChanged = () => runtime.pluginUpdates.refresh();

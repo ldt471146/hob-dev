@@ -1,0 +1,536 @@
+// 助手与群社区市场：远程索引（index.json）的契约、列表查询、详情与投稿的类型。
+// 这里全是纯函数，方便直接测；网络和文件读写分别在 server/src/community-index.ts 与 community-publish.ts。
+import { isSemver, newerPluginVersion } from "./plugin-version.ts";
+
+/** 默认索引：用户自己的公开仓库（包文件放 Release 附件，索引在 main 分支根目录）。 */
+export const COMMUNITY_INDEX_URL_DEFAULT = "https://raw.githubusercontent.com/ldt471146/hob-packages/main/index.json";
+export const COMMUNITY_REPO_DEFAULT = "ldt471146/hob-packages";
+export const COMMUNITY_BRANCH_DEFAULT = "main";
+/** 索引文件上限：超过就当拉取失败，继续用缓存。 */
+export const COMMUNITY_INDEX_MAX_BYTES = 1024 * 1024;
+/** 包文件上限，和 .hobpack 导入的上限一致。 */
+export const COMMUNITY_PACKAGE_MAX_BYTES = 10 * 1024 * 1024;
+export const COMMUNITY_PAGE_SIZE_DEFAULT = 24;
+export const COMMUNITY_PAGE_SIZE_MAX = 48;
+export const COMMUNITY_SEARCH_MAX_CHARS = 80;
+export const COMMUNITY_SEARCH_MAX_WORDS = 8;
+/** 索引里的分类：投稿时必填，前端直接拿这份列表渲染。 */
+export const COMMUNITY_CATEGORIES = ["效率", "写作", "学习", "开发", "数据", "设计", "生活", "其他"] as const;
+export const COMMUNITY_DEFAULT_CATEGORY = "其他";
+/** 允许再分发的许可证，投稿时必填。 */
+export const COMMUNITY_LICENSES = ["MIT", "Apache-2.0", "CC-BY-4.0", "CC0-1.0"] as const;
+/** 写操作要带的请求头，和分享包路由同一套（跨站表单发不出来）。 */
+export const COMMUNITY_WRITE_HEADER = "X-Hob-Pack-Request";
+export const COMMUNITY_WRITE_HEADER_VALUE = "1";
+/** GitHub 令牌在 HOB_HOME/system/secrets.json 里的键名；只写不读回界面。 */
+export const COMMUNITY_TOKEN_SECRET = "communityGithubToken";
+
+export type CommunityKind = "assistant" | "group";
+export type CommunityStatus = "published" | "withdrawn" | "revoked";
+export type CommunitySort = "updated" | "published" | "popular" | "relevance";
+
+export interface CommunityAuthor {
+  name: string;
+}
+
+/** 索引里的一条记录 = 一个包的一个版本。 */
+export interface CommunityPackageVersion {
+  id: string;
+  kind: CommunityKind;
+  name: string;
+  summary: string;
+  author: CommunityAuthor;
+  version: string;
+  category: string;
+  tags: string[];
+  downloadUrl: string;
+  size: number;
+  sha256: string;
+  minHobVersion: string;
+  license: string;
+  status: CommunityStatus;
+  publishedAt: string;
+  updatedAt: string;
+  installs: number | null;
+  sourceUrl?: string;
+  releaseNotes?: string;
+}
+
+/** 列表里的一行：同一个 id 取最高的已发布版本。 */
+export interface CommunityPackageItem extends CommunityPackageVersion {
+  /** 这个 id 一共登记了几个版本。 */
+  versionCount: number;
+  /** 最低 Hob 版本是否满足（无法解析时按不满足处理）。 */
+  compatible: boolean;
+}
+
+export interface CommunityFacet {
+  id: string;
+  label: string;
+  count: number;
+}
+
+export interface CommunityFacets {
+  categories: CommunityFacet[];
+  tags: { name: string; count: number }[];
+  kinds: { assistant: number; group: number };
+  total: number;
+}
+
+/** 目录快照的状态：拿的是哪份索引、什么时候拉的、是不是断网回退。 */
+export interface CommunitySnapshot {
+  indexUrl: string;
+  name: string;
+  /** 索引自己写的 updatedAt。 */
+  updatedAt: string;
+  /** 本机最后一次成功拉取的时间。 */
+  fetchedAt: string;
+  /** true = 这次没拉到，用的是缓存。 */
+  stale: boolean;
+  error?: string;
+  count: number;
+}
+
+export interface CommunityListQuery {
+  kind?: CommunityKind;
+  category?: string;
+  q?: string;
+  sort?: CommunitySort;
+  page?: number;
+  pageSize?: number;
+  /** 默认 false：下架 / 撤销的条目不进列表。 */
+  includeWithdrawn?: boolean;
+}
+
+export interface CommunityListResult {
+  items: CommunityPackageItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  hasMore: boolean;
+  facets: CommunityFacets;
+  snapshot: CommunitySnapshot;
+  currentVersion: string;
+}
+
+/** 从包里读出来的技能摘要（详情页展示用，只读）。 */
+export interface CommunitySkillSummary {
+  owner: string;
+  name: string;
+  title: string;
+  description: string;
+  files: number;
+  scripts: number;
+  sizeBytes: number;
+}
+
+export interface CommunityInspection {
+  available: boolean;
+  error?: string;
+  /** 读包时的校验结果；available 为 false 时没有这些字段。 */
+  kind?: CommunityKind;
+  name?: string;
+  description?: string;
+  author?: string;
+  version?: string;
+  createdAt?: string;
+  minHobVersion?: string;
+  schemaVersion?: number;
+  sizeBytes?: number;
+  entryCount?: number;
+  skills?: CommunitySkillSummary[];
+  models?: { ref: string; uses: string[] }[];
+  issues?: { severity: string; code: string; message: string; path?: string }[];
+}
+
+export interface CommunityDetailResult {
+  item: CommunityPackageItem;
+  versions: CommunityPackageVersion[];
+  inspection: CommunityInspection;
+  snapshot: CommunitySnapshot;
+  currentVersion: string;
+}
+
+export interface CommunitySettingsView {
+  indexUrl: string;
+  repo: string;
+  branch: string;
+  tokenConfigured: boolean;
+  /** 令牌只写不读回；这里只说有没有。 */
+  categories: readonly string[];
+  licenses: readonly string[];
+  pageSizeDefault: number;
+  pageSizeMax: number;
+  maxPackageBytes: number;
+  snapshot: CommunitySnapshot | null;
+}
+
+export interface CommunitySettingsPatch {
+  indexUrl?: string;
+  repo?: string;
+  branch?: string;
+  token?: string;
+  clearToken?: boolean;
+}
+
+/** 投稿时前端填的元数据；name/version 不填就用包清单里的。 */
+export interface CommunityPublishMetadata {
+  id?: string;
+  name?: string;
+  summary?: string;
+  category?: string;
+  tags?: string[];
+  license?: string;
+  author?: string;
+  version?: string;
+  sourceUrl?: string;
+  releaseNotes?: string;
+}
+
+export interface CommunityPublishRequest {
+  /** 本地导出（POST /api/packs/export/preview）拿到的 exportId。 */
+  exportId?: string;
+  /** 没有 exportId 时直接给包字节的 base64（≤10 MiB）。 */
+  packageBase64?: string;
+  metadata: CommunityPublishMetadata;
+}
+
+export interface CommunityPublishResult {
+  id: string;
+  version: string;
+  kind: CommunityKind;
+  sha256: string;
+  size: number;
+  downloadUrl: string;
+  releaseUrl?: string;
+  /** 同一个 id + 版本 + 哈希已经在上游了：没有重复上传。 */
+  alreadyPublished: boolean;
+  entry: CommunityPackageVersion;
+  snapshot?: CommunitySnapshot;
+}
+
+export interface CommunityWithdrawResult {
+  id: string;
+  status: "withdrawn";
+  versions: string[];
+  alreadyWithdrawn: boolean;
+}
+
+export const COMMUNITY_ERROR_CODES = {
+  badRequest: "COMMUNITY_BAD_REQUEST",
+  forbidden: "COMMUNITY_FORBIDDEN",
+  notFound: "COMMUNITY_NOT_FOUND",
+  tokenMissing: "COMMUNITY_TOKEN_MISSING",
+  versionConflict: "COMMUNITY_VERSION_CONFLICT",
+  idConflict: "COMMUNITY_ID_CONFLICT",
+  withdrawn: "COMMUNITY_WITHDRAWN",
+  exportExpired: "COMMUNITY_EXPORT_EXPIRED",
+  tooLarge: "COMMUNITY_TOO_LARGE",
+  hashMismatch: "COMMUNITY_HASH_MISMATCH",
+  minVersion: "COMMUNITY_MIN_VERSION",
+  metadata: "COMMUNITY_METADATA_INVALID",
+  indexUnavailable: "COMMUNITY_INDEX_UNAVAILABLE",
+  artifactUnavailable: "COMMUNITY_ARTIFACT_UNAVAILABLE",
+  githubFailed: "COMMUNITY_GITHUB_FAILED",
+  failed: "COMMUNITY_FAILED",
+} as const;
+
+// ---------- 规范化 ----------
+
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const obj = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const text = (value: unknown, max: number): string => (typeof value === "string" ? [...value.trim()].slice(0, max).join("") : "");
+
+export function communityIdValid(id: string): boolean {
+  return ID_RE.test(id);
+}
+
+/** 名字 → 包 id：ASCII 名压成 slug；中文名没有可用的 slug，用名字哈希兜底（同一个名字稳定得到同一个 id）。 */
+export function communityIdFromName(name: string): string {
+  const slug = name.toLowerCase().normalize("NFKC").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  if (slug.length >= 2) return slug;
+  let hash = 0;
+  for (const char of name.normalize("NFKC")) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 0xffffffff;
+  return `pack-${hash.toString(16).padStart(8, "0")}`;
+}
+
+export function communityLicenseAllowed(license: string): boolean {
+  return (COMMUNITY_LICENSES as readonly string[]).includes(license);
+}
+
+export function communityCategoryOf(value: unknown): string {
+  const category = text(value, 24);
+  return category || COMMUNITY_DEFAULT_CATEGORY;
+}
+
+export function communityTagsOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const raw of value) {
+    const tag = text(raw, 16);
+    if (!tag) continue;
+    if (out.some((item) => item.toLowerCase() === tag.toLowerCase())) continue;
+    out.push(tag);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function normalizeEntry(raw: unknown): CommunityPackageVersion | string {
+  if (!obj(raw)) return "不是对象";
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  if (!communityIdValid(id)) return "id 无效";
+  const kind = raw.kind;
+  if (kind !== "assistant" && kind !== "group") return "kind 不是 assistant / group";
+  const name = text(raw.name, 80);
+  if (!name) return "缺少名称";
+  const version = typeof raw.version === "string" ? raw.version.trim() : "";
+  if (!isSemver(version)) return "version 不是严格的 SemVer";
+  const downloadUrl = typeof raw.downloadUrl === "string" ? raw.downloadUrl.trim() : "";
+  if (!downloadUrl) return "缺少 downloadUrl";
+  const sha256 = typeof raw.sha256 === "string" ? raw.sha256.trim().toLowerCase() : "";
+  if (!SHA256_RE.test(sha256)) return "sha256 不是 64 位小写十六进制";
+  const size = typeof raw.size === "number" && Number.isInteger(raw.size) ? raw.size : 0;
+  if (size < 0 || size > COMMUNITY_PACKAGE_MAX_BYTES) return "size 超出范围";
+  const status: CommunityStatus = raw.status === "withdrawn" || raw.status === "revoked" ? raw.status : "published";
+  const authorName = obj(raw.author) ? text(raw.author.name, 80) : "";
+  const installs = typeof raw.installs === "number" && Number.isFinite(raw.installs) && raw.installs >= 0 ? Math.floor(raw.installs) : null;
+  const sourceUrl = typeof raw.sourceUrl === "string" && /^https?:\/\//i.test(raw.sourceUrl.trim()) ? raw.sourceUrl.trim().slice(0, 512) : undefined;
+  const releaseNotes = text(raw.releaseNotes, 2000) || undefined;
+  return {
+    id,
+    kind,
+    name,
+    summary: text(raw.summary ?? raw.description, 1000),
+    author: { name: authorName || "未署名" },
+    version,
+    category: communityCategoryOf(raw.category),
+    tags: communityTagsOf(raw.tags),
+    downloadUrl,
+    size,
+    sha256,
+    minHobVersion: typeof raw.minHobVersion === "string" ? raw.minHobVersion.trim().slice(0, 32) : "",
+    license: typeof raw.license === "string" ? raw.license.trim().slice(0, 32) : "",
+    status,
+    publishedAt: typeof raw.publishedAt === "string" ? raw.publishedAt.trim().slice(0, 40) : "",
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt.trim().slice(0, 40) : "",
+    installs,
+    ...(sourceUrl ? { sourceUrl } : {}),
+    ...(releaseNotes ? { releaseNotes } : {}),
+  };
+}
+
+export interface NormalizedIndex {
+  name: string;
+  updatedAt: string;
+  packages: CommunityPackageVersion[];
+  /** 丢弃的条目数和原因（只在服务端日志/调试里用，不含原文）。 */
+  dropped: { count: number; reasons: string[] };
+}
+
+/**
+ * 把远程 index.json 规范化成版本记录列表。
+ * 单条坏记录只丢自己，不影响整份索引；同 (id, version) 重复的保留第一条。
+ */
+export function normalizeCommunityIndex(raw: unknown): NormalizedIndex {
+  const root = obj(raw) ? raw : {};
+  const name = text(root.name, 80) || "Hob 社区";
+  const updatedAt = typeof root.updatedAt === "string" ? root.updatedAt.trim().slice(0, 40) : "";
+  const list = Array.isArray(root.packages) ? root.packages : [];
+  const packages: CommunityPackageVersion[] = [];
+  const reasons: string[] = [];
+  const seen = new Map<string, CommunityPackageVersion>();
+  const kindOf = new Map<string, CommunityKind>();
+  for (const item of list) {
+    const entry = normalizeEntry(item);
+    if (typeof entry === "string") {
+      reasons.push(entry);
+      continue;
+    }
+    const key = `${entry.id.toLowerCase()}@${entry.version}`;
+    if (seen.has(key)) {
+      reasons.push("重复的 id + version");
+      continue;
+    }
+    const existingKind = kindOf.get(entry.id.toLowerCase());
+    if (existingKind && existingKind !== entry.kind) {
+      reasons.push("同一个 id 的类型前后不一致");
+      continue;
+    }
+    kindOf.set(entry.id.toLowerCase(), entry.kind);
+    seen.set(key, entry);
+    packages.push(entry);
+  }
+  return { name, updatedAt, packages, dropped: { count: reasons.length, reasons } };
+}
+
+// ---------- 查询 ----------
+
+export function communitySearchWords(q: string | undefined): string[] {
+  const value = (q ?? "").normalize("NFKC").slice(0, COMMUNITY_SEARCH_MAX_CHARS).trim();
+  if (!value) return [];
+  return value.toLowerCase().split(/\s+/).filter(Boolean).slice(0, COMMUNITY_SEARCH_MAX_WORDS);
+}
+
+const norm = (value: string): string => value.normalize("NFKC").toLowerCase();
+
+function searchText(entry: CommunityPackageVersion): string {
+  return [entry.name, entry.summary, entry.author.name, entry.category, entry.id, ...entry.tags].map(norm).join("\n");
+}
+
+export function communityMatches(entry: CommunityPackageVersion, words: string[]): boolean {
+  if (!words.length) return true;
+  const haystack = searchText(entry);
+  return words.every((word) => haystack.includes(word));
+}
+
+function relevance(entry: CommunityPackageVersion, words: string[]): number {
+  const name = norm(entry.name);
+  const id = norm(entry.id);
+  const tags = entry.tags.map(norm);
+  const summary = norm(entry.summary);
+  const author = norm(entry.author.name);
+  const category = norm(entry.category);
+  let score = 0;
+  for (const word of words) {
+    if (name === word) score += 100;
+    else if (name.startsWith(word)) score += 60;
+    else if (name.includes(word)) score += 40;
+    if (id === word) score += 50;
+    else if (id.includes(word)) score += 20;
+    if (tags.some((tag) => tag === word)) score += 30;
+    else if (tags.some((tag) => tag.includes(word))) score += 12;
+    if (author.includes(word)) score += 15;
+    if (summary.includes(word)) score += 10;
+    if (category.includes(word)) score += 8;
+  }
+  return score;
+}
+
+/** 版本号从新到旧（严格 SemVer；同优先级的按字符串稳定排序）。 */
+export function compareCommunityVersions(a: string, b: string): number {
+  if (a === b) return 0;
+  if (newerPluginVersion(a, b)) return -1;
+  if (newerPluginVersion(b, a)) return 1;
+  return b.localeCompare(a);
+}
+
+export function sortCommunityVersions<T extends { version: string }>(versions: T[]): T[] {
+  return [...versions].sort((a, b) => compareCommunityVersions(a.version, b.version));
+}
+
+/** 同一个 id 的多个版本里挑一个当「当前」：优先最新的已发布版本，其次最新的任意版本。 */
+export function pickCommunityLatest(versions: CommunityPackageVersion[]): CommunityPackageVersion | undefined {
+  const sorted = sortCommunityVersions(versions);
+  return sorted.find((entry) => entry.status === "published") ?? sorted[0];
+}
+
+export function communityVersionCompatible(minHobVersion: string, currentVersion: string): boolean {
+  if (!minHobVersion) return true;
+  if (!isSemver(minHobVersion) || !isSemver(currentVersion)) return false;
+  if (minHobVersion === currentVersion) return true;
+  return !newerPluginVersion(minHobVersion, currentVersion);
+}
+
+export interface CommunityQueryOptions {
+  currentVersion: string;
+  /** 默认只保留已发布；true 时把下架 / 撤销的也算进列表。 */
+  includeWithdrawn?: boolean;
+}
+
+export interface CommunityQueryResult {
+  items: CommunityPackageItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  hasMore: boolean;
+  facets: CommunityFacets;
+}
+
+/** 在内存快照上做筛选、搜索、排序、分页（先整体排序再切页，不会出现跨页重复/丢失）。 */
+export function queryCommunityIndex(packages: CommunityPackageVersion[], query: CommunityListQuery, options: CommunityQueryOptions): CommunityQueryResult {
+  const words = communitySearchWords(query.q);
+  const kind = query.kind;
+  const category = query.category?.trim();
+  const includeWithdrawn = query.includeWithdrawn === true;
+
+  // 1) 按 id 归并，挑当前版本
+  const byId = new Map<string, CommunityPackageVersion[]>();
+  for (const entry of packages) {
+    const key = entry.id.toLowerCase();
+    const list = byId.get(key);
+    if (list) list.push(entry);
+    else byId.set(key, [entry]);
+  }
+  const rows: CommunityPackageItem[] = [];
+  for (const versions of byId.values()) {
+    const latest = pickCommunityLatest(versions);
+    if (!latest) continue;
+    if (!includeWithdrawn && latest.status !== "published") continue;
+    if (kind && latest.kind !== kind) continue;
+    rows.push({
+      ...latest,
+      versionCount: versions.length,
+      compatible: communityVersionCompatible(latest.minHobVersion, options.currentVersion),
+    });
+  }
+
+  // 2) 分类计数（类型 + 搜索之后、分类筛选之前，这样筛某个分类时还能切到别的分类）
+  const searched = words.length ? rows.filter((row) => communityMatches(row, words)) : rows;
+  const categoryCount = new Map<string, number>();
+  const tagCount = new Map<string, number>();
+  const kinds = { assistant: 0, group: 0 };
+  for (const row of searched) {
+    categoryCount.set(row.category, (categoryCount.get(row.category) ?? 0) + 1);
+    for (const tag of row.tags) tagCount.set(tag, (tagCount.get(tag) ?? 0) + 1);
+    kinds[row.kind] += 1;
+  }
+  const categories: CommunityFacet[] = [...categoryCount.entries()]
+    .map(([id, count]) => ({ id, label: id, count }))
+    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  const tags = [...tagCount.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, 40);
+
+  // 3) 分类筛选 + 排序
+  const filtered = category ? searched.filter((row) => row.category === category) : searched;
+  const sort: CommunitySort = query.sort ?? (words.length ? "relevance" : "updated");
+  const byUpdated = (a: CommunityPackageItem, b: CommunityPackageItem): number =>
+    (b.updatedAt || b.publishedAt).localeCompare(a.updatedAt || a.publishedAt) || a.id.localeCompare(b.id);
+  const sorted = [...filtered].sort((a, b) => {
+    if (sort === "popular") {
+      const left = a.installs ?? -1;
+      const right = b.installs ?? -1;
+      if (left !== right) return right - left;
+      return byUpdated(a, b);
+    }
+    if (sort === "published") return (b.publishedAt || b.updatedAt).localeCompare(a.publishedAt || a.updatedAt) || a.id.localeCompare(b.id);
+    if (sort === "relevance" && words.length) {
+      const left = relevance(a, words);
+      const right = relevance(b, words);
+      if (left !== right) return right - left;
+      return byUpdated(a, b);
+    }
+    return byUpdated(a, b);
+  });
+
+  // 4) 分页
+  const pageSize = Math.min(COMMUNITY_PAGE_SIZE_MAX, Math.max(1, Math.floor(query.pageSize ?? COMMUNITY_PAGE_SIZE_DEFAULT) || COMMUNITY_PAGE_SIZE_DEFAULT));
+  const total = sorted.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(pageCount, Math.max(1, Math.floor(query.page ?? 1) || 1));
+  const start = (page - 1) * pageSize;
+  return {
+    items: sorted.slice(start, start + pageSize),
+    total,
+    page,
+    pageSize,
+    pageCount,
+    hasMore: start + pageSize < total,
+    facets: { categories, tags, kinds, total: searched.length },
+  };
+}

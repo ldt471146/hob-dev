@@ -69,6 +69,16 @@ export function hobpackImportsFile(home: string): string {
   return join(home, "system", "hobpack-imports.json");
 }
 
+/** 社区市场的配置：索引地址、投稿仓库和分支（不含令牌，令牌在 secrets.json）。 */
+export function communitySettingsFile(home: string): string {
+  return join(home, "system", "community.json");
+}
+
+/** 社区索引和包文件的缓存：删了能重建。 */
+export function communityCacheDir(home: string): string {
+  return join(home, "cache", "community");
+}
+
 /** 引擎目录（凭据、资源）：Hob 自己管，放在 HOB_HOME 里。 */
 export function engineDir(home: string): string {
   return join(home, "system", "engine");

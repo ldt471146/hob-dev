@@ -13,6 +13,7 @@ import {
   type HobpackKind,
 } from "../../shared/hobpack.ts";
 import { previewExport, takeExport, type ExportRequest, type ExportSelection } from "./hobpack-export.ts";
+import { writeGuard } from "./router-write-guard.ts";
 import { commitImport, planImport, readStagedText, stageImport } from "./hobpack-import.ts";
 import { HobpackError } from "./hobpack-schema.ts";
 import { ZipError } from "./hobpack-zip.ts";
@@ -24,23 +25,15 @@ function fail(c: Context, status: number, code: string, error: string, issues?: 
   return c.json({ error, code, ...(issues ? { issues } : {}) }, status as 400, NO_STORE);
 }
 
-/** 写操作准入：Cookie 之外再要自定义请求头，有 Origin 就比对完整同源。 */
-function writeGuard(c: Context): Response | null {
-  if (c.req.header(HOBPACK_WRITE_HEADER) !== HOBPACK_WRITE_HEADER_VALUE) {
-    return fail(c, 403, "HOBPACK_FORBIDDEN", t("缺少分享包写入标记，请求被拒绝。"));
-  }
-  const origin = c.req.header("origin");
-  if (origin) {
-    const forwarded = (c.req.header("x-forwarded-host") ?? "").split(",")[0]?.trim();
-    const hosts = [c.req.header("host"), forwarded].filter((value): value is string => Boolean(value));
-    let originHost = "";
-    try { originHost = new URL(origin).host; } catch { originHost = ""; }
-    if (!originHost || !hosts.includes(originHost)) return fail(c, 403, "HOBPACK_FORBIDDEN", t("写入来源不对，请求被拒绝。"));
-    return null;
-  }
-  const site = c.req.header("sec-fetch-site");
-  if (site && site !== "same-origin" && site !== "none") return fail(c, 403, "HOBPACK_FORBIDDEN", t("写入来源不对，请求被拒绝。"));
-  return null;
+/** 写操作准入：Cookie 之外再要自定义请求头，有 Origin 就比对完整同源（实现在 router-write-guard.ts）。 */
+function guard(c: Context): Response | null {
+  return writeGuard(c, {
+    header: HOBPACK_WRITE_HEADER,
+    value: HOBPACK_WRITE_HEADER_VALUE,
+    code: "HOBPACK_FORBIDDEN",
+    missingMessage: t("缺少分享包写入标记，请求被拒绝。"),
+    originMessage: t("写入来源不对，请求被拒绝。"),
+  });
 }
 
 /** 按实际读入的字节限量读请求体（ZIP 本体上限 10 MiB）。 */
@@ -155,8 +148,8 @@ function choicesFrom(value: unknown): HobpackChoices {
 export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
   // 导出预览：先看清单、大小和脱敏检查结果，再决定下载
   app.post("/api/packs/export/preview", async (c) => {
-    const guard = writeGuard(c);
-    if (guard) return guard;
+    const blocked = guard(c);
+    if (blocked) return blocked;
     const body = (await c.req.json().catch(() => null)) as { kind?: unknown; id?: unknown; metadata?: unknown; selection?: unknown } | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("请求体必须是 JSON 对象。"));
     const kind = body.kind;
@@ -185,8 +178,8 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
 
   // 上传包做检查：解析 + dry-run 预览 + 脚本清单 + 敏感项
   app.post("/api/packs/inspect", async (c) => {
-    const guard = writeGuard(c);
-    if (guard) return guard;
+    const blocked = guard(c);
+    if (blocked) return blocked;
     try {
       const bytes = await readLimitedBody(c.req.raw, HOBPACK_MAX_BYTES);
       if (!bytes.byteLength) return fail(c, 400, HOBPACK_ERROR_CODES.notZip, t("没有收到文件。"));
@@ -199,8 +192,8 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
 
   // 改选择：重算预览，计划版本加一
   app.post("/api/packs/plan", async (c) => {
-    const guard = writeGuard(c);
-    if (guard) return guard;
+    const blocked = guard(c);
+    if (blocked) return blocked;
     const body = (await c.req.json().catch(() => null)) as { importId?: unknown; expectedRevision?: unknown; choices?: unknown } | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("请求体必须是 JSON 对象。"));
     if (typeof body.importId !== "string" || !body.importId) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("缺少 importId。"));
@@ -227,8 +220,8 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
 
   // 提交：按逐项确认的结果建实体
   app.post("/api/packs/import", async (c) => {
-    const guard = writeGuard(c);
-    if (guard) return guard;
+    const blocked = guard(c);
+    if (blocked) return blocked;
     const body = (await c.req.json().catch(() => null)) as Partial<HobpackImportRequest> | null;
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("请求体必须是 JSON 对象。"));
     if (typeof body.importId !== "string" || !body.importId) return fail(c, 400, HOBPACK_ERROR_CODES.badRequest, t("缺少 importId。"));
