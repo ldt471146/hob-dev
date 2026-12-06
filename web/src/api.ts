@@ -1,5 +1,6 @@
 // 真实客户端：REST 路由见 docs/architecture.md，事件契约见 shared/types.ts。
 import { t } from "../../shared/i18n.ts";
+import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "./avatar-image.ts";
 import type {
   StarRequest,
   StarredMessage,
@@ -87,9 +88,12 @@ export type KnowledgeQuery = { origin?: KnowledgeOrigin; collection?: string; ki
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** 服务端给的稳定错误码，如 AVATAR_CONFLICT；老接口没有 */
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -121,6 +125,49 @@ function json(body: unknown, method = "POST", headers?: Record<string, string>):
 
 function messageRequest(body: SendMessageBody): RequestInit {
   return json(body, "POST", body.clientMessageId ? { "Idempotency-Key": body.clientMessageId } : undefined);
+}
+
+/**
+ * 头像上传要显示进度、要能中止，所以用 XHR 而不是 fetch；错误处理和 req() 一致。
+ * 带 X-Hob-Avatar-Request 头：跨站表单发不出来，服务端靠它和 Cookie 一起挡 CSRF。
+ */
+function avatarRequest<T>(
+  path: string,
+  form: FormData,
+  options?: { onProgress?: (loaded: number, total: number) => void; onSent?: () => void; signal?: AbortSignal },
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (options?.signal?.aborted) {
+      reject(new ApiError(0, t("已取消上传")));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader(AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) options?.onProgress?.(event.loaded, event.total);
+    };
+    xhr.upload.onload = () => options?.onSent?.();
+    xhr.onload = () => {
+      let body: unknown;
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : undefined;
+      } catch {
+        /* 非 JSON 错误体，保留状态码 */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as T);
+        return;
+      }
+      const detail = body as { error?: string; code?: string } | undefined;
+      reject(new ApiError(xhr.status, detail?.error ?? `${xhr.status} ${xhr.statusText}`, detail?.code));
+    };
+    xhr.onerror = () => reject(new ApiError(0, t("无法连接 Hob：网络错误")));
+    xhr.onabort = () => reject(new ApiError(0, t("已取消上传")));
+    options?.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(form);
+  });
 }
 
 export interface EventHandlers {
@@ -290,6 +337,18 @@ export interface HobApi {
   deleteAssistantTopicRule(assistantId: string, topicId: string, ruleId: string): Promise<void>;
   resetAssistantTopicRule(assistantId: string, topicId: string, ruleId: string): Promise<void>;
   patchAssistant(assistantId: string, patch: Partial<Assistant> & { rule?: { id?: string; text: string } }): Promise<{ rule?: Rule } | void>;
+  /** 上传助手头像图片（multipart：file + expectedRevision）；409 表示版本冲突，需要重取档案 */
+  uploadAssistantAvatar(
+    assistantId: string,
+    file: File,
+    expectedRevision: number,
+    options?: { onProgress?: (loaded: number, total: number) => void; onSent?: () => void; signal?: AbortSignal },
+  ): Promise<{ assistant: AssistantSummary }>;
+  /** 切回内置果冻造型（清掉图片引用，保留或更新 sprite） */
+  setAssistantAvatar(
+    assistantId: string,
+    body: { mode: "sprite"; expectedRevision: number; sprite?: string },
+  ): Promise<{ assistant: AssistantSummary }>;
   archiveAssistant(assistantId: string): Promise<void>;
   deleteRule(assistantId: string, ruleId: string): Promise<void>;
   retryDelegation(id: string): Promise<void>;
@@ -589,6 +648,18 @@ export const realApi: HobApi = {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(patch),
+    }),
+  uploadAssistantAvatar: (assistantId, file, expectedRevision, options) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("expectedRevision", String(expectedRevision));
+    return avatarRequest<{ assistant: AssistantSummary }>(`/api/assistants/${encodeURIComponent(assistantId)}/avatar`, form, options);
+  },
+  setAssistantAvatar: (assistantId, body) =>
+    req<{ assistant: AssistantSummary }>(`/api/assistants/${encodeURIComponent(assistantId)}/avatar`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", [AVATAR_WRITE_HEADER]: AVATAR_WRITE_HEADER_VALUE },
+      body: JSON.stringify(body),
     }),
   archiveAssistant: (assistantId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/archive`, { method: "POST" }),

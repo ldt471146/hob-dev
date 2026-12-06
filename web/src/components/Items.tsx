@@ -15,7 +15,7 @@ import { Brief } from "./Brief.tsx";
 import { spokenPreview, topicFace } from "../topics.ts";
 import { PhotoStack } from "./PhotoStack.tsx";
 import { ReplyInput } from "./ReplyInput.tsx";
-import { Avatar } from "../sprites.tsx";
+import { Avatar, AssistantAvatar } from "../sprites.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { fileIcon } from "../file-icons.ts";
 import { flashItem, isFresh, useLeave } from "../motion.ts";
@@ -369,7 +369,7 @@ function JobCard({ job: current, round, fresh, itemId }: { job: Job; round?: num
         }}
       >
         <div className="tt">
-          {owner ? <span className="jav"><Avatar sprite={owner.sprite} size={40} /></span> : null}
+          {owner ? <span className="jav"><AssistantAvatar assistant={owner} size={40} /></span> : null}
           <span className="jt">{job.routineId ? <Icon name="clock" size={14} /> : null}{job.title}</span>
           <span className="stline">
             <StatusTag meta={jobStatusMeta(job, s.jobs)} card animated swapped={swapped}>
@@ -441,7 +441,7 @@ function DraftCard({ draft }: { draft: Draft }) {
   return (
     <div className="draft">
         <div className="top">
-          <Avatar sprite={made?.sprite ?? draft.sprite} size={46} />
+          {made ? <AssistantAvatar assistant={made} size={46} /> : <Avatar sprite={draft.sprite} size={46} />}
           <div>
             <div className="dn">{draft.name}</div>
             <div className="ds">{draft.status === "created" ? t("新助手 · 已创建") : t("新助手 · 草稿")}</div>
@@ -526,7 +526,7 @@ function DelegationCard({ delegation, fresh, itemId }: { delegation: Delegation;
         onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); void jumpToDelegation(delegation.to, delegation.id, true); } }}
       >
         <div className="tt">
-          {target ? <span className="jav"><Avatar sprite={target.sprite} size={40} /></span> : null}
+          {target ? <span className="jav"><AssistantAvatar assistant={target} size={40} /></span> : null}
           <span className="jt">{t("交给「{name}」", { name })}</span>
           <span key={delegation.status} className={changed ? "status-fade" : undefined}><StatusTag meta={DELEGATION_STATUS[delegation.status]} card /></span>
         </div>
@@ -813,7 +813,7 @@ export function TopicCard({ topicId, fresh, itemId }: { topicId: string; fresh: 
     <div className={`hov${fresh ? " enter" : ""}`} data-item-id={itemId}>
       <div className="b topiccard" role="button" tabIndex={0} onClick={open} onKeyDown={(event) => { if (event.key === "Enter") open(); }}>
         <div className="tt">
-          {face ? <span className="jav"><Avatar sprite={face.sprite} size={40} /></span> : null}
+          {face ? <span className="jav"><AssistantAvatar assistant={face} size={40} /></span> : null}
           <span className="jt">{g.name}</span>
           {g.closedAt ? <StatusTag meta={{ text: t("已关闭"), icon: "archive", color: "", spin: false }} card /> : <button className="topic-enter" onClick={(event) => { event.stopPropagation(); open(); }}>{t("进入话题")} <Icon name="chev" size={13} /></button>}
         </div>
@@ -843,7 +843,7 @@ export function AssistantTopicCard({ topicId, fresh, itemId }: { topicId: string
     <div className={`hov${fresh ? " enter" : ""}`} data-item-id={itemId}>
       <div className="b topiccard" role="button" tabIndex={0} onClick={open} onKeyDown={(event) => { if (event.key === "Enter") open(); }}>
         <div className="tt">
-          {face ? <span className="jav"><Avatar sprite={face.sprite} size={40} /></span> : null}
+          {face ? <span className="jav"><AssistantAvatar assistant={face} size={40} /></span> : null}
           <span className="jt">{topic.name}</span>
           {topic.closedAt ? <StatusTag meta={{ text: t("已关闭"), icon: "archive", color: "", spin: false }} card /> : <button className="topic-enter" onClick={(event) => { event.stopPropagation(); open(); }}>{t("进入话题")} <Icon name="chev" size={13} /></button>}
         </div>
@@ -1006,7 +1006,7 @@ function ItemContent({ item, historical, inlineDraft, fresh, tools, mentions, qu
         ) : null}
         {hasBubble ? (
         <div className="u" ref={bubble} style={swipeStyle}>
-          {item.from ? <button className="forward-label" onClick={() => void (item.from!.delegationId.startsWith("dg-") ? jumpToDelegation(item.from!.assistantId, item.from!.delegationId, false) : jumpToHandback(item.from!.assistantId, item.from!.delegationId, false))}>{(() => { const sender = s.assistants?.find((a) => a.id === item.from!.assistantId); return sender ? <Avatar sprite={sender.sprite} size={16} /> : null; })()}{t("转自 {name}", { name: item.from.name })}</button> : null}
+          {item.from ? <button className="forward-label" onClick={() => void (item.from!.delegationId.startsWith("dg-") ? jumpToDelegation(item.from!.assistantId, item.from!.delegationId, false) : jumpToHandback(item.from!.assistantId, item.from!.delegationId, false))}>{(() => { const sender = s.assistants?.find((a) => a.id === item.from!.assistantId); return sender ? <AssistantAvatar assistant={sender} size={16} /> : null; })()}{t("转自 {name}", { name: item.from.name })}</button> : null}
           {item.quote ? <button className={`quote${quoteWho ? " named" : ""}`} onClick={(event) => jumpToQuote(event, item.quote!.itemId)}>{quoteWho ? t("{name}：", { name: quoteWho }) : ""}{item.quote.text}</button> : null}
           {/* 其他附件是气泡里的一行文件卡 */}
           {item.text ? <span className={`u-text${item.from ? " u-brief" : ""}`}>{item.from ? <Brief text={item.text} /> : item.text}</span> : null}
@@ -1338,7 +1338,7 @@ function Reactions({ itemId, reactions, group }: { itemId: string; reactions: { 
     const a = s.assistants.find((x) => x.id === r.by);
     return <span className="reaction" key={r.by} title={a?.name}>
       <span className={`reaction-emoji${pop.has(keys[i]) ? " pop" : ""}`} key={r.emoji}>{r.emoji}</span>
-      {group && a ? <Avatar sprite={a.sprite} size={16} /> : null}
+      {group && a ? <AssistantAvatar assistant={a} size={16} /> : null}
     </span>;
   })}</div>;
 }
@@ -1427,7 +1427,7 @@ export const GroupItemList = memo(function GroupItemList({ g, items: all, onDial
       <Fragment key={item.id}>
         {divider}
         <div className="gblock">
-          <div className="gblock-av">{speaker ? <Avatar sprite={speaker.sprite} size={30} /> : null}</div>
+          <div className="gblock-av">{speaker ? <AssistantAvatar assistant={speaker} size={30} /> : null}</div>
           <div className="gblock-main">
             <div className="gblock-name">
               {speaker?.name ?? item.speaker}

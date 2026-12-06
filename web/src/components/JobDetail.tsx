@@ -6,7 +6,7 @@ import { Suspense, lazy, memo, useEffect, useRef, useState, type CSSProperties }
 import type { Job, JobFilesView, JobStatus, JobStep, ModelInfo } from "../../../shared/types.ts";
 import { Icon, type IconName } from "../icons.tsx";
 import { fileIcon } from "../file-icons.ts";
-import { Avatar } from "../sprites.tsx";
+import { AssistantAvatar } from "../sprites.tsx";
 import { useLeave } from "../motion.ts";
 import { diffLines, groupThinking, jobDetailRounds, jobReason, titleParts, visibleSteps, type StepRow } from "../steps.ts";
 import {
@@ -210,7 +210,7 @@ function JobDetail({ id, round, jumpApprovalId }: { id: string; round?: number; 
           <StatusTag meta={jobStatusMeta(job, s.jobs)} />
           {owner || job.assistantName ? (
             <span className="jd-owner">
-              {owner ? <Avatar sprite={owner.sprite} size={16} /> : null}
+              {owner ? <AssistantAvatar assistant={owner} size={16} /> : null}
               {owner?.name ?? job.assistantName}
             </span>
           ) : null}
@@ -726,7 +726,7 @@ function WorklogPage() {
                   openWorklogJob(job, !!group, !!owner);
                 }}
               >
-                {owner ? <Avatar sprite={owner.sprite} size={26} /> : <span style={{ width: 26 }} />}
+                {owner ? <AssistantAvatar assistant={owner} size={26} /> : <span style={{ width: 26 }} />}
                 <span className="history-content">
                   <span className="n">{job.title}</span>
                   <span className="tm">{fmtWhen(job.startedAt ?? job.createdAt)}{job.durationMs !== undefined ? ` · ${fmtDuration(job.durationMs)}` : active(job) ? ` · ${fmtElapsed(job.startedAt ?? job.createdAt)}` : ""}{group ? ` · ${group.name}` : ""}</span>

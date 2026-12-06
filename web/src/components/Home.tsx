@@ -8,7 +8,7 @@ import { Icon } from "../icons.tsx";
 import { isImeCompositionEvent } from "../mention.ts";
 import { pastedFiles } from "../pasted-files.ts";
 import { deriveHomeMood, typingLook, useIdleSleep, useTypingPulse } from "../pet/pet-mood.ts";
-import { Avatar } from "../sprites.tsx";
+import { AssistantAvatar } from "../sprites.tsx";
 import {
   answer,
   attachHome,
@@ -142,8 +142,8 @@ export function Home() {
     <main className="home">
       <div className="home-in">
         {primary ? (
-          <Avatar
-            sprite={primary.sprite}
+          <AssistantAvatar
+            assistant={primary}
             size={112}
             free
             live
@@ -229,7 +229,7 @@ export function Home() {
                           className="home-card ask"
                           onClick={() => void jumpToApproval(ap.id)}
                         >
-                          {owner ? <Avatar sprite={owner.sprite} size={30} mark="ask" /> : null}
+                          {owner ? <AssistantAvatar assistant={owner} size={30} mark="ask" /> : null}
                           <span className="home-card-body">
                             <strong>{ap.title}</strong>
                             <small>{owner?.name ?? ap.assistantId}</small>
@@ -241,7 +241,7 @@ export function Home() {
                     return (
                       <div key={ap.id} className="home-card ask inline-ask">
                         <button type="button" className="home-card-main" onClick={() => void jumpToApproval(ap.id)}>
-                          {owner ? <Avatar sprite={owner.sprite} size={30} mark="ask" /> : null}
+                          {owner ? <AssistantAvatar assistant={owner} size={30} mark="ask" /> : null}
                           <span className="home-card-body">
                             <strong>{ap.title}</strong>
                             <small>{ap.detail?.trim() || owner?.name || ap.assistantId}</small>
@@ -299,7 +299,7 @@ export function Home() {
                           openJob(job.id);
                         }}
                       >
-                        {owner ? <Avatar sprite={owner.sprite} size={24} /> : null}
+                        {owner ? <AssistantAvatar assistant={owner} size={24} /> : null}
                         <span className="home-live-txt">
                           <strong>{job.title}</strong>
                           <small>{owner?.name ?? job.assistantId}</small>

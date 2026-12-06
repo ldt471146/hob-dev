@@ -133,7 +133,7 @@ vi.mock("./PanelHead.tsx", () => ({
   CollapsePanelButton: () => <button title="收起右栏" />,
 }));
 vi.mock("./use-menu.ts", () => ({ useMenu: () => ({ menu: null, box: { current: null }, toggle: vi.fn(), close: vi.fn() }) }));
-vi.mock("../sprites.tsx", () => ({ Avatar: () => <span>头像</span> }));
+vi.mock("../sprites.tsx", () => ({ Avatar: () => <span>头像</span>, AssistantAvatar: () => <span>头像</span> }));
 vi.mock("./ImageGen.tsx", () => ({ ImageGenCard: () => <div>图片</div> }));
 vi.mock("./Markdown.tsx", () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
 

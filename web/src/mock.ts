@@ -75,6 +75,7 @@ import { knowledgeGroup, type KnowledgeCollection, type KnowledgeEntry } from ".
 import type { PluginLoginView, PluginUpdate, PluginView } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
 import { ApiError, type HobApi } from "./api.ts";
+import { AVATAR_MAX_INPUT_BYTES, avatarRevisionOf, registerLocalAvatarSource } from "./avatar-image.ts";
 import { jobActionsEn } from "../../server/src/i18n/en/user-facing.ts";
 import { addEnglish, currentLocale, t } from "../../shared/i18n.ts";
 import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, assistantSlugBase, manualAssistantSprite } from "../../shared/assistant-create.ts";
@@ -5471,6 +5472,27 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         return { rule: clone(rule) };
       }
       setAssistant(assistantId, patch);
+    },
+    // 模拟模式没有真服务端：图片存成对象 URL 登记在本地，<img> 照样能显示。
+    uploadAssistantAvatar: async (assistantId, file, expectedRevision, options) => {
+      const target = assistant(assistantId);
+      if (!target) throw new ApiError(404, "助手不存在。");
+      if (file.size > AVATAR_MAX_INPUT_BYTES) throw new ApiError(413, "图片超过 2 MiB。", "AVATAR_TOO_LARGE");
+      if (avatarRevisionOf(target) !== expectedRevision) throw new ApiError(409, "头像已被其他窗口改过，请刷新后重试。", "AVATAR_CONFLICT");
+      options?.onProgress?.(file.size, file.size);
+      options?.onSent?.();
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const id = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      registerLocalAvatarSource(assistantId, id, URL.createObjectURL(file));
+      setAssistant(assistantId, { avatarImage: { id }, avatarRevision: avatarRevisionOf(target) + 1 } as unknown as Partial<AssistantSummary>);
+      return { assistant: clone(assistant(assistantId)!) };
+    },
+    setAssistantAvatar: async (assistantId, body) => {
+      const target = assistant(assistantId);
+      if (!target) throw new ApiError(404, "助手不存在。");
+      if (avatarRevisionOf(target) !== body.expectedRevision) throw new ApiError(409, "头像已被其他窗口改过，请刷新后重试。", "AVATAR_CONFLICT");
+      setAssistant(assistantId, { sprite: body.sprite ?? target.sprite, avatarImage: undefined, avatarRevision: avatarRevisionOf(target) + 1 } as unknown as Partial<AssistantSummary>);
+      return { assistant: clone(assistant(assistantId)!) };
     },
     archiveAssistant: async (assistantId) => {
       const target = assistant(assistantId);

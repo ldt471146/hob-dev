@@ -1,9 +1,10 @@
 // 助手头像：GrokBot 极简矢量果冻宠物（20 种 48 点可 Morph 剪影 + 11 色官方色板 + 自定义 HEX）。
 // 双模渲染：列表/缩略图走零开销静态 SVG，首页/顶栏/右栏/思考态/换装台启用共享 60fps 阻尼弹簧活体引擎。
-import { useRef, type ComponentProps, type CSSProperties } from "react";
+import { useRef, useState, type ComponentProps, type CSSProperties } from "react";
 import { t } from "../../shared/i18n.ts";
 import { PET_STATES, resolvePet, type PetStateId } from "../../shared/pet.ts";
 import type { SpriteId } from "../../shared/types.ts";
+import { avatarImageSrc, isAvatarId, type AssistantAvatarRef } from "./avatar-image.ts";
 import { LivePet, StaticPet } from "./pet/PetAvatar.tsx";
 
 export type AvatarMark = "busy" | "ask" | "stuck" | "done";
@@ -27,13 +28,24 @@ type AvatarProps = Partial<Pick<ComponentProps<typeof LivePet>,
   live?: boolean;
   petState?: PetStateId;
   glow?: boolean;
+  /** 助手 ID：和 avatarImage 一起给出时才尝试显示上传的图片 */
+  assistantId?: string;
+  avatarImage?: { id: string };
 };
 
 export function Avatar({
   sprite, size, title, onClick, motion, mark, free, slot = 0, live, petState,
   interactive = motion === "home", draggable = interactive, follow, followZone, defaultLook, focusLook,
   glow = motion === "think" || motion === "work", morphBounce, ambient, action, actionSeq,
+  assistantId, avatarImage,
 }: AvatarProps) {
+  // 上传的图片优先；读不到（401、404、离线、解不开）就回落果冻。同一个地址只试一次，
+  // 换图（地址变了）或重新挂载才会再试，避免 onError 之后反复请求。
+  const imageUrl = assistantId && isAvatarId(avatarImage?.id) ? avatarImageSrc(assistantId, avatarImage.id) : undefined;
+  const [imageState, setImageState] = useState<{ url: string; status: "ok" | "failed" } | null>(null);
+  const imageStateForUrl = imageUrl && imageState?.url === imageUrl ? imageState : null;
+  const imageOk = imageStateForUrl?.status === "ok";
+  const imageFailed = imageStateForUrl?.status === "failed";
   const lastMark = useRef(mark);
   if (mark) lastMark.current = mark;
   const displayedMark = mark ?? lastMark.current;
@@ -49,6 +61,7 @@ export function Avatar({
     "--pet-glow": pet.glow,
   };
   let classes = `av${free ? " av-free" : ""} av-marked av-pet`;
+  if (imageUrl && !imageFailed) classes += " av-photo";
   if (motion) classes += ` av-${motion}`;
   if (useLive) classes += " av-live";
   if (!free && (mark === "busy" || motion === "think" || motion === "work" || motion === "peek")) classes += " av-alive";
@@ -87,7 +100,21 @@ export function Avatar({
 
   return (
     <div className={classes} title={title} onClick={onClick} style={style}>
-      {portrait}
+      {imageUrl && !imageFailed ? (
+        <img
+          className="av-img"
+          src={imageUrl}
+          width={size}
+          height={size}
+          alt=""
+          draggable={false}
+          decoding="async"
+          onLoad={() => setImageState({ url: imageUrl, status: "ok" })}
+          onError={() => setImageState({ url: imageUrl, status: "failed" })}
+        />
+      ) : null}
+      {/* 图片还没加载好时先显示同尺寸的果冻占位；图片出来了就不挂果冻动画 */}
+      {imageOk ? null : portrait}
       <span
         className={`av-mark${mark ? " present" : ""}${displayedMark ? ` ${displayedMark}` : ""}`}
         aria-label={mark ? t(MARK_LABEL[mark]) : undefined}
@@ -109,4 +136,14 @@ export function Avatar({
       </span>
     </div>
   );
+}
+
+/**
+ * 真实助手的头像：有上传的图片就先显示图片，没有或读不到就显示果冻。
+ * 所有渲染真实助手头像的地方都用它，别直接拼 <Avatar sprite=...>，否则会漏掉图片。
+ */
+export function AssistantAvatar({
+  assistant, ...rest
+}: { assistant: AssistantAvatarRef } & Omit<AvatarProps, "sprite" | "assistantId" | "avatarImage">) {
+  return <Avatar {...rest} sprite={assistant.sprite} assistantId={assistant.id} avatarImage={assistant.avatarImage} />;
 }

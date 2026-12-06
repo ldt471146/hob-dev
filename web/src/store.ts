@@ -6,6 +6,7 @@ import { clampSideWidth, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from "./sidebar-resize
 import { useRef, useSyncExternalStore } from "react";
 import { currentLocale, localeFromBrowser, setLocale as setSharedLocale, t, type Locale } from "../../shared/i18n.ts";
 import { conversationTarget } from "../../shared/push-target.ts";
+import { avatarRevisionOf, type AvatarFields } from "./avatar-image.ts";
 import type {
   PluginModelOverridePatch,
   StarredMessage,
@@ -1921,19 +1922,50 @@ function mergeAssistantEvent(current: AssistantSummary | undefined, incoming: As
   const readAt = read ? new Date().toISOString() : latestIso(current?.readAt, incoming.readAt);
   const oldMessage = Boolean(current?.readAt && (incoming.last?.at ?? "") <= current.readAt);
   return {
-    ...incoming,
+    ...keepNewerAvatar(incoming, current),
     ...(readAt ? { readAt } : {}),
     ...(read || oldMessage ? { unread: 0 } : {}),
   };
 }
 
+/**
+ * 头像三元组（sprite / avatarImage / avatarRevision）按版本整体更新：
+ * 同一个助手实例的低版本不能盖掉高版本（实时事件、档案响应、已发出的 profile 请求都可能晚到）。
+ * 其余字段照 incoming 更新，失败时不需要整体回滚旧快照。
+ */
+function keepNewerAvatar<T extends AssistantSummary>(incoming: T, current: T | undefined): T {
+  if (!current || avatarRevisionOf(current) <= avatarRevisionOf(incoming)) return incoming;
+  const merged = { ...incoming } as T & AvatarFields;
+  const newer = current as T & AvatarFields;
+  // sprite 也一起整体换：切回果冻时 sprite 和图片引用是同一笔写入
+  merged.sprite = newer.sprite;
+  if (newer.avatarImage) merged.avatarImage = newer.avatarImage;
+  else delete merged.avatarImage;
+  merged.avatarRevision = newer.avatarRevision;
+  return merged;
+}
+
+/** 头像写入成功后合并到全局：助手列表和已加载的档案一起换，同样不拿低版本盖高版本。 */
+function applyAssistantAvatar(next: AssistantSummary): void {
+  set((s) => {
+    const current = s.assistants.find((a) => a.id === next.id);
+    const assistant = keepNewerAvatar(next, current);
+    const profile = s.profiles[next.id];
+    return {
+      assistants: current ? upsert(s.assistants, assistant) : s.assistants,
+      profiles: profile ? { ...s.profiles, [next.id]: { ...profile, assistant: keepNewerAvatar(assistant, profile.assistant) } } : s.profiles,
+    };
+  });
+}
+
 function mergeAssistantSummaries(incoming: AssistantSummary[]): AssistantSummary[] {
   return incoming.map((assistant) => {
     const current = state.assistants.find((item) => item.id === assistant.id);
-    if (!current?.readAt) return assistant;
+    const base = keepNewerAvatar(assistant, current);
+    if (!current?.readAt) return base;
     const oldMessage = (assistant.last?.at ?? "") <= current.readAt;
     return {
-      ...assistant,
+      ...base,
       readAt: latestIso(current.readAt, assistant.readAt),
       ...(oldMessage ? { unread: 0 } : {}),
     };
@@ -2667,7 +2699,9 @@ export async function loadProfile(id: string) {
   try {
     const p = await api.profile(id);
     if (profileRequests.get(id) !== request) return;
-    set((s) => ({ profiles: { ...s.profiles, [id]: p } }));
+    // 头像可能刚在别的窗口换过：档案晚到也不能把低版本的头像带回来
+    const current = state.assistants.find((a) => a.id === id);
+    set((s) => ({ profiles: { ...s.profiles, [id]: { ...p, assistant: keepNewerAvatar(p.assistant, current) } } }));
   } catch (e) {
     if (profileRequests.get(id) === request) set({ notice: t("无法加载档案：{error}", { error: errText(e) }) });
   } finally {
@@ -3641,6 +3675,45 @@ export async function patchAssistant(id: string, patch: Partial<Assistant>) {
       notice: message,
     }));
     return message;
+  }
+}
+
+/** 头像写入要用当前版本：档案里的版本优先，没有就用列表里的。 */
+function avatarAssistant(id: string): Assistant | undefined {
+  return state.profiles[id]?.assistant ?? state.assistants.find((a) => a.id === id);
+}
+
+/**
+ * 上传图片头像。成功返回 { error: null }，失败返回可显示的原因；409 表示版本冲突，
+ * 会顺手重取档案，用户确认后可以再传。
+ */
+export async function uploadAssistantAvatar(
+  id: string,
+  file: File,
+  options?: { onProgress?: (loaded: number, total: number) => void; onSent?: () => void; signal?: AbortSignal },
+): Promise<{ error: string | null; conflict: boolean }> {
+  const expectedRevision = avatarRevisionOf(avatarAssistant(id));
+  try {
+    const out = await api.uploadAssistantAvatar(id, file, expectedRevision, options);
+    applyAssistantAvatar(out.assistant);
+    return { error: null, conflict: false };
+  } catch (e) {
+    const conflict = e instanceof ApiError && e.status === 409;
+    if (conflict) void loadProfile(id);
+    return { error: t("上传失败：{error}", { error: errText(e) }), conflict };
+  }
+}
+
+/** 切回内置果冻造型：清掉图片引用，保留（或改成传进来的）sprite。 */
+export async function setAssistantAvatarSprite(id: string, sprite?: string): Promise<string | null> {
+  const expectedRevision = avatarRevisionOf(avatarAssistant(id));
+  try {
+    const out = await api.setAssistantAvatar(id, { mode: "sprite", expectedRevision, ...(sprite ? { sprite } : {}) });
+    applyAssistantAvatar(out.assistant);
+    return null;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) void loadProfile(id);
+    return t("保存失败：{error}", { error: errText(e) });
   }
 }
 

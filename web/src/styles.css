@@ -1524,6 +1524,17 @@ svg.i {
 }
 .av-free { background: none; border-radius: 0; }
 .av-free svg { width: 96%; height: 96%; }
+/* 上传的图片头像：只裁图片这一层，外层圆底、角标和尺寸规则照旧 */
+.av-img {
+  display: block;
+  width: var(--av-size);
+  height: var(--av-size);
+  max-width: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center;
+  background: var(--av-bg);
+}
 /* 右下角状态符号：淡蓝 ··· 正在工作，? 等你确认，红 ! 受阻，绿色对勾完成未读；外圈和列表底色一样 */
 .av-marked { position: relative; }
 .av-mark {
@@ -3981,6 +3992,77 @@ html:lang(en) .screen .v {
   cursor: pointer;
 }
 .avatar-hint { color: var(--text3); font-size: 12px; text-align: center; margin: 8px 0 12px; }
+/* 换头像：内置造型 / 上传图片 两个入口 */
+.avatar-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin: 2px 0 12px;
+}
+.avatar-tab {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+  color: var(--text2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color var(--t-fast) var(--ease-in), color var(--t-fast) var(--ease-in);
+}
+.avatar-tab.on {
+  background: var(--sel);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
+}
+/* 上传图片：圆形居中裁切的预览 + 进度 + 错误 */
+.avatar-image {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.avatar-image-preview {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
+.avatar-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.avatar-progress {
+  width: 200px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--field);
+  overflow: hidden;
+}
+.avatar-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--t-fast) linear;
+}
+.avatar-image-note {
+  color: var(--text3);
+  font-size: 12px;
+  text-align: center;
+  max-width: 280px;
+}
+.avatar-image-error {
+  color: var(--danger);
+  font-size: 12px;
+  text-align: center;
+  max-width: 280px;
+}
 /* 一行六个，最后一行不满也居中 */
 .sprite-pick {
   display: flex;
