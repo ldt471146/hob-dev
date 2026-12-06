@@ -94,6 +94,11 @@ export function loreDir(home: string): string {
   return join(home, "system", "lore");
 }
 
+/** 所有助手的根目录。 */
+export function assistantsDir(home: string): string {
+  return join(home, "assistants");
+}
+
 /** 一个助手的目录。 */
 export function assistantDir(home: string, id: string): string {
   return join(home, "assistants", id);

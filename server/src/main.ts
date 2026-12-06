@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { engineDir, loadConfig, resolveHome } from "./config.ts";
+import { startCleanupSchedule } from "./cleanup.ts";
 import { createApp } from "./http.ts";
 import { prepareHome } from "./layout.ts";
 import { createDesktopUpgrade } from "./desktop-control.ts";
@@ -99,6 +100,8 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   // 版本检查只在真正启动服务时跑（启动查一次，之后每 6 小时查一次）
   runtime.update.start();
   runtime.pluginUpdates.start();
+  // 数据目录清理：启动 3 分钟后跑一次，之后每 24 小时一次（策略在 system/cleanup.json，可关）
+  const stopCleanup = startCleanupSchedule(home, (line) => console.log(line));
 
   const app = createApp(runtime, { webDir: options.webDir ?? fileURLToPath(new URL("../../dist/web", import.meta.url)), home });
   const port = options.port ?? Number(env.HOB_PORT ?? config.port);
@@ -109,6 +112,7 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
     detachWebSockets();
     runtime.update.stop();
     runtime.pluginUpdates.stop();
+    stopCleanup();
     runtime.desktopEvents.stop();
     runtime.desktopControl.dispose();
     runtime.routines.stop();

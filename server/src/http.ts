@@ -88,6 +88,7 @@ import { mountClientRoutes } from "./router-client.ts";
 import { mountHobpackRoutes } from "./router-hobpack.ts";
 import { mountCommunityRoutes } from "./router-community.ts";
 import { mountAssistantContextRoutes } from "./router-context.ts";
+import { mountCleanupRoutes } from "./router-cleanup.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
 
 const COOKIE = "hob";
@@ -1466,6 +1467,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 助手上下文：看用量 / 手动整理 / 清空（见 router-context.ts）
   mountAssistantContextRoutes(app, runtime);
+
+  // 数据目录清理：看策略 / 改策略 / dry-run 或真删（见 router-cleanup.ts）
+  mountCleanupRoutes(app, runtime);
 
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");
