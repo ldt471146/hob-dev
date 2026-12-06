@@ -7,6 +7,7 @@ import { hobpackEn } from "./hobpack.ts";
 import { communityEn } from "./community.ts";
 import { homeGroupsEn } from "./home-groups.ts";
 import { rowMenuEn } from "./row-menu.ts";
+import { homeFoldEn } from "./home-fold.ts";
 
 // 各区域一个文件，分票翻译时互不冲突；导入这个文件就把词条并进 t() 用的总表
-addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn, ...homeGroupsEn, ...rowMenuEn });
+addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn, ...homeGroupsEn, ...rowMenuEn, ...homeFoldEn });

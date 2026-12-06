@@ -19,6 +19,23 @@ export const RECENT_MS = 24 * 3600 * 1000;
 export type HomeFilter = "all" | "assistants" | "groups" | "jobs" | "routines";
 export type HomeOrder = "recent" | "custom";
 
+/** 首页可以点标题收起的两节（见 components/HomeSections.tsx 的 Section）。 */
+export const FOLDABLE_SECTIONS = ["assistants", "jobs"] as const;
+export type FoldableSection = (typeof FOLDABLE_SECTIONS)[number];
+/** 记住的折叠状态：true 是收起的；没记过的默认展开（手机也一样）。 */
+export type HomeFolded = Partial<Record<FoldableSection, boolean>>;
+
+/**
+ * 筛选停在「助手」「任务」档时，那一节必须看得见：这两档一进来就是展开的，
+ * 不沿用记忆的折叠状态。存的是用户自己按的那一下，这里只算这一刻该用哪份。
+ */
+export function foldedForFilter(folded: HomeFolded, filter: HomeFilter): HomeFolded {
+  if (filter === "assistants" || filter === "jobs") {
+    if (folded[filter]) return { ...folded, [filter]: false };
+  }
+  return folded;
+}
+
 /** 首页的一行：助手或群。 */
 export type ConversationEntry =
   | { kind: "assistant"; id: string; a: AssistantRowData; pinned: boolean; hidden: boolean; order?: number; listOrder?: number; at?: string; since: string }

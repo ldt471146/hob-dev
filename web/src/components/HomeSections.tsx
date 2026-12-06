@@ -6,12 +6,12 @@ import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
 import type { AssistantSummary, AssistantTopicSummary, GroupSummary, Job } from "../../../shared/types.ts";
 import { plainText } from "../../../shared/plain-text.ts";
-import { homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry, type HomeOrder } from "../home.ts";
+import { homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry, type FoldableSection, type HomeOrder } from "../home.ts";
 import { assistantStatus } from "../sidebar-data.ts";
 import { Icon } from "../icons.tsx";
 import { AssistantAvatar, type AvatarMark } from "../sprites.tsx";
 import { rowId, useRows } from "../motion.ts";
-import { assistantSessionKey, closePanelPages, getState, openAssistant, openAssistantTopic, openJob, openJobs, openRoutine, select, selectGroup, setHomeFilter, setHomeOrder, shallow, useAppSelect, type State } from "../store.ts";
+import { assistantSessionKey, closePanelPages, getState, openAssistant, openAssistantTopic, openJob, openJobs, openRoutine, select, selectGroup, setHomeFilter, setHomeFolded, setHomeOrder, shallow, useAppSelect, type State } from "../store.ts";
 import { cronText, fmtElapsed, fmtList } from "../util.ts";
 import { useAssistantMenu } from "./AssistantMenu.tsx";
 import { useRowToPin, type PinDragTarget } from "./PinDrag.ts";
@@ -32,7 +32,7 @@ const pickStatus = (s: State): StatusSource => ({
 const pickJobs = (s: State) => ({ jobs: s.jobs });
 
 /** 首页那一份：分组要的数据。桌面上才关心当前选中谁（高亮用），手机上不带，切页就不重画。 */
-type HomeSlice = Pick<State, "assistants" | "assistantTopics" | "groups" | "groupPrefs" | "jobs" | "approvals" | "delegations" | "routines" | "query" | "tick" | "homeFilter" | "homeOrder" | "sel" | "gsel" | "locale">;
+type HomeSlice = Pick<State, "assistants" | "assistantTopics" | "groups" | "groupPrefs" | "jobs" | "approvals" | "delegations" | "routines" | "query" | "tick" | "homeFilter" | "homeOrder" | "homeFolded" | "sel" | "gsel" | "locale">;
 const homeSlice = (s: State, marks: boolean): HomeSlice => ({
   assistants: s.assistants,
   assistantTopics: s.assistantTopics,
@@ -47,6 +47,7 @@ const homeSlice = (s: State, marks: boolean): HomeSlice => ({
   locale: s.locale,
   homeFilter: s.homeFilter,
   homeOrder: s.homeOrder,
+  homeFolded: s.homeFolded,
   sel: marks ? s.sel : null,
   gsel: marks ? s.gsel : null,
 });
@@ -293,14 +294,30 @@ function ConversationRows({ rows, size, assistantId, groupId, reorder, allowPin 
   </div>)}</>;
 }
 
-function Section({ title, more, children }: { title: string; more?: ReactNode; children: ReactNode }) {
+/** 一节可以点标题收起：折叠时标题右边显示条数，收起/展开用 .expand 的高度过渡。 */
+function Section({ title, more, fold, children }: { title: string; more?: ReactNode; fold?: { open: boolean; count: number; onToggle: () => void }; children: ReactNode }) {
   return (
     <>
       <div className="gt">
-        <span>{title}</span>
+        {fold ? (
+          <button
+            className="gt-fold"
+            aria-expanded={fold.open}
+            title={fold.open ? t("收起这一节") : t("展开这一节")}
+            onClick={fold.onToggle}
+          >
+            <span>{title}</span>
+            {fold.open ? null : <span className="gt-count">{fold.count}</span>}
+            <Icon name="down" size={13} className={`gt-arrow${fold.open ? "" : " folded"}`} />
+          </button>
+        ) : <span>{title}</span>}
         {more}
       </div>
-      {children}
+      {fold ? (
+        <div className={`expand${fold.open ? " open" : ""}`} inert={!fold.open}>
+          <div>{children}</div>
+        </div>
+      ) : children}
     </>
   );
 }
@@ -356,6 +373,15 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
   // 顺序控件只挂在能看见的第一节：有助手就先挂在助手，没有助手就挂到群聊
   const assistantsShown = (filter === "all" || filter === "assistants") && Boolean(g.rows.length || g.hidden.length);
   const orderBar = <OrderBar order={order} editing={editing} onEdit={setEditing} />;
+  // 折叠只认本机记下的那份（筛选到这一档时 store 已经把它展开了）；搜索时展开，不然命中的行看不见
+  const remembered = s.homeFolded ?? {};
+  const foldOf = (section: FoldableSection, count: number) => g.searching ? undefined : {
+    open: !remembered[section],
+    count,
+    onToggle: () => setHomeFolded(section, !remembered[section]),
+  };
+  // 助手一节收起时不再挂「最近活跃 / 编辑」：行都不在，那几个控件没东西可作用
+  const assistantsFolded = !g.searching && Boolean(remembered.assistants);
 
   return (
     <>
@@ -370,7 +396,8 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
       {(filter === "all" || filter === "assistants") && (g.rows.length || g.hidden.length) ? (
         <Section
           title={t("助手")}
-          more={orderBar}
+          more={assistantsFolded ? undefined : orderBar}
+          fold={foldOf("assistants", g.rows.length + g.hidden.length)}
         >
           <ConversationRows rows={g.rows} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin />
           {g.hidden.length && !g.searching ? (
@@ -401,6 +428,7 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
         <Section
           title={t("任务")}
           more={<button className="more" onClick={() => openJobs()}>{t("全部")}</button>}
+          fold={foldOf("jobs", g.tasks.length)}
         >
           {g.tasks.map((job) => {
             const live = job.status === "running" || job.status === "queued" || job.status === "waiting";

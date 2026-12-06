@@ -88,6 +88,7 @@ import { mergeStep, mergeSteps } from "./steps.ts";
 import { applyPalette, flashThemeSwitch, readStoredPalette, storePalette, type Palette } from "./palette.ts";
 import { isNarrow, resolveTheme, updateManifest, updateStatusColor } from "./theme.ts";
 import { popPage, pushPage, removeMissingLivePages, replacePage, selectPanelStack, type PanelPage } from "./panel-stack.ts";
+import { FOLDABLE_SECTIONS, foldedForFilter, type FoldableSection, type HomeFolded } from "./home.ts";
 export type { FilePreviewState, PanelPage } from "./panel-stack.ts";
 
 export type Theme = "system" | "light" | "dark";
@@ -221,6 +222,8 @@ export interface State {
   query: string;
   homeFilter: "all" | "assistants" | "groups" | "jobs" | "routines";
   homeOrder: "recent" | "custom";
+  /** 首页哪几节收起了（点标题折叠，记在本机）。 */
+  homeFolded: HomeFolded;
   homeAttachments: Attachment[];
   awayDismissedAt: string;
   sharedInbox: SharedInboxPayload | null;
@@ -268,6 +271,7 @@ const THEME_KEY = "hob.theme";
 const LOCALE_KEY = "hob.locale";
 const HOME_FILTER_KEY = "hob.home.filter";
 const HOME_ORDER_KEY = "hob.home.order";
+const HOME_FOLDED_KEY = "hob.home.folded";
 const UPDATE_MUTED_KEY = "hob.update.muted";
 const COMPOSER_MODEL_KEY = "hob.composer.model";
 const UI_KEY = "hob.ui";
@@ -404,6 +408,21 @@ function storedHomeFilter(): "all" | "assistants" | "groups" | "jobs" | "routine
 
 function storedHomeOrder(): "recent" | "custom" {
   return localStorage.getItem(HOME_ORDER_KEY) === "custom" ? "custom" : "recent";
+}
+
+/** 记住的折叠状态；筛选停在「助手」「任务」档时那一节要展开，所以这里顺手按当前筛选过一遍。 */
+function storedHomeFolded(): HomeFolded {
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(HOME_FOLDED_KEY) ?? "null");
+  } catch {
+    raw = null;
+  }
+  const folded: HomeFolded = {};
+  if (raw && typeof raw === "object") {
+    for (const section of FOLDABLE_SECTIONS) if ((raw as Record<string, unknown>)[section] === true) folded[section] = true;
+  }
+  return foldedForFilter(folded, storedHomeFilter());
 }
 
 function storedTheme(): Theme | null {
@@ -554,6 +573,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     query: "",
     homeFilter: storedHomeFilter(),
     homeOrder: storedHomeOrder(),
+    homeFolded: storedHomeFolded(),
     homeAttachments: [],
     awayDismissedAt: loadAwayDismissedAt(),
     sharedInbox: null,
@@ -4482,7 +4502,17 @@ export function setQuery(query: string) {
 
 export function setHomeFilter(homeFilter: State["homeFilter"]) {
   localStorage.setItem(HOME_FILTER_KEY, homeFilter);
-  set({ homeFilter });
+  // 切到「助手」「任务」档时那一节展开，不然整档看不见；存下的折叠状态不动，回到「全部」还是原来的样子
+  set({ homeFilter, homeFolded: foldedForFilter(getState().homeFolded, homeFilter) });
+}
+
+/** 点分组标题收起/展开一节：只记按下去的那一下，筛选那档的展开由 foldedForFilter 管。 */
+export function setHomeFolded(section: FoldableSection, folded: boolean) {
+  const homeFolded = { ...getState().homeFolded };
+  if (folded) homeFolded[section] = true;
+  else delete homeFolded[section];
+  localStorage.setItem(HOME_FOLDED_KEY, JSON.stringify(homeFolded));
+  set({ homeFolded });
 }
 
 export function setHomeOrder(homeOrder: State["homeOrder"]) {

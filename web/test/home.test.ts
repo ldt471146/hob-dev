@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, AssistantSummary, AssistantTopicSummary, GroupSummary, Job, Routine } from "../../shared/types.ts";
-import { conversations, homeGroups, pinList, RECENT } from "../src/home.ts";
+import { conversations, foldedForFilter, homeGroups, pinList, RECENT } from "../src/home.ts";
 
 const NOW = Date.UTC(2026, 10, 2, 12, 0, 0);
 /** n 分钟前（ISO，和接口给的一致用 Z）。 */
@@ -543,5 +543,33 @@ describe("群和助手", () => {
     );
     expect(attentionResult.attention.map((row) => row.id)).toEqual(["planner"]);
     expect(attentionResult.rows.map((row) => row.id)).toEqual(["solo"]);
+  });
+});
+
+describe("折叠分组", () => {
+  it("没记过时两节都展开（手机也一样）", () => {
+    expect(foldedForFilter({}, "all")).toEqual({});
+    expect(foldedForFilter({}, "assistants")).toEqual({});
+    expect(foldedForFilter({}, "jobs")).toEqual({});
+  });
+
+  it("记下的折叠状态在「全部」里照用", () => {
+    const folded = { assistants: true, jobs: true };
+    expect(foldedForFilter(folded, "all")).toEqual({ assistants: true, jobs: true });
+    expect(foldedForFilter({ assistants: true }, "all")).toEqual({ assistants: true });
+  });
+
+  it("筛选停在「助手」「任务」档时，那一节展开，另一节照记", () => {
+    expect(foldedForFilter({ assistants: true, jobs: true }, "assistants")).toEqual({ assistants: false, jobs: true });
+    expect(foldedForFilter({ assistants: true, jobs: true }, "jobs")).toEqual({ assistants: true, jobs: false });
+    // 群聊、定时任务两档不碰折叠状态
+    expect(foldedForFilter({ assistants: true, jobs: true }, "groups")).toEqual({ assistants: true, jobs: true });
+    expect(foldedForFilter({ assistants: true, jobs: true }, "routines")).toEqual({ assistants: true, jobs: true });
+  });
+
+  it("不改动传进来的那份", () => {
+    const folded = { jobs: true };
+    foldedForFilter(folded, "jobs");
+    expect(folded).toEqual({ jobs: true });
   });
 });

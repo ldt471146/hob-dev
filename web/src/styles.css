@@ -1045,6 +1045,32 @@ svg.i {
   color: var(--text3);
   padding: 14px 8px 6px;
 }
+/* 分组标题可以点：收起/展开整节。折叠时标题右边显示条数，箭头转成朝右。 */
+.gt-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border-radius: 7px;
+}
+.gt-fold .gt-count {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.gt-arrow {
+  flex: none;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+.gt-arrow.folded {
+  transform: rotate(-90deg);
+}
+@media (hover: hover) {
+  .gt-fold:hover,
+  .gt-fold:hover .gt-arrow {
+    color: var(--text2);
+  }
+}
 .home-filters {
   display: flex;
   gap: 4px;
@@ -5508,7 +5534,7 @@ button:not(:disabled):active {
   transition-timing-function: var(--ease-out);
 }
 /* 宽列表行按压缩放更克制，避免整行抖动感 */
-:is(.home-row, .navrow, .setitem, .sidebar-info > button, .sidebar-row, .gm-row, .gm-open, .rt, .run, .opt, .disclosure-row, .todobar, .history-row, .amenu button, .tzlist button, .plus-menu button, .mention-pop .mp-row, .hc-option-row, .jd-think > button, .plugin-list-row, .plugin-model):not(:disabled):active {
+:is(.home-row, .navrow, .setitem, .sidebar-info > button, .sidebar-row, .gm-row, .gm-open, .rt, .run, .opt, .disclosure-row, .todobar, .history-row, .amenu button, .tzlist button, .plus-menu button, .mention-pop .mp-row, .hc-option-row, .jd-think > button, .plugin-list-row, .plugin-model, .gt-fold):not(:disabled):active {
   transform: scale(0.988);
 }
 .upd:not(:disabled):active { transform: translateX(-50%) scale(0.97); }
