@@ -18,7 +18,7 @@ export const DIFF_TIMEOUT_MS = 10_000;
 export const DIFF_MAX_FILES = 3000;
 
 // 不给外部 diff 工具、不做二进制文本转换、不因 submodule 脏了而报改动；-M 开重命名识别
-const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-M"];
+export const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-M"];
 
 export type JobDiffCode = "JOB_NO_WORKTREE" | "JOB_DIFF_BAD_PATH" | "JOB_DIFF_NO_FILE" | "JOB_DIFF_TIMEOUT" | "JOB_DIFF_FAILED";
 
@@ -95,11 +95,11 @@ export function diffPath(root: string, requested: string): string {
   return path;
 }
 
-interface NameStatusEntry { status: JobDiffStatus; path: string; oldPath?: string }
+export interface NameStatusEntry { status: JobDiffStatus; path: string; oldPath?: string }
 interface NumstatEntry { additions: number; deletions: number; binary: boolean }
 
 /** `git diff --name-status -z`：`M\0path\0`、`R100\0old\0new\0`、`A\0path\0`、`D\0path\0`。 */
-function parseNameStatus(output: string): NameStatusEntry[] {
+export function parseNameStatus(output: string): NameStatusEntry[] {
   const tokens = output.split("\0");
   const entries: NameStatusEntry[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
@@ -153,7 +153,7 @@ function parseNumstat(output: string): Map<string, NumstatEntry> {
  * 在临时索引里做 diff：read-tree 到基线，再把没 git add 的新文件标成「待添加」。
  * 这样新文件也进 diff，而任务工作树的真实索引一个字节都不动；用完删掉临时索引。
  */
-async function withDiffIndex<T>(tree: JobWorktree, base: string, run: (config: Record<string, string>, env: Record<string, string>) => Promise<T>): Promise<T> {
+export async function withDiffIndex<T>(tree: JobWorktree, base: string, run: (config: Record<string, string>, env: Record<string, string>) => Promise<T>): Promise<T> {
   const config = await filterOverrides(tree.path);
   const dir = mkdtempSync(join(tmpdir(), "hob-diff-"));
   const env = { GIT_INDEX_FILE: join(dir, "index") };

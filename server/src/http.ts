@@ -91,6 +91,7 @@ import { mountAssistantContextRoutes } from "./router-context.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
 import { mountStatsRoutes } from "./router-stats.ts";
 import { mountJobDiffRoutes } from "./router-job-diff.ts";
+import { mountJobRevertRoutes } from "./router-job-revert.ts";
 import { mountPushRoutes } from "./router-push.ts";
 import { mountAssistantPersonaRoutes } from "./router-persona.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
@@ -1454,6 +1455,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 任务变更视图：文件清单 / 单文件 patch / 整份 patch（见 router-job-diff.ts）
   mountJobDiffRoutes(app, runtime);
+
+  // 撤销任务改动：预览 / 执行（见 router-job-revert.ts）
+  mountJobRevertRoutes(app, runtime);
 
   // 人格与工作笔记：看 / 改人格、工作笔记与历史版本、回滚（见 router-persona.ts）
   mountAssistantPersonaRoutes(app, runtime);
