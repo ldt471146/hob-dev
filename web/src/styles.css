@@ -75,6 +75,27 @@
 .ctx-check { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text); cursor: pointer; }
 .ctx-check > span { flex: 1; min-width: 0; }
 .ctx-check input[type="checkbox"]:not(.tog) { width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
+/* 群会话的上下文：每个成员一行（头像、名字、整理 / 清空），下面是用量条和两行小字，底部一行群时间线。 */
+.gctx { container-type: inline-size; padding: 12px 0 6px; gap: 0; }
+.gctx .ctx-head { padding: 0 var(--sidebar-inset) 6px; }
+.gctx-row { display: flex; flex-direction: column; gap: 5px; padding: 9px var(--sidebar-inset); }
+.gctx-row + .gctx-row, .gctx-more, .gctx-timeline { border-top: 1px solid var(--line); }
+.gctx-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gctx-avatar { flex: none; display: inline-flex; }
+.gctx-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--text); }
+.gctx-acts { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.gctx-btn { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; }
+.gctx-btn .i { flex: none; }
+.gctx-line { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.gctx-more { display: block; width: 100%; padding: 8px var(--sidebar-inset); text-align: left; font-size: 12px; color: var(--text2); }
+@media (hover: hover) { .gctx-more:hover { color: var(--text); background: var(--hover); } }
+.gctx-timeline { padding: 7px var(--sidebar-inset) 0; font-size: 11.5px; color: var(--text3); line-height: 1.45; }
+.gctx-state { padding: 0 var(--sidebar-inset) 8px; }
+/* 右栏很窄（小屏手机）时按钮只留图标，名字和用量才排得下 */
+@container (max-width: 232px) {
+  .gctx-label { display: none; }
+  .gctx-btn { padding: 3px 6px; }
+}
 .sidebar-card { padding: 12px var(--sidebar-inset); overflow: visible; }
 .group-member-models-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 12px var(--sidebar-inset) 0; color: var(--text2); font-size: 12px; }
 .group-member-models-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

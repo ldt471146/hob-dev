@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { usageLevel } from "./ContextUsage.tsx";
+import { usageLevel } from "../context-text.ts";
 
 describe("上下文用量的档位", () => {
   it("70% 起提醒，85% 起告警，不知道窗口时不提醒", () => {
