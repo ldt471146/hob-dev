@@ -8,3 +8,9 @@ docs
 *.tgz
 .env
 electron
+# 运行时数据目录（部署机上可能在仓库根，绝不能进镜像）
+.hob
+# 云桌面和部署样例各有自己的构建上下文
+desktop
+deploy
+.github

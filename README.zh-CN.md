@@ -117,6 +117,19 @@ HOB_PASSWORD='设一个密码' npm start
 
 打开 <http://127.0.0.1:30148> 即可。`HOB_PASSWORD` 仅首次启动时需要，之后以哈希形式保存在数据目录（默认 `~/.hob`）中。
 
+### 用 Docker 部署（一条命令）
+
+不装 Node、不拉仓库，直接用发布好的镜像起：
+
+```bash
+mkdir hob && cd hob
+curl -fsSLO https://raw.githubusercontent.com/ldt471146/hob-dev/feature/avatar-upload/compose.yaml
+echo 'HOB_PASSWORD=设一个密码' > .env
+docker compose pull && docker compose up -d
+```
+
+打开 <http://127.0.0.1:30148>。更新也是 `docker compose pull && docker compose up -d`，数据都在 `hob-data` 卷里。备份、挂项目目录、改密码、发版流程见 [DEPLOY-DOCKER.md](DEPLOY-DOCKER.md)。
+
 ### 桌面端（macOS & Windows）
 
 ```bash

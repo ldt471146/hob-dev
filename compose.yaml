@@ -1,42 +1,48 @@
-# docker compose up -d 拉取发布的镜像（加 --build 则用本目录源码构建），然后打开 http://127.0.0.1:30148
-# 首次启动前在同目录 .env 里写 HOB_PASSWORD=...；密码会以哈希存进数据卷，之后不再需要这个变量。
+# Hob 单服务部署：一条命令起，一条命令更新。
+#
+#   docker compose pull && docker compose up -d     # 拉最新镜像并（重）启
+#   docker compose logs -f                          # 看日志
+#   docker compose down                             # 停（数据卷保留，删卷才删数据）
+#
+# 起来后打开 http://<这台机器的地址>:30148 。
+#
+# 这份文件原来自上游 Hob（FFatTiger/hob，2026-11-07 的 1.5.0 版），我们把它改成了单服务部署：
+# 镜像指向本仓库自己发布的 ghcr.io/ldt471146/hob-dev，去掉了上游的云桌面（desktop）服务。
+# 要用云桌面，单独起 desktop/compose.yaml，再把 HOB_DESKTOP_URL 指过去。
+#
+# 首次启动怎么设密码：在同一个目录的 .env 里写一行
+#   HOB_PASSWORD=你的密码
+# 第一次启动会把它转成哈希存进数据卷（/data/system/config.json），之后这行可以删掉。
+# 没有 .env 也没设密码时容器会直接退出并报「没有设置密码」。
 services:
   hob:
-    image: ghcr.io/ffattiger/hob:latest
+    image: ghcr.io/ldt471146/hob-dev:latest
+    # 固定容器名，方便 docker logs hob / 备份时 --volumes-from hob
+    container_name: hob
+    # 想用本目录源码构建而不是拉镜像：docker compose up -d --build
     build: .
     restart: unless-stopped
     environment:
+      HOB_HOME: /data
+      HOB_HOST: 0.0.0.0
+      HOB_PORT: "30148"
+      # 首次启动的密码，见上面注释；设过一次就存成哈希进数据卷
       HOB_PASSWORD: ${HOB_PASSWORD:-}
-      HOB_DESKTOP_URL: http://desktop:6080
-      HOB_DESKTOP_TOKEN_FILE: /shared/desktop-token
       TZ: ${TZ:-UTC}
     ports:
-      # 只监听本机，前面接带 HTTPS 的反向代理；要局域网直连改成 "30148:30148"
-      - "127.0.0.1:30148:30148"
+      # 左边是宿主机端口，想换端口改这里（比如 "8080:30148"）；
+      # 只想本机访问（前面接 HTTPS 反代）就写成 "127.0.0.1:30148:30148"
+      - "30148:30148"
     volumes:
+      # 全部数据（助手、会话、任务、插件、设置、统计）都在这个卷里，换镜像、更新都不会动它
       - hob-data:/data
-      - hob-shared:/shared:ro
-      # 让任务改宿主机上的项目：挂进来，任务里用这个路径当工作目录
-      # - ./workspace:/workspace
+      # 怎么把项目目录挂进来：左边写宿主机路径，右边写容器里的路径，任务里就用容器内的路径当工作目录
+      #   - /你的项目:/shared/xxx
+      # 例：
+      #   - /home/me/code/my-site:/shared/my-site
+      #   - /data/projects:/shared/projects
+    # 健康检查沿用镜像里的 HEALTHCHECK（curl http://127.0.0.1:30148/），这里不用重复写
     stop_grace_period: 15s
-
-  desktop:
-    profiles: [desktop]
-    image: ghcr.io/ffattiger/hob-desktop:latest
-    build: ./desktop
-    restart: unless-stopped
-    shm_size: 1gb
-    environment:
-      DESKTOP_TOKEN_EXPORT: /shared/desktop-token
-      # 时区和桌面语言要和出口网络一致：网站会对照 IP 所在地、时区和语言，对不上更容易被风控拦。
-      # TZ 是 IANA 名（默认 UTC），DESKTOP_LANG 是 BCP 47 标签（默认 zh-CN）。分辨率另用 DESKTOP_RESOLUTION（默认 1280x800）。
-      TZ: ${TZ:-UTC}
-      DESKTOP_LANG: ${DESKTOP_LANG:-zh-CN}
-    volumes:
-      - hob-desktop-data:/data
-      - hob-shared:/shared
 
 volumes:
   hob-data:
-  hob-desktop-data:
-  hob-shared:

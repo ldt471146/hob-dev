@@ -1,4 +1,6 @@
-# 发版打 tag（v*）时构建 amd64 + arm64 镜像推到 ghcr.io/<owner>/hob，标签为版本号和 latest；也可以手动触发。
+# 发版打 tag（v*）时构建 amd64 + arm64 镜像推到 ghcr.io/<owner>/hob-dev（本仓库 fork 的镜像名），
+# 标签为 package.json 的版本号和 latest；也可以手动触发。
+# compose.yaml 里拉的就是 ghcr.io/<owner>/hob-dev:latest，改这里记得同步。
 name: docker
 
 on:
@@ -16,7 +18,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - image: hob
+          - image: hob-dev
             context: .
           - image: hob-desktop
             context: desktop

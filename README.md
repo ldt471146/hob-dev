@@ -117,6 +117,19 @@ HOB_PASSWORD='choose-a-password' npm start
 
 Open <http://127.0.0.1:30148>. `HOB_PASSWORD` is only needed on the first run; it is stored hashed in `HOB_HOME` (`~/.hob` by default).
 
+### Run with Docker (One Command)
+
+No Node install and no clone — run the published image:
+
+```bash
+mkdir hob && cd hob
+curl -fsSLO https://raw.githubusercontent.com/ldt471146/hob-dev/feature/avatar-upload/compose.yaml
+echo 'HOB_PASSWORD=choose-a-password' > .env
+docker compose pull && docker compose up -d
+```
+
+Open <http://127.0.0.1:30148>. Update with the same `docker compose pull && docker compose up -d`; all data lives in the `hob-data` volume. Backup, mounting project folders, password reset and the release flow are in [DEPLOY-DOCKER.md](DEPLOY-DOCKER.md).
+
 ### Desktop App (macOS & Windows)
 
 ```bash
