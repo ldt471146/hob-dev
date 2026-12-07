@@ -2425,12 +2425,14 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     // 代码/纯文本按扩展名只有 octet-stream，不带 charset 会被浏览器当 latin1 解码，中文变乱码
     const mime = info.text && !info.mime.includes("charset") ? `${info.mime}; charset=utf-8` : info.mime;
     const headers: Record<string, string> = { ...nosniff, "content-type": mime };
+    // 所有类型都带 content-disposition：不带的话浏览器按 URL 末段存成「file」、丢了扩展名，手机端尤其明显
+    const asciiName = info.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    const inline = scriptable && c.req.query("inline") === "1";
+    headers["content-disposition"] = `${inline ? "inline" : "attachment"}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(info.name)}`;
     if (scriptable) {
       headers["content-security-policy"] = info.kind === "html"
         ? info.page && c.req.query("inline") === "1" ? "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox" : "sandbox allow-scripts"
         : "sandbox";
-      const name = encodeURIComponent(info.name);
-      headers["content-disposition"] = `${c.req.query("inline") === "1" ? "inline" : "attachment"}; filename*=UTF-8''${name}`;
     }
     // 对话里的图片只要缩略图（?thumb=1）；缩不了 / 不值得缩就给原图
     if (c.req.query("thumb") === "1" && info.kind === "image") {

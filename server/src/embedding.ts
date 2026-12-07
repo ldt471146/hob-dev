@@ -34,10 +34,20 @@ export async function embed(config: EmbeddingSettings, key: string, input: strin
   const vectors: number[][] = [];
   for (let start = 0; start < input.length; start += 8) {
     const batch = input.slice(start, start + 8);
-    const response = await fetchImpl(`${config.baseUrl}/embeddings`, {
-      method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: config.model, input: batch }), signal: AbortSignal.timeout(60_000),
-    });
+    // 免费/低价向量接口常按分钟限流（429），失败一次就整条文档报废代价太大：退避重试几次再报错
+    let response: Response | undefined;
+    for (let attempt = 0; attempt <= 6; attempt += 1) {
+      response = await fetchImpl(`${config.baseUrl}/embeddings`, {
+        method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ model: config.model, input: batch }), signal: AbortSignal.timeout(60_000),
+      });
+      if ((response.status === 429 || response.status >= 500) && attempt < 6) {
+        await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+        continue;
+      }
+      break;
+    }
+    if (!response) throw new Error("向量接口没有响应。");
     if (!response.ok) throw new Error(`向量接口返回 ${response.status}：${(await response.text()).slice(0, 1000)}`);
     const result = await response.json() as { data?: { index: number; embedding: unknown }[] };
     if (!Array.isArray(result.data) || result.data.length !== batch.length) throw new Error("向量接口返回的数量不正确。");
