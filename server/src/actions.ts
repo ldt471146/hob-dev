@@ -19,6 +19,7 @@ import { CWD_IMMUTABLE, PRIMARY_CWD_FORBIDDEN, isWorkspaceCwdChanged, normalizeW
 import { setTopicRule } from "./topic-config.ts";
 import { repairArchivedWorktree } from "./worktree.ts";
 import { avatarRevisionOf } from "../../shared/assistant-avatar.ts";
+import { personaChange } from "../../shared/persona.ts";
 
 export interface ActionResult {
   status: number;
@@ -763,9 +764,10 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     ...(typeof body.duty === "string" ? { duty: clampDuty(body.duty) } : {}),
     ...(typeof body.dutyLong === "string" ? { dutyLong: body.dutyLong } : {}),
     ...(typeof body.instructions === "string" ? { instructions: body.instructions.trim() || undefined } : {}),
-    // persona 是权威字段：显式给了就用它；只给了旧字段 instructions 的（旧界面），把它同步过来
+    // persona 是权威字段：显式给了就用它；只给了旧字段 instructions 的（旧界面），把它同步过来。
+    // 清空人格时 instructions 一起清掉（personaChange），不然读的时候会回落到旧说明
     ...(typeof body.persona === "string"
-      ? { persona: body.persona.trim() || undefined }
+      ? personaChange(body.persona)
       : typeof body.instructions === "string" ? { persona: body.instructions.trim() || undefined } : {}),
     ...(typeof body.sprite === "string" ? { sprite: body.sprite } : {}),
     ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}),

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WORKING_NOTES_MAX_CHARS } from "../../shared/persona.ts";
+import { WORKING_NOTES_MAX_CHARS, personaChange, personaOf } from "../../shared/persona.ts";
 import { buildRouterTools } from "../src/router-tools.ts";
 import { buildSystemPrompt, buildWorkerPrompt } from "../src/prompt.ts";
 import { createRuntime } from "../src/runtime.ts";
@@ -367,5 +367,62 @@ describe("提示词：人格一段、工作笔记一段", () => {
       expect(entry.source).toEqual({ kind: "chat" });
       expect(entry.reason).toBe("对话里改的");
     } finally { hob.close(); }
+  });
+});
+
+describe("人格：清空之后不能被旧 instructions 顶回来", () => {
+  it("老助手清空人格：接口返回空、档案里两个字段都清掉、重启迁移也不写回", async () => {
+    const hob = makeHob({}, { memory: "off" });
+    try {
+      // 老档案：只有 instructions，persona 由启动迁移补上（模拟生产里的老助手）
+      addAssistant(hob, "legacy", { instructions: "说话简短，先给结论。" });
+      hob.runtime.store.migrateAssistantPersonas();
+      expect(hob.runtime.store.assistant("legacy")).toMatchObject({ persona: "说话简短，先给结论。", instructions: "说话简短，先给结论。" });
+
+      const api = await signedIn(hob.runtime, hob.home);
+      const cleared = await api.patch("/api/assistants/legacy/persona", { persona: "" }, HEADER);
+      expect(cleared.status).toBe(200);
+      expect(await cleared.json()).toMatchObject({ persona: "" });
+      // instructions 一起清掉：不然 personaOf 会回落到它，启动迁移还会把它写回 persona
+      expect(hob.runtime.store.assistant("legacy")?.persona).toBeUndefined();
+      expect(hob.runtime.store.assistant("legacy")?.instructions).toBeUndefined();
+      expect((await api.get("/api/assistants/legacy/persona")).status).toBe(200);
+      const onDisk = JSON.parse(readFileSync(join(hob.home, "assistants", "legacy", "profile.json"), "utf8")) as Assistant;
+      expect(onDisk.persona).toBeUndefined();
+      expect(onDisk.instructions).toBeUndefined();
+
+      // 重启（跑迁移）：仍然是空，提示词里也没有这段人格
+      hob.runtime.router.disposeAll();
+      const restarted = createRuntime({ home: hob.home, config: hob.runtime.config, pi: hob.runtime.pi });
+      try {
+        restarted.store.migrateAssistantPersonas();
+        expect(restarted.store.assistant("legacy")?.persona).toBeUndefined();
+        expect(restarted.store.assistant("legacy")?.instructions).toBeUndefined();
+        expect(personaOf(restarted.store.assistant("legacy"))).toBe("");
+        expect(buildSystemPrompt(restarted.store, "legacy", promptSettings)).not.toContain("说话简短，先给结论。");
+      } finally {
+        restarted.router.disposeAll();
+      }
+    } finally { hob.close(); }
+  });
+
+  it("通用 PATCH /api/assistants/:id 传 persona 空串，也把 instructions 一起清掉", async () => {
+    const hob = makeHob({}, { memory: "off" });
+    try {
+      addAssistant(hob, "legacy", { persona: "旧的说明", instructions: "旧的说明" });
+      const api = await signedIn(hob.runtime, hob.home);
+      const cleared = await api.patch("/api/assistants/legacy", { persona: "  " });
+      expect(cleared.status).toBe(200);
+      expect(hob.runtime.store.assistant("legacy")?.persona).toBeUndefined();
+      expect(hob.runtime.store.assistant("legacy")?.instructions).toBeUndefined();
+      hob.runtime.store.migrateAssistantPersonas();
+      expect(personaOf(hob.runtime.store.assistant("legacy"))).toBe("");
+    } finally { hob.close(); }
+  });
+
+  it("写新人格时不动旧 instructions（老导出还读它），清空只清这两个字段", () => {
+    expect(personaChange("  新人格  ")).toEqual({ persona: "新人格" });
+    expect(personaChange("   ")).toEqual({ persona: undefined, instructions: undefined });
+    expect(personaChange("")).toEqual({ persona: undefined, instructions: undefined });
   });
 });

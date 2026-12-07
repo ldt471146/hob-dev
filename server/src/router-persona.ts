@@ -10,6 +10,7 @@ import {
   WORKING_NOTES_MAX_CHARS,
   WORKING_NOTES_WARN_CHARS,
   checkWorkingNotes,
+  personaChange,
   personaOf,
   type PersonaView,
 } from "../../shared/persona.ts";
@@ -94,10 +95,12 @@ export function mountAssistantPersonaRoutes(app: Hono, runtime: HobRuntime): voi
       }
     }
     if (typeof body.persona === "string") {
-      const persona = body.persona.trim();
       const latest = store.assistant(assistant.id);
       if (!latest) return fail(c, 404, "PERSONA_NOT_FOUND", t("助手不存在"));
-      if (latest.persona !== (persona || undefined)) store.saveAssistant({ ...latest, persona: persona || undefined });
+      // 清空时 instructions 一起清掉，不然读的时候会回落到旧说明，重启迁移还会再写回 persona
+      const change = personaChange(body.persona);
+      const nextInstructions = "instructions" in change ? change.instructions : latest.instructions;
+      if (latest.persona !== change.persona || latest.instructions !== nextInstructions) store.saveAssistant({ ...latest, ...change });
     }
     bus.emit({ type: "profile", assistantId: assistant.id });
     const latest = store.assistant(assistant.id);

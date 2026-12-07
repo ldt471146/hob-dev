@@ -62,11 +62,25 @@ export function countNotesChars(text: string): number {
 /**
  * 这个人格是什么：persona 是权威字段；旧档案只有 instructions，
  * 迁移之前（或者从旧包导入的助手）读的时候回落到它，两段不会同时进提示词。
+ * 回落只对「从没迁移过」的助手有意义：用户清空人格时 instructions 会一起清掉
+ * （见 personaChange），所以清空过的助手这里拿到的就是空。
  */
 export function personaOf(assistant: Pick<Assistant, "persona" | "instructions"> | undefined): string {
   const persona = assistant?.persona?.trim();
   if (persona) return persona;
   return assistant?.instructions?.trim() ?? "";
+}
+
+/**
+ * 用户把人格改成 text 时要写进档案的字段。
+ * 清空时 instructions 一起清掉：personaOf 会在 persona 为空时回落到 instructions，
+ * 只清 persona 的话老助手的人格会被旧 instructions 顶回来，启动迁移还会把它再写回 persona。
+ * 写成非空人格时不动 instructions（老导出还读它，见 store.migrateAssistantPersonas）。
+ */
+export function personaChange(text: string): Pick<Assistant, "persona" | "instructions"> {
+  const persona = text.trim();
+  if (persona) return { persona };
+  return { persona: undefined, instructions: undefined };
 }
 
 /** 超上限时的错误文案：说清现在多少字，要求先合并精简。 */
