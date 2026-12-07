@@ -32,11 +32,11 @@ export async function embed(config: EmbeddingSettings, key: string, input: strin
   if (config.source !== "openai") throw new Error("尚未配置向量模型。");
   if (!key.trim()) throw new Error("尚未填写向量模型 API Key。");
   const vectors: number[][] = [];
-  for (let start = 0; start < input.length; start += 32) {
-    const batch = input.slice(start, start + 32);
+  for (let start = 0; start < input.length; start += 8) {
+    const batch = input.slice(start, start + 8);
     const response = await fetchImpl(`${config.baseUrl}/embeddings`, {
       method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: config.model, input: batch }), signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ model: config.model, input: batch }), signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) throw new Error(`向量接口返回 ${response.status}：${(await response.text()).slice(0, 1000)}`);
     const result = await response.json() as { data?: { index: number; embedding: unknown }[] };
