@@ -73,6 +73,14 @@ export interface GroupContextMember {
   assistantId: string;
   name: string;
   messages: number;
+  /**
+   * 这个成员在本群时间线上的发言条数（按 speaker 统计，含任务卡、任务结果这类不是对话的发言）。
+   * 时间线只用于显示、不进任何人的上下文，所以它和 messages 是两回事：
+   * 只交过任务结果、没在群里说过话的成员，这里是 N、messages 是 0。
+   */
+  timelineMessages: number;
+  /** 这个成员在本群的群会话消息条数（等于 messages，留一个说得更明白的名字给界面用） */
+  chatMessages: number;
   estimatedTokens: number;
   /** 占这个成员对话模型窗口的百分比（0-100，一位小数）；不知道窗口时是 null */
   percent: number | null;

@@ -183,6 +183,26 @@ interface SedimentState {
 /** 推给助手的任务结果最多带这么多字的报告。 */
 const EVENT_SUMMARY_MAX = 3000;
 
+/** 群会话里那条「你交过什么」的记录最多多长（字）。 */
+export const JOB_RESULT_NOTE_MAX = 200;
+
+/**
+ * 群里的任务结果回流时，写进任务所属助手在这个群的会话里的那条精简记录（不超过 200 字）。
+ * 只留「交了哪个任务、结论是什么」：整份结果已经作为事件给了接手它的人，
+ * 这条是让它下次在群里开口时记得自己干过什么。
+ */
+export function jobResultNote(job: Pick<Job, "title">, status: JobStatus, summary?: string, reason?: string): string {
+  const head = `你在本群提交了任务「${job.title}」：`;
+  const statusText = status === "done" ? "已完成" : status === "stuck" ? "受阻" : status === "stopped" ? "已停止" : "失败";
+  const conclusion = (summary ?? "").replace(/\s+/gu, " ").trim() || `${statusText}${reason ? `（${reason}）` : ""}`;
+  const chars = [...conclusion];
+  const room = JOB_RESULT_NOTE_MAX - 1 - [...head].length;
+  if (chars.length <= room) return head + conclusion;
+  // 标题本身就把 200 字占完了：连头带尾一起截，至少不超上限
+  if (room <= 0) return [...(head + conclusion)].slice(0, JOB_RESULT_NOTE_MAX - 1).join("") + "…";
+  return head + chars.slice(0, room).join("") + "…";
+}
+
 /** 结果事件的开头：谁做的这件事，助手说给用户听时照这个写，和任务记录对得上。 */
 export function jobResultHeader(job: Job): string {
   return `「${job.assistantName ?? job.assistantId}」的任务「${job.title}」`;
@@ -1087,6 +1107,17 @@ export class JobManager {
       workDone: true,
       ...(status === "failed" || status === "stuck" ? { urgent: true } : {}),
     };
+
+    // 群里的任务：结果回流到群里时，往它在这个群的会话里留一条精简记录，下次开口时它记得自己交过什么。
+    // 写不进去只记一行日志：任务结果照旧回流，不因为这条记录失败。
+    const groupId = next.groupId;
+    if (groupId && this.store.group(groupId)?.members.includes(job.assistantId)) {
+      const round = next.rounds?.length ?? 0;
+      const note = jobResultNote(next, status, cleanSummary ?? options.lastText, options.reason);
+      void this.runtime.router
+        .rememberJobResult(job.assistantId, groupId, job.id, round, note)
+        .catch((error) => console.error("记进群会话失败：", error));
+    }
 
     if (job.routineId) {
       const routine = this.store.routine(job.routineId);

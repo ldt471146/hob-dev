@@ -15,6 +15,7 @@ export const contextEn = {
   "群时间线 {n} 条消息 · 它只是显示用的，不占模型上下文": { one: "Group timeline: {n} message · shown for display only, it takes no model context", other: "Group timeline: {n} messages · shown for display only, it takes no model context" },
   "还有 {n} 个": "Show {n} more",
   "还没说过话": "No messages yet",
+  "在本群发言 {n} 条（含任务结果），没有对话记录": { one: "{n} message in this group (job results included), but no conversation yet", other: "{n} messages in this group (job results included), but no conversation yet" },
   "群里还没有成员。": "The group has no members yet.",
   "整理": "Compact",
   "清空": "Clear",

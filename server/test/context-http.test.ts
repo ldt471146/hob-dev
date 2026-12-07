@@ -476,7 +476,7 @@ describe("群会话的上下文", () => {
       expect(response.headers.get("cache-control")).toBe("no-store");
       const view = await response.json() as {
         groupId: string;
-        members: { assistantId: string; name: string; messages: number; estimatedTokens: number; percent: number | null; model: { ref: string } | null; compactionCount: number; lastCompactedAt: string | null; busy: boolean; compacting: boolean }[];
+        members: { assistantId: string; name: string; messages: number; timelineMessages: number; chatMessages: number; estimatedTokens: number; percent: number | null; model: { ref: string } | null; compactionCount: number; lastCompactedAt: string | null; busy: boolean; compacting: boolean }[];
         timeline: { messages: number; updatedAt: string | null; sharedContext: boolean };
       };
       expect(view.groupId).toBe(group.id);
@@ -487,12 +487,37 @@ describe("群会话的上下文", () => {
       expect(hobMember.messages).toBeGreaterThanOrEqual(2);
       expect(hobMember).toMatchObject({ compactionCount: 0, lastCompactedAt: null, busy: false, compacting: false, model: { ref: "hob-faux/faux-1" } });
       expect(view.members.slice(1).every((member) => member.messages === 0)).toBe(true);
+      // 说过话的成员：时间线发言和群会话条数各算各的，两个都在
+      expect(hobMember.timelineMessages).toBeGreaterThanOrEqual(1);
+      expect(hobMember.chatMessages).toBe(hobMember.messages);
 
       // 时间线：条数就是群时间线上的条目，明确标着不是共享上下文
       expect(view.timeline.messages).toBe(hob.runtime.store.groupItems(group.id).length);
       expect(view.timeline.messages).toBeGreaterThanOrEqual(2);
       expect(view.timeline.sharedContext).toBe(false);
       expect(Number.isFinite(Date.parse(view.timeline.updatedAt!))).toBe(true);
+    } finally { hob.close(); }
+  });
+
+  it("只在本群交过任务、没说过话的成员：时间线有发言，群会话还是 0", async () => {
+    const { hob, group } = groupSetup();
+    try {
+      const { app, cookie } = await appWithCookie(hob);
+      await groupTalk(hob, group.id, "群里的一句", "群里的回复");
+      // 任务卡 / 任务结果进时间线：发言人是干活的成员，但不进它在这个群的会话
+      hob.runtime.groups.appendItem(group.id, "ops", { kind: "note", icon: "info", text: "在群里交了个任务" });
+      hob.runtime.groups.appendItem(group.id, "ops", { kind: "note", icon: "info", text: "又交了一个" });
+      const view = await (await app.request(`/api/groups/${group.id}/context`, { headers: { cookie } })).json() as {
+        members: { assistantId: string; messages: number; timelineMessages: number; chatMessages: number }[];
+        timeline: { messages: number };
+      };
+      const ops = view.members.find((member) => member.assistantId === "ops")!;
+      expect(ops).toMatchObject({ timelineMessages: 2, chatMessages: 0, messages: 0 });
+      // 时间线总数把这两个也算进去
+      expect(view.timeline.messages).toBe(hob.runtime.store.groupItems(group.id).length);
+      expect(view.timeline.messages).toBeGreaterThanOrEqual(4);
+      const write = view.members.find((member) => member.assistantId === "write")!;
+      expect(write).toMatchObject({ timelineMessages: 0, chatMessages: 0 });
     } finally { hob.close(); }
   });
 

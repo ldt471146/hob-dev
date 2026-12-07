@@ -18,6 +18,8 @@ const member = (patch: Partial<GroupContextMember> = {}): GroupContextMember => 
   assistantId: "a-1",
   name: "阿青",
   messages: 12,
+  timelineMessages: 3,
+  chatMessages: 12,
   estimatedTokens: 12_000,
   percent: 6,
   model: { ref: "m-1", name: "模型", contextWindow: 200_000 },
@@ -63,10 +65,17 @@ describe("群上下文：每个成员一行", () => {
   });
 
   it("还没说过话的成员也有一行，不显示已用多少", () => {
-    const html = row({ messages: 0, estimatedTokens: 0, percent: 0, compactionCount: 0 });
+    const html = row({ messages: 0, chatMessages: 0, timelineMessages: 0, estimatedTokens: 0, percent: 0, compactionCount: 0 });
     expect(html).toContain("还没说过话");
     expect(html).not.toContain("已用");
     expect(html).toContain("整理");
+  });
+
+  it("只在本群交过任务、没有对话记录的成员，写清发言条数而不是「还没说过话」", () => {
+    const html = row({ messages: 0, chatMessages: 0, timelineMessages: 40, estimatedTokens: 0, percent: 0, compactionCount: 0 });
+    expect(html).toContain("在本群发言 40 条（含任务结果），没有对话记录");
+    expect(html).not.toContain("还没说过话");
+    expect(html).not.toContain("已用");
   });
 
   it("整理中按钮禁用并写「正在整理…」", () => {
@@ -84,7 +93,7 @@ describe("群上下文：每个成员一行", () => {
 
   it("英文界面不出现中文", () => {
     setLocale("en");
-    const html = row({ name: "Ada", messages: 0, estimatedTokens: 0, percent: 0, compactionCount: 0 });
+    const html = row({ name: "Ada", messages: 0, chatMessages: 0, timelineMessages: 0, estimatedTokens: 0, percent: 0, compactionCount: 0 });
     expect(html).toContain("No messages yet");
     expect(html).toContain("Compact");
     expect(html).toContain("Clear");

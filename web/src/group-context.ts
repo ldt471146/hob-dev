@@ -25,8 +25,15 @@ export function timelineLine(timeline: GroupContextTimeline): string {
   return t("群时间线 {n} 条消息 · 它只是显示用的，不占模型上下文", { n: timeline.messages });
 }
 
-/** 成员一条消息都没有时那行的说法。 */
-export function emptyMemberNote(): string {
+/**
+ * 成员没有对话记录时那行的说法。
+ * 群里只交过任务结果（时间线上有发言、群会话里一条都没有）的成员，说清楚「有发言但没对话」，
+ * 不要写成「还没说过话」——那是没交过任务也没说过话的人。
+ */
+export function emptyMemberNote(member?: Pick<GroupContextMember, "chatMessages" | "timelineMessages">): string {
+  if (!member) return t("还没说过话");
+  if (member.chatMessages > 0) return "";
+  if (member.timelineMessages > 0) return t("在本群发言 {n} 条（含任务结果），没有对话记录", { n: member.timelineMessages });
   return t("还没说过话");
 }
 
@@ -49,6 +56,7 @@ export function withUsage(member: GroupContextMember, usage: ContextUsage): Grou
   return {
     ...member,
     messages: usage.messages,
+    chatMessages: usage.messages,
     estimatedTokens: usage.estimatedTokens,
     percent: usage.percent,
     model: usage.model,

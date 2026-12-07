@@ -80,7 +80,7 @@ export function GroupContextRow({ member, assistant, compacting, resetting, noti
       >
         <span className="ctx-fill" style={{ width: `${width}%` }} />
       </div>
-      {quiet ? <div className="ctx-note">{emptyMemberNote()}</div> : <>
+      {quiet ? <div className="ctx-note">{emptyMemberNote(member)}</div> : <>
         <div className="gctx-line">{usageLine(member)}</div>
         <div className="ctx-note">{messagesNote(member)}</div>
       </>}

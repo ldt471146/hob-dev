@@ -11,6 +11,7 @@ import { resizeImage, SessionManager as SessionManagerImpl } from "@earendil-wor
 import { t } from "../../shared/i18n.ts";
 import type { CompactContextResult, ContextModelInfo, ContextUsage, GroupContextMember, GroupContextView, ResetContextResult } from "../../shared/context.ts";
 import { compactionStats, ContextError, estimateContext } from "./context-usage.ts";
+import { countTimeline } from "./timeline-count.ts";
 import { readTodos, releaseIdleTodos, todosBusy } from "./todos.ts";
 import { assistantTodosPath, assistantWorkDir, engineDir, systemDir } from "./config.ts";
 import type {
@@ -1653,6 +1654,8 @@ export class RouterManager {
   async groupContext(groupId: string): Promise<GroupContextView> {
     const group = this.store.group(groupId);
     if (!group) throw new ContextError(404, "CONTEXT_GROUP_NOT_FOUND", t("群不存在"));
+    // 时间线只流式扫一遍：拿总条数和每个成员的发言条数（含任务卡、任务结果），不整份读进内存
+    const timeline = await countTimeline(this.store.groupTimelineFile(groupId));
     const members: GroupContextMember[] = [];
     for (const assistantId of group.members) {
       const usage = await this.contextUsage(assistantId, { groupId });
@@ -1660,6 +1663,8 @@ export class RouterManager {
         assistantId,
         name: this.store.assistant(assistantId)?.name ?? assistantId,
         messages: usage.messages,
+        timelineMessages: timeline.bySpeaker.get(assistantId) ?? 0,
+        chatMessages: usage.messages,
         estimatedTokens: usage.estimatedTokens,
         percent: usage.percent,
         model: usage.model,
@@ -1672,7 +1677,7 @@ export class RouterManager {
     return {
       groupId,
       members,
-      timeline: { messages: this.store.groupItems(groupId).length, updatedAt: this.timelineUpdatedAt(groupId), sharedContext: false },
+      timeline: { messages: timeline.items, updatedAt: this.timelineUpdatedAt(groupId), sharedContext: false },
     };
   }
 
@@ -2513,13 +2518,46 @@ export class RouterManager {
   /**
    * 记进助手的会话但不开一轮：正在回复就等这一轮说完再记。
    * 用户在任务卡上直接对任务说的话走这里，之后任务来问、交结果时助手知道用户说过什么。
+   * details 只给自己认（不进模型上下文），用来去重，比如「哪一轮的任务结果已经记过了」。
    */
-  async remember(assistantId: string, text: string, place?: Place): Promise<void> {
+  async remember(assistantId: string, text: string, place?: Place, details?: Record<string, unknown>): Promise<void> {
     const gid = this.groupFor(assistantId, place)?.id;
     const target = gid ? { groupId: gid } : place?.groupId ? undefined : place;
     const state = await this.ensure(assistantId, target);
     await this.waitForCompaction(state);
-    await state.session!.sendCustomMessage({ customType: CONTEXT_TYPE, content: `${nowBlock(this.runtime, assistantId, target)}\n\n[hob-event] ${text}`, display: false }, { triggerTurn: false });
+    await state.session!.sendCustomMessage({ customType: CONTEXT_TYPE, content: `${nowBlock(this.runtime, assistantId, target)}\n\n[hob-event] ${text}`, display: false, ...(details ? { details } : {}) }, { triggerTurn: false });
+  }
+
+  /** 已经记过任务结果的轮次（`<群>/<助手>/<任务>#<轮>`）：同一任务同一轮只写一条。 */
+  private readonly jobNotes = new Set<string>();
+
+  /**
+   * 群里的任务结果回流时，往任务所属助手在这个群的会话里留一条精简记录。
+   * 群时间线上的任务卡不进任何人的上下文，没有这条记录的话，它下次在群里开口时
+   * 完全不记得自己在这个群交过什么。
+   * 同一任务同一轮只写一次：先看内存里的标记（进程内），再扫一遍会话条目里的 details（重启后也不重复写）。
+   * 返回是不是真的写了一条。
+   */
+  async rememberJobResult(assistantId: string, groupId: string, jobId: string, round: number, note: string): Promise<boolean> {
+    // 群没了、成员被移出了：不要落到它的单聊会话里去
+    if (!this.groupFor(assistantId, { groupId })) return false;
+    const key = `${groupId}\u0000${assistantId}\u0000${jobId}\u0000${round}`;
+    if (this.jobNotes.has(key)) return false;
+    const marker = `${jobId}#${round}`;
+    const written = this.sessionEntries(assistantId, { groupId }).some(
+      (entry) => entry.type === "custom_message" && entry.customType === CONTEXT_TYPE && (entry.details as { jobNote?: unknown } | undefined)?.jobNote === marker,
+    );
+    if (written) {
+      this.jobNotes.add(key);
+      return false;
+    }
+    // 会话文件先建空：引擎看到文件在才会马上把这条落盘（否则只存在内存里，重启就没了）
+    const file = this.sessionFile(assistantId, { groupId });
+    mkdirSync(dirname(file), { recursive: true });
+    if (!existsSync(file)) writeFileSync(file, "");
+    await this.remember(assistantId, note, { groupId }, { jobNote: marker });
+    this.jobNotes.add(key);
+    return true;
   }
 
   async deliverMember(
