@@ -714,7 +714,7 @@ export interface JobWaitingPush {
 
 /**
  * 任务卡在「等你回复」：worker 的提问默认只交给助手，助手自己答不上来才会转成卡片。
- * 等了 delayMs 还没动静、这个会话也没刚推过，才补一条带任务深链的通知。
+ * 等了 delayMs 还没有回应、这个会话也没刚推过，才补一条带任务深链的通知。
  */
 export function pushJobWaiting(deps: NotifyDeps, input: JobWaitingPush): void {
   const assistant = deps.store.assistant(input.assistantId);
