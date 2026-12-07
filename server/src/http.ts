@@ -90,6 +90,7 @@ import { mountCommunityRoutes } from "./router-community.ts";
 import { mountAssistantContextRoutes } from "./router-context.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
 import { mountStatsRoutes } from "./router-stats.ts";
+import { mountJobDiffRoutes } from "./router-job-diff.ts";
 import { mountPushRoutes } from "./router-push.ts";
 import { mountAssistantPersonaRoutes } from "./router-persona.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
@@ -1450,6 +1451,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 使用统计：知识库命中 / 读取、技能加载，以及清零重新统计（见 router-stats.ts）
   mountStatsRoutes(app, runtime);
+
+  // 任务变更视图：文件清单 / 单文件 patch / 整份 patch（见 router-job-diff.ts）
+  mountJobDiffRoutes(app, runtime);
 
   // 人格与工作笔记：看 / 改人格、工作笔记与历史版本、回滚（见 router-persona.ts）
   mountAssistantPersonaRoutes(app, runtime);

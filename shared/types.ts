@@ -985,6 +985,8 @@ export interface JobWorktree {
   repoRoot: string;
   branch: string;
   path: string;
+  /** 建工作树时的提交（基线）：改动视图拿它和现在的文件比。老任务没有，按分支分叉点算 */
+  base?: string;
   diffStat?: string;
   changedFiles?: number;
   cleanedUp?: boolean;

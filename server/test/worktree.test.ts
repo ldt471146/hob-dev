@@ -55,7 +55,7 @@ describe("Git job worktrees", () => {
   it("isolates HEAD, counts staged renames and untracked files, and refuses dirty cleanup", async () => {
     writeFileSync(join(repo, "tracked"), "source edits\n");
     const tree = await createJobWorktree(repo, "t-1", checkout);
-    expect(tree).toEqual({ repoRoot: repo, path: checkout, branch: "hob/t-1" });
+    expect(tree).toEqual({ repoRoot: repo, path: checkout, branch: "hob/t-1", base: git(repo, "rev-parse", "HEAD") });
     expect(git(checkout, "branch", "--show-current")).toBe(tree.branch);
     expect(readFileSync(join(checkout, "tracked"), "utf8")).toBe("base\n");
     expect(await inspectJobWorktree(checkout)).toEqual({ changedFiles: 0 });
