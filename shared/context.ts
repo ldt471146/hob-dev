@@ -19,6 +19,8 @@ export interface ContextUsage {
   assistantId: string;
   /** 助手话题（单聊没有这个字段） */
   topicId?: string;
+  /** 群会话（单聊、话题没有这个字段）：这是这个成员在这个群里的那一份会话，不是全群共享的 */
+  groupId?: string;
   /** 上下文里的消息条数：压缩后只算摘要 + 压缩时保留下来的近期消息 */
   messages: number;
   /** 估算的上下文 token 数（中文一字算 1，其余 4 字符算 1） */
@@ -62,6 +64,42 @@ export interface ResetContextRequest {
   keepSummary?: boolean;
   /** 助手话题（单聊不填） */
   topicId?: string;
+  /** 群会话：只清这个成员在这个群里的那一份对话（单聊、别的群、话题都不动）；和 topicId 不能同时给 */
+  groupId?: string;
+}
+
+/** 群视图里的一个成员：就是 GET /api/assistants/:id/context?groupId= 的那份用量，再带上名字。 */
+export interface GroupContextMember {
+  assistantId: string;
+  name: string;
+  messages: number;
+  estimatedTokens: number;
+  /** 占这个成员对话模型窗口的百分比（0-100，一位小数）；不知道窗口时是 null */
+  percent: number | null;
+  model: ContextModelInfo | null;
+  compactionCount: number;
+  lastCompactedAt: string | null;
+  busy: boolean;
+  compacting: boolean;
+}
+
+/** 群时间线：只用于显示，谁都不把它整份塞进模型上下文。 */
+export interface GroupContextTimeline {
+  /** 群时间线里的条目数（含用户消息、成员回复、提示、任务卡等） */
+  messages: number;
+  /** 时间线最近一次写入的时间（ISO）；还没有时间线文件时是 null */
+  updatedAt: string | null;
+  /** 固定 false：提醒调用方这不是「共享上下文占用」，每个成员各有一份自己的上下文 */
+  sharedContext: false;
+}
+
+/** GET /api/groups/:id/context 的响应体：群的整体视图。 */
+export interface GroupContextView {
+  groupId: string;
+  /** 按群的成员顺序，每个成员各一份上下文 */
+  members: GroupContextMember[];
+  /** 群时间线（只用于显示） */
+  timeline: GroupContextTimeline;
 }
 
 /** POST /api/assistants/:id/context/reset 的响应体。 */

@@ -37,11 +37,23 @@ function mapError(c: Context, error: unknown) {
   return fail(c, 500, "CONTEXT_FAILED", error instanceof Error ? error.message : String(error));
 }
 
-/** 会话位置：只支持单聊和助手话题；话题 id 不合法 400、话题不存在 404、群会话 400。 */
+/**
+ * 会话位置：单聊（都不填）、助手话题（topicId）、群里的成员会话（groupId）。
+ * 两个都给了 400；话题 id 不合法 400、话题不存在 404；群不存在 404；助手不在群里 400。
+ */
 function placeOfRequest(runtime: HobRuntime, assistantId: string, raw: Record<string, unknown>): Place {
-  if (raw.groupId !== undefined) throw new ContextError(400, "CONTEXT_UNSUPPORTED", t("群会话的上下文要按成员分开处理，这里不支持。"));
+  const groupId = typeof raw.groupId === "string" && raw.groupId !== "" ? raw.groupId : undefined;
+  if (raw.groupId !== undefined && raw.groupId !== null && raw.groupId !== "" && !groupId) throw new ContextError(400, "CONTEXT_BAD_GROUP", t("群 id 不合法。"));
   const topicId = raw.topicId;
-  if (topicId === undefined || topicId === null || topicId === "") return {};
+  const hasTopic = !(topicId === undefined || topicId === null || topicId === "");
+  if (groupId && hasTopic) throw new ContextError(400, "CONTEXT_PLACE_CONFLICT", t("不能同时指定话题和群。"));
+  if (groupId) {
+    const group = runtime.store.group(groupId);
+    if (!group) throw new ContextError(404, "CONTEXT_GROUP_NOT_FOUND", t("群不存在"));
+    if (!group.members.includes(assistantId)) throw new ContextError(400, "CONTEXT_NOT_MEMBER", t("这个助手不在群里。"));
+    return { groupId };
+  }
+  if (!hasTopic) return {};
   if (!isValidTopicId(topicId)) throw new ContextError(400, "CONTEXT_BAD_TOPIC", t("话题 id 不合法。"));
   if (!runtime.store.assistantTopic(assistantId, topicId)) throw new ContextError(404, "CONTEXT_TOPIC_NOT_FOUND", t("话题不存在。"));
   return { topicId };
@@ -61,6 +73,15 @@ export function mountAssistantContextRoutes(app: Hono, runtime: HobRuntime): voi
     try {
       const place = placeOfRequest(runtime, id, { topicId: c.req.query("topicId"), groupId: c.req.query("groupId") });
       return c.json(await runtime.router.contextUsage(id, place), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 群的整体视图：每个成员各有一份上下文，时间线只用于显示（不是共享上下文占用）
+  app.get("/api/groups/:id/context", async (c) => {
+    try {
+      return c.json(await runtime.router.groupContext(c.req.param("id")), 200, NO_STORE);
     } catch (error) {
       return mapError(c, error);
     }

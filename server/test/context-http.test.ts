@@ -1,5 +1,5 @@
 // 上下文接口：用量、手动压缩（含运行中 / 整理中 409）、清空（保留摘要 / 彻底清空）、鉴权与写标记。
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/http.ts";
 import { estimateContext, estimateTokens } from "../src/context-usage.ts";
@@ -42,8 +42,39 @@ async function mockCompaction(hob: Hob, summary = "之前聊了怎么部署测�
 }
 
 function entries(hob: Hob): { type?: string }[] {
-  const file = hob.runtime.store.routerFile("hob");
+  return entriesOf(hob.runtime.store.routerFile("hob"));
+}
+
+/** 一个会话文件里的条目（群成员的会话文件也用它）。 */
+function entriesOf(file: string): { type?: string }[] {
+  if (!existsSync(file)) return [];
   return readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type?: string });
+}
+
+/** 在现有助手的基础上造一个成员（群里的成员也是普通助手）。 */
+function addAssistant(hob: Hob, id: string, name: string): void {
+  const base = hob.runtime.store.assistant("hob")!;
+  hob.runtime.store.saveAssistant({ ...base, id, name, primary: false, pinned: false });
+}
+
+/** 群里说一句，等这一轮结束：群时间线上多一条成员回复，群里没人忙了。 */
+async function groupTalk(hob: Hob, gid: string, say: string, reply: string): Promise<void> {
+  const replies = () => hob.runtime.groups.items(gid).items.filter((item) => item.kind === "assistant").length;
+  const before = replies();
+  hob.faux.setResponses([text(reply)]);
+  await hob.runtime.groups.send(gid, { text: say });
+  await waitFor(() => replies() > before);
+  await waitFor(() => hob.runtime.groups.summary(gid).busy.length === 0);
+}
+
+/** 打开某个群成员在这个群里的会话，把 compact() 换成真的往会话里写一条 compaction 条目。 */
+async function mockGroupCompaction(hob: Hob, gid: string, assistantId = "hob", summary = "群里聊了部署，结论是端口 30149。") {
+  const state = await hob.runtime.router.ensure(assistantId, { groupId: gid });
+  const compact = vi.spyOn(state.session!, "compact").mockImplementation(async () => {
+    const id = state.manager!.appendCompaction(summary, null, 4321);
+    return { summary, firstKeptEntryId: id, tokensBefore: 4321, estimatedTokensAfter: 20 };
+  });
+  return { state, compact };
 }
 
 describe("token 估算", () => {
@@ -127,17 +158,49 @@ describe("上下文接口", () => {
     } finally { hob.close(); }
   });
 
-  it("助手不存在 404，话题不存在 404，群会话 400", async () => {
+  it("助手不存在 404，话题不存在 404，群不存在 404，不在群里 400", async () => {
     const hob = makeHob({}, { memory: "off" });
     try {
+      addAssistant(hob, "ops", "服务器");
+      const group = hob.runtime.groups.create({ name: "家里机器", purpose: "机器上的事", ownerId: "hob", members: ["hob"] });
       const { app, cookie } = await appWithCookie(hob);
       expect((await app.request("/api/assistants/nope/context", { headers: { cookie } })).status).toBe(404);
       const missingTopic = await app.request("/api/assistants/hob/context?topicId=t-missing", { headers: { cookie } });
       expect(missingTopic.status).toBe(404);
       expect((await missingTopic.json()).code).toBe("CONTEXT_TOPIC_NOT_FOUND");
-      const group = await app.request("/api/assistants/hob/context?groupId=g-1", { headers: { cookie } });
-      expect(group.status).toBe(400);
-      expect((await group.json()).code).toBe("CONTEXT_UNSUPPORTED");
+      const missingGroup = await app.request("/api/assistants/hob/context?groupId=g-1", { headers: { cookie } });
+      expect(missingGroup.status).toBe(404);
+      expect((await missingGroup.json()).code).toBe("CONTEXT_GROUP_NOT_FOUND");
+      const outsider = await app.request(`/api/assistants/ops/context?groupId=${group.id}`, { headers: { cookie } });
+      expect(outsider.status).toBe(400);
+      expect((await outsider.json()).code).toBe("CONTEXT_NOT_MEMBER");
+      // 群视图同样：群不存在 404
+      const missingView = await app.request("/api/groups/g-1/context", { headers: { cookie } });
+      expect(missingView.status).toBe(404);
+      expect((await missingView.json()).code).toBe("CONTEXT_GROUP_NOT_FOUND");
+    } finally { hob.close(); }
+  });
+
+  it("话题和群同时给 400，不猜用户想清哪一个", async () => {
+    const hob = makeHob({}, { memory: "off" });
+    try {
+      const group = hob.runtime.groups.create({ name: "家里机器", purpose: "机器上的事", ownerId: "hob", members: ["hob"] });
+      const { app, cookie } = await appWithCookie(hob);
+      // 先查互斥再查存在性：话题 id 存不存在都不该影响这个 400
+      const get = await app.request(`/api/assistants/hob/context?groupId=${group.id}&topicId=t-deploy`, { headers: { cookie } });
+      expect(get.status).toBe(400);
+      expect((await get.json()).code).toBe("CONTEXT_PLACE_CONFLICT");
+      const post = (path: string, body: unknown) => app.request(path, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", ...HEADER },
+        body: JSON.stringify(body),
+      });
+      const compact = await post("/api/assistants/hob/compact", { groupId: group.id, topicId: "t-deploy" });
+      expect(compact.status).toBe(400);
+      expect((await compact.json()).code).toBe("CONTEXT_PLACE_CONFLICT");
+      const reset = await post("/api/assistants/hob/context/reset", { confirm: "reset", groupId: group.id, topicId: "t-deploy" });
+      expect(reset.status).toBe(400);
+      expect((await reset.json()).code).toBe("CONTEXT_PLACE_CONFLICT");
     } finally { hob.close(); }
   });
 
@@ -358,6 +421,197 @@ describe("上下文接口", () => {
       expect(items).toHaveLength(2);
       expect(items[0]).toMatchObject({ kind: "user", text: "新话题" });
       expect((await app.request("/api/assistants/hob/context", { headers: { cookie } })).status).toBe(200);
+    } finally { hob.close(); }
+  });
+});
+
+describe("群会话的上下文", () => {
+  /** 三人群：hob（群主）、ops、write；另开一个群，用来验证清空只动这一个群。 */
+  function groupSetup() {
+    const hob = makeHob({}, { memory: "off" });
+    addAssistant(hob, "ops", "服务器");
+    addAssistant(hob, "write", "写作");
+    const group = hob.runtime.groups.create({ name: "家里机器", purpose: "机器上的事", ownerId: "hob", members: ["hob", "ops", "write"] });
+    const other = hob.runtime.groups.create({ name: "另一个群", purpose: "别的", ownerId: "hob", members: ["hob", "ops"] });
+    return { hob, group, other };
+  }
+
+  it("成员用量：群里的每个成员各有一份，带上 groupId，单聊的数字不受影响", async () => {
+    const { hob, group } = groupSetup();
+    try {
+      const { app, cookie } = await appWithCookie(hob);
+      await talk(hob, "单聊里的一句", "单聊的回复");
+      const single = await (await app.request("/api/assistants/hob/context", { headers: { cookie } })).json() as { messages: number; groupId?: string };
+      expect(single.groupId).toBeUndefined();
+
+      await groupTalk(hob, group.id, "群里的一句", "群里的回复");
+
+      const member = await app.request(`/api/assistants/hob/context?groupId=${group.id}`, { headers: { cookie } });
+      expect(member.status).toBe(200);
+      expect(member.headers.get("cache-control")).toBe("no-store");
+      const usage = await member.json() as { assistantId: string; groupId: string; messages: number; estimatedTokens: number; percent: number | null; model: { ref: string; contextWindow: number } | null; busy: boolean; compacting: boolean };
+      expect(usage).toMatchObject({ assistantId: "hob", groupId: group.id, busy: false, compacting: false, model: { ref: "hob-faux/faux-1", contextWindow: 200_000 } });
+      expect(usage.messages).toBeGreaterThanOrEqual(2);
+      expect(usage.estimatedTokens).toBeGreaterThan(0);
+      expect(usage.percent).toBe(Math.round((usage.estimatedTokens / 200_000) * 1000) / 10);
+
+      // 群会话的文件在 groups/<gid>/members/ 下，和单聊那份不是同一个
+      expect(hob.runtime.store.groupMemberFile(group.id, "hob")).not.toBe(hob.runtime.store.routerFile("hob"));
+      // 单聊的用量没被群里的对话改掉
+      const again = await (await app.request("/api/assistants/hob/context", { headers: { cookie } })).json() as { messages: number };
+      expect(again.messages).toBe(single.messages);
+      // 一句话都没说的成员是 0
+      const idle = await (await app.request(`/api/assistants/ops/context?groupId=${group.id}`, { headers: { cookie } })).json() as { messages: number };
+      expect(idle.messages).toBe(0);
+    } finally { hob.close(); }
+  });
+
+  it("群视图：成员逐个给用量，时间线单独算（不是共享上下文）", async () => {
+    const { hob, group } = groupSetup();
+    try {
+      const { app, cookie } = await appWithCookie(hob);
+      await groupTalk(hob, group.id, "群里的一句", "群里的回复");
+      const response = await app.request(`/api/groups/${group.id}/context`, { headers: { cookie } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const view = await response.json() as {
+        groupId: string;
+        members: { assistantId: string; name: string; messages: number; estimatedTokens: number; percent: number | null; model: { ref: string } | null; compactionCount: number; lastCompactedAt: string | null; busy: boolean; compacting: boolean }[];
+        timeline: { messages: number; updatedAt: string | null; sharedContext: boolean };
+      };
+      expect(view.groupId).toBe(group.id);
+      // 按群的成员顺序，每个成员一份
+      expect(view.members.map((member) => member.assistantId)).toEqual(["hob", "ops", "write"]);
+      expect(view.members.map((member) => member.name)).toEqual(["Hob", "服务器", "写作"]);
+      const hobMember = view.members[0]!;
+      expect(hobMember.messages).toBeGreaterThanOrEqual(2);
+      expect(hobMember).toMatchObject({ compactionCount: 0, lastCompactedAt: null, busy: false, compacting: false, model: { ref: "hob-faux/faux-1" } });
+      expect(view.members.slice(1).every((member) => member.messages === 0)).toBe(true);
+
+      // 时间线：条数就是群时间线上的条目，明确标着不是共享上下文
+      expect(view.timeline.messages).toBe(hob.runtime.store.groupItems(group.id).length);
+      expect(view.timeline.messages).toBeGreaterThanOrEqual(2);
+      expect(view.timeline.sharedContext).toBe(false);
+      expect(Number.isFinite(Date.parse(view.timeline.updatedAt!))).toBe(true);
+    } finally { hob.close(); }
+  });
+
+  it("整理群里的成员：只压这一份，压缩次数 +1，时间线和其他会话不动", async () => {
+    const { hob, group } = groupSetup();
+    try {
+      const { app, cookie } = await appWithCookie(hob);
+      await talk(hob, "单聊里的一句", "单聊的回复");
+      await groupTalk(hob, group.id, "群里的一句", "群里的回复");
+      const timelineBefore = hob.runtime.store.groupItems(group.id).length;
+      const singleBefore = await (await app.request("/api/assistants/hob/context", { headers: { cookie } })).json() as { messages: number; compactionCount: number };
+
+      const { compact } = await mockGroupCompaction(hob, group.id);
+      const response = await app.request("/api/assistants/hob/compact", {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", ...HEADER },
+        body: JSON.stringify({ groupId: group.id }),
+      });
+      expect(response.status).toBe(200);
+      const result = await response.json() as { ok: boolean; summary: string; usage: { groupId: string; compactionCount: number; messages: number; compacting: boolean } };
+      expect(compact).toHaveBeenCalledTimes(1);
+      expect(result.ok).toBe(true);
+      expect(result.summary).toContain("30149");
+      expect(result.usage.groupId).toBe(group.id);
+      expect(result.usage.compactionCount).toBe(1);
+      expect(result.usage.messages).toBe(2);
+      expect(result.usage.compacting).toBe(false);
+
+      // 压缩条目落在群成员的会话文件里，不在单聊那份
+      const memberLines = entriesOf(hob.runtime.store.groupMemberFile(group.id, "hob"));
+      expect(memberLines.filter((line) => line.type === "compaction")).toHaveLength(1);
+      expect(entries(hob).filter((line) => line.type === "compaction")).toHaveLength(0);
+
+      // 单聊的用量、群的成员、群时间线都没变
+      const singleAfter = await (await app.request("/api/assistants/hob/context", { headers: { cookie } })).json() as { messages: number; compactionCount: number };
+      expect(singleAfter).toEqual(singleBefore);
+      expect(hob.runtime.store.groupItems(group.id).length).toBe(timelineBefore);
+      const ops = await (await app.request(`/api/assistants/ops/context?groupId=${group.id}`, { headers: { cookie } })).json() as { compactionCount: number };
+      expect(ops.compactionCount).toBe(0);
+
+      // 群视图里这个成员的压缩次数也跟着变了
+      const view = await (await app.request(`/api/groups/${group.id}/context`, { headers: { cookie } })).json() as { members: { assistantId: string; compactionCount: number }[] };
+      expect(view.members.find((member) => member.assistantId === "hob")?.compactionCount).toBe(1);
+    } finally { hob.close(); }
+  });
+
+  it("按群清空：只清这个成员在这个群里的对话，单聊、别的群、别的成员都不动", async () => {
+    const { hob, group, other } = groupSetup();
+    try {
+      const { app, cookie } = await appWithCookie(hob);
+      await talk(hob, "单聊里的一句", "单聊的回复");
+      await groupTalk(hob, group.id, "这个群里的一句", "这个群的回复");
+      await groupTalk(hob, other.id, "另一个群里的一句", "另一个群的回复");
+      const singleBefore = await (await app.request("/api/assistants/hob/context", { headers: { cookie } })).json() as { messages: number };
+      const otherBefore = await (await app.request(`/api/assistants/hob/context?groupId=${other.id}`, { headers: { cookie } })).json() as { messages: number };
+      expect(singleBefore.messages).toBeGreaterThanOrEqual(2);
+      expect(otherBefore.messages).toBeGreaterThanOrEqual(2);
+      const timelineBefore = hob.runtime.store.groupItems(group.id).length;
+      const stateBefore = hob.runtime.store.state("hob");
+
+      const reset = await app.request("/api/assistants/hob/context/reset", {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", ...HEADER },
+        body: JSON.stringify({ confirm: "reset", keepSummary: false, groupId: group.id }),
+      });
+      expect(reset.status).toBe(200);
+      const result = await reset.json() as { ok: boolean; keptSummary: boolean; removedMessages: number; usage: { groupId: string; messages: number; compactionCount: number } };
+      expect(result.ok).toBe(true);
+      expect(result.keptSummary).toBe(false);
+      expect(result.removedMessages).toBeGreaterThanOrEqual(2);
+      expect(result.usage).toMatchObject({ groupId: group.id, messages: 0, compactionCount: 0 });
+
+      // 这个群里的那一份只剩 header
+      const lines = entriesOf(hob.runtime.store.groupMemberFile(group.id, "hob"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!.type).toBe("session");
+      // 群时间线一条都没少（清的是成员自己的对话，不是群记录）
+      expect(hob.runtime.store.groupItems(group.id).length).toBe(timelineBefore);
+
+      // 单聊、别的群、别的成员都没动
+      expect(((await (await app.request("/api/assistants/hob/context", { headers: { cookie } })).json()) as { messages: number }).messages).toBe(singleBefore.messages);
+      expect(((await (await app.request(`/api/assistants/hob/context?groupId=${other.id}`, { headers: { cookie } })).json()) as { messages: number }).messages).toBe(otherBefore.messages);
+      expect(((await (await app.request(`/api/assistants/ops/context?groupId=${group.id}`, { headers: { cookie } })).json()) as { messages: number }).messages).toBe(0);
+      // 单聊的状态（已读位置、表情）没被顺手清掉
+      expect(hob.runtime.store.state("hob")).toEqual(stateBefore);
+
+      // 清空后还能接着在群里说
+      await groupTalk(hob, group.id, "清空后的一句", "清空后的回复");
+      const after = await (await app.request(`/api/assistants/hob/context?groupId=${group.id}`, { headers: { cookie } })).json() as { messages: number };
+      expect(after.messages).toBeGreaterThanOrEqual(2);
+    } finally { hob.close(); }
+  });
+
+  it("群里的成员正在回复时整理 / 清空都 409，跑完就好", async () => {
+    const hob = makeHob({}, { memory: "off", tokensPerSecond: 4 });
+    try {
+      addAssistant(hob, "ops", "服务器");
+      const group = hob.runtime.groups.create({ name: "家里机器", purpose: "机器上的事", ownerId: "hob", members: ["hob", "ops"] });
+      const { app, cookie } = await appWithCookie(hob);
+      hob.faux.setResponses([text("这是一段慢慢说完的群回复，用来占住这一轮。")]);
+      await hob.runtime.groups.send(group.id, { text: "说点长的" });
+      await waitFor(() => hob.runtime.router.isBusy("hob", { groupId: group.id }));
+      const post = (path: string, body: unknown) => app.request(path, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", ...HEADER },
+        body: JSON.stringify(body),
+      });
+      const compact = await post("/api/assistants/hob/compact", { groupId: group.id });
+      expect(compact.status).toBe(409);
+      expect((await compact.json()).code).toBe("CONTEXT_BUSY");
+      const reset = await post("/api/assistants/hob/context/reset", { confirm: "reset", groupId: group.id });
+      expect(reset.status).toBe(409);
+      expect((await reset.json()).code).toBe("CONTEXT_BUSY");
+      // 用量接口照样能看，并且标着忙
+      const usage = await (await app.request(`/api/assistants/hob/context?groupId=${group.id}`, { headers: { cookie } })).json() as { busy: boolean };
+      expect(usage.busy).toBe(true);
+      await waitFor(() => !hob.runtime.router.isBusy("hob", { groupId: group.id }), 20_000);
+      await mockGroupCompaction(hob, group.id);
+      expect((await post("/api/assistants/hob/compact", { groupId: group.id })).status).toBe(200);
     } finally { hob.close(); }
   });
 });

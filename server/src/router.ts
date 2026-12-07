@@ -9,7 +9,7 @@ import { placeFields, placeOf, samePlace, sessionKey } from "./place.ts";
 import type { AgentSession, AgentSessionEvent, CompactionEntry, ProjectedSessionEntry, SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import { resizeImage, SessionManager as SessionManagerImpl } from "@earendil-works/pi-coding-agent";
 import { t } from "../../shared/i18n.ts";
-import type { CompactContextResult, ContextModelInfo, ContextUsage, ResetContextResult } from "../../shared/context.ts";
+import type { CompactContextResult, ContextModelInfo, ContextUsage, GroupContextMember, GroupContextView, ResetContextResult } from "../../shared/context.ts";
 import { compactionStats, ContextError, estimateContext } from "./context-usage.ts";
 import { readTodos, releaseIdleTodos, todosBusy } from "./todos.ts";
 import { assistantTodosPath, assistantWorkDir, engineDir, systemDir } from "./config.ts";
@@ -1611,6 +1611,7 @@ export class RouterManager {
   async contextUsage(assistantId: string, place?: Place): Promise<ContextUsage> {
     const assistant = this.assistant(assistantId);
     const target = placeOf(place);
+    this.assertMemberOfGroup(assistantId, target);
     const entries = this.sessionEntries(assistantId, target);
     const { messages, estimatedTokens } = estimateContext(entries);
     const stats = compactionStats(entries);
@@ -1620,6 +1621,7 @@ export class RouterManager {
     return {
       assistantId,
       ...(target.topicId ? { topicId: target.topicId } : {}),
+      ...(target.groupId ? { groupId: target.groupId } : {}),
       messages,
       estimatedTokens,
       estimated: true,
@@ -1633,9 +1635,54 @@ export class RouterManager {
     };
   }
 
-  /** 群会话要按成员分开整理，这里不做：HTTP 层用同一个错误给出 400。 */
-  private assertNotGroup(place: Place): void {
-    if (place.groupId) throw new ContextError(400, "CONTEXT_UNSUPPORTED", t("群会话的上下文要按成员分开处理，这里不支持。"));
+  /**
+   * 群会话必须按成员来：群不存在 404、助手不在群里 400。
+   * 不先挡住的话，整理 / 清空会给一个不该有这个会话的助手凭空造出 members/<id>.jsonl。
+   */
+  private assertMemberOfGroup(assistantId: string, place: Place): void {
+    if (!place.groupId) return;
+    const group = this.store.group(place.groupId);
+    if (!group) throw new ContextError(404, "CONTEXT_GROUP_NOT_FOUND", t("群不存在"));
+    if (!group.members.includes(assistantId)) throw new ContextError(400, "CONTEXT_NOT_MEMBER", t("这个助手不在群里。"));
+  }
+
+  /**
+   * 群的整体视图：每个成员各有一份自己的会话（members/<assistantId>.jsonl），
+   * 群时间线是共享显示用的，不占任何模型的上下文，所以单独放在 timeline 里、不并进成员数字。
+   */
+  async groupContext(groupId: string): Promise<GroupContextView> {
+    const group = this.store.group(groupId);
+    if (!group) throw new ContextError(404, "CONTEXT_GROUP_NOT_FOUND", t("群不存在"));
+    const members: GroupContextMember[] = [];
+    for (const assistantId of group.members) {
+      const usage = await this.contextUsage(assistantId, { groupId });
+      members.push({
+        assistantId,
+        name: this.store.assistant(assistantId)?.name ?? assistantId,
+        messages: usage.messages,
+        estimatedTokens: usage.estimatedTokens,
+        percent: usage.percent,
+        model: usage.model,
+        compactionCount: usage.compactionCount,
+        lastCompactedAt: usage.lastCompactedAt,
+        busy: usage.busy,
+        compacting: usage.compacting,
+      });
+    }
+    return {
+      groupId,
+      members,
+      timeline: { messages: this.store.groupItems(groupId).length, updatedAt: this.timelineUpdatedAt(groupId), sharedContext: false },
+    };
+  }
+
+  /** 群时间线文件最近一次写入的时间；还没有时间线（或文件被删了）就是 null。 */
+  private timelineUpdatedAt(groupId: string): string | null {
+    try {
+      return statSync(this.store.groupTimelineFile(groupId)).mtime.toISOString();
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -1644,7 +1691,7 @@ export class RouterManager {
    */
   async compactContext(assistantId: string, place?: Place): Promise<CompactContextResult> {
     const target = placeOf(place);
-    this.assertNotGroup(target);
+    this.assertMemberOfGroup(assistantId, target);
     this.assistant(assistantId);
     const key = sessionKey(assistantId, target);
     while (this.rewinding.has(key)) await this.rewinding.get(key);
@@ -1702,7 +1749,7 @@ export class RouterManager {
    */
   async resetContext(assistantId: string, options: { keepSummary?: boolean } = {}, place?: Place): Promise<ResetContextResult> {
     const target = placeOf(place);
-    this.assertNotGroup(target);
+    this.assertMemberOfGroup(assistantId, target);
     this.assistant(assistantId);
     const keepSummary = options.keepSummary !== false;
     const key = sessionKey(assistantId, target);
@@ -1733,11 +1780,16 @@ export class RouterManager {
       this.clearSuggestions(assistantId, target);
       // 先把内存里的会话放掉，再整体重写文件（writeRewindFiles 会留一份备份）
       this.forgetSession(assistantId, target);
-      writeRewindFiles([{ file, lines: kept ? [header, kept] : [header] }], () => this.saveStateOf(assistantId, {
-        reactions: {},
-        readAt: new Date().toISOString(),
-      }, target));
-      this.bus.emit({ type: "conversation-rewound", target: "assistant", id: assistantId, ...(target.topicId ? { topicId: target.topicId } : {}) });
+      writeRewindFiles([{ file, lines: kept ? [header, kept] : [header] }], () => {
+        // 群会话的已读位置、表情在群状态里，不在助手自己那份 state.json 上：别把单聊的状态顺手清了
+        if (target.groupId) return;
+        this.saveStateOf(assistantId, {
+          reactions: {},
+          readAt: new Date().toISOString(),
+        }, target);
+      });
+      // 群会话清的是成员自己那一份，群时间线一条都没动：只推群的忙闲，不广播「对话被回退」
+      if (!target.groupId) this.bus.emit({ type: "conversation-rewound", target: "assistant", id: assistantId, ...(target.topicId ? { topicId: target.topicId } : {}) });
       this.publishPlaceSummary(assistantId, target);
       // 已经写完：先放开标记再取用量，返回的用量里 compacting 是 false
       this.compacting.delete(key);

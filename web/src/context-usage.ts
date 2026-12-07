@@ -65,8 +65,8 @@ export function contextUsageFresh(assistantId: string, now = Date.now()): boolea
 
 /** 记一份刚拿到的用量（对话详情那张卡读完、整理完、清空完都调，首页标记就不用再取一遍）。 */
 export function rememberContextUsage(usage: ContextUsage): void {
-  // 话题的用量不是这条助手主对话的用量：首页标记看的是主对话，别把话题的数字盖上去
-  if (usage.topicId) return;
+  // 话题、群会话的用量不是这条助手主对话的用量：首页标记看的是主对话，别把它们的数字盖上去
+  if (usage.topicId || usage.groupId) return;
   cache.set(usage.assistantId, { usage, at: Date.now() });
   emit();
 }

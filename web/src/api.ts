@@ -9,6 +9,7 @@ import {
   CONTEXT_WRITE_HEADER_VALUE,
   type CompactContextResult,
   type ContextUsage,
+  type GroupContextView,
   type ResetContextResult,
 } from "../../shared/context.ts";
 import type {
@@ -1068,17 +1069,21 @@ export const community = {
 const CONTEXT_WRITE_HEADERS = { [CONTEXT_WRITE_HEADER]: CONTEXT_WRITE_HEADER_VALUE };
 
 export const contextApi = {
-  /** 当前上下文的用量；助手话题带上 topicId。 */
-  usage(assistantId: string, topicId?: string): Promise<ContextUsage> {
-    return req<ContextUsage>(`/api/assistants/${encodeURIComponent(assistantId)}/context${queryString({ topicId })}`);
+  /** 当前上下文的用量；助手话题带上 topicId，群会话带上 groupId。 */
+  usage(assistantId: string, topicId?: string, groupId?: string): Promise<ContextUsage> {
+    return req<ContextUsage>(`/api/assistants/${encodeURIComponent(assistantId)}/context${queryString({ topicId, groupId })}`);
   },
   /** 手动整理一次：正在回复或已经在整理时服务端给 409。 */
-  compact(assistantId: string, topicId?: string): Promise<CompactContextResult> {
-    return req<CompactContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/compact`, json({ ...(topicId ? { topicId } : {}) }, "POST", CONTEXT_WRITE_HEADERS));
+  compact(assistantId: string, topicId?: string, groupId?: string): Promise<CompactContextResult> {
+    return req<CompactContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/compact`, json({ ...(topicId ? { topicId } : {}), ...(groupId ? { groupId } : {}) }, "POST", CONTEXT_WRITE_HEADERS));
   },
-  /** 清空对话历史：破坏性操作，请求体固定带 confirm（服务端也认这个）。 */
-  reset(assistantId: string, options: { keepSummary?: boolean; topicId?: string } = {}): Promise<ResetContextResult> {
-    const body = { confirm: CONTEXT_RESET_CONFIRM, ...(options.keepSummary !== undefined ? { keepSummary: options.keepSummary } : {}), ...(options.topicId ? { topicId: options.topicId } : {}) };
+  /** 清空对话历史：破坏性操作，请求体固定带 confirm（服务端也认这个）。群会话只清这个成员在这个群里的那一份。 */
+  reset(assistantId: string, options: { keepSummary?: boolean; topicId?: string; groupId?: string } = {}): Promise<ResetContextResult> {
+    const body = { confirm: CONTEXT_RESET_CONFIRM, ...(options.keepSummary !== undefined ? { keepSummary: options.keepSummary } : {}), ...(options.topicId ? { topicId: options.topicId } : {}), ...(options.groupId ? { groupId: options.groupId } : {}) };
     return req<ResetContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/context/reset`, json(body, "POST", CONTEXT_WRITE_HEADERS));
+  },
+  /** 群的整体视图：每个成员各一份上下文，时间线只用于显示（不是共享上下文占用）。 */
+  groupView(groupId: string): Promise<GroupContextView> {
+    return req<GroupContextView>(`/api/groups/${encodeURIComponent(groupId)}/context`);
   },
 };

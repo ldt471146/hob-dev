@@ -172,7 +172,9 @@ const communityEn: Record<string, TranslationEntry> = {
 const contextEn: Record<string, TranslationEntry> = {
   // 上下文用量 / 手动整理 / 清空
   "缺少上下文写入标记，请求被拒绝。": "The context write header is missing, so the request was rejected.",
-  "群会话的上下文要按成员分开处理，这里不支持。": "A group conversation keeps one context per member; this endpoint only handles single chats and topics.",
+  "群 id 不合法。": "The group id is invalid.",
+  "不能同时指定话题和群。": "A topic and a group cannot be given at the same time.",
+  "这个助手不在群里。": "This assistant is not a member of the group.",
   "助手正在回复，等这一轮结束再整理。": "The assistant is still replying. Wait for this turn to finish before compacting.",
   "助手正在回复，等这一轮结束再清空。": "The assistant is still replying. Wait for this turn to finish before clearing the context.",
   "正在整理上下文，请稍等。": "The context is being compacted right now. Try again in a moment.",
