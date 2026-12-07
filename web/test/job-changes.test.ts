@@ -1,6 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { realApi } from "../src/api.ts";
-import { diffPathLabel, diffPathTitle, jobDiffReady, middleEllipsis, parsePatch, patchView, type DiffFile } from "../src/job-changes.ts";
+import {
+  DIFF_FILTER_MIN_FILES,
+  DIFF_FOLD_MIN_FILES,
+  diffPathLabel,
+  diffPathTitle,
+  filterDiffFiles,
+  jobDiffReady,
+  middleEllipsis,
+  parsePatch,
+  patchView,
+  revertBlockedText,
+  type DiffFile,
+} from "../src/job-changes.ts";
 
 const patch = [
   "diff --git a/web/src/components/Login.tsx b/web/src/components/Login.tsx",
@@ -121,6 +133,51 @@ describe("什么时候能看变更", () => {
   });
 });
 
+describe("搜索和筛选", () => {
+  const listed: DiffFile[] = [
+    { path: "web/src/components/Login.tsx", status: "M", additions: 4, deletions: 1, binary: false },
+    { path: "web/src/remember.ts", status: "A", additions: 6, deletions: 0, binary: false },
+    { path: "docs/copy.md", status: "D", additions: 0, deletions: 116, binary: false },
+    { path: "web/src/session-store.ts", oldPath: "web/src/session.ts", status: "R", additions: 1, deletions: 1, binary: false },
+  ];
+  const paths = (query: string, filter: "all" | "A" | "D" | "M") => filterDiffFiles(listed, query, filter).map((file) => file.path);
+
+  it("按状态筛：只看修改把重命名也算进来", () => {
+    expect(paths("", "all")).toEqual(listed.map((file) => file.path));
+    expect(paths("", "A")).toEqual(["web/src/remember.ts"]);
+    expect(paths("", "D")).toEqual(["docs/copy.md"]);
+    expect(paths("", "M")).toEqual(["web/src/components/Login.tsx", "web/src/session-store.ts"]);
+  });
+
+  it("按路径搜：不分大小写，重命名的旧路径也算命中", () => {
+    expect(paths("LOGIN", "all")).toEqual(["web/src/components/Login.tsx"]);
+    expect(paths("  session.ts  ", "all")).toEqual(["web/src/session-store.ts"]);
+    expect(paths("copy", "all")).toEqual(["docs/copy.md"]);
+  });
+
+  it("搜索和筛选一起用，命中 0 个给空数组", () => {
+    expect(paths("web/", "M")).toEqual(["web/src/components/Login.tsx", "web/src/session-store.ts"]);
+    expect(paths("web/", "D")).toEqual([]);
+    expect(paths("没有这个文件", "all")).toEqual([]);
+  });
+
+  it("超过 8 个文件才给搜索和筛选，超过 20 个先折起来", () => {
+    expect(DIFF_FILTER_MIN_FILES).toBe(8);
+    expect(DIFF_FOLD_MIN_FILES).toBe(20);
+  });
+});
+
+describe("撤销", () => {
+  it("任务没结束时不能撤，结束以后能撤", () => {
+    expect(revertBlockedText("running")).toBe("任务运行中，结束后可以撤销");
+    expect(revertBlockedText("queued")).not.toBe("");
+    expect(revertBlockedText("waiting")).not.toBe("");
+    expect(revertBlockedText("done")).toBe("");
+    expect(revertBlockedText("failed")).toBe("");
+    expect(revertBlockedText("stopped")).toBe("");
+  });
+});
+
 describe("悬停用的全路径", () => {
   it("重命名把两边都写上", () => {
     expect(diffPathTitle({ path: "web/src/session-store.ts", oldPath: "web/src/session.ts", status: "R", additions: 1, deletions: 1, binary: false })).toBe("web/src/session.ts → web/src/session-store.ts");
@@ -136,6 +193,28 @@ describe("接口层：组件依赖的两个契约", () => {
     await expect(realApi.jobDiffPatch("t-1")).resolves.toEqual({ text: "diff --git a/a b/a\n", truncated: true });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("diff --git a/a b/a\n")));
     await expect(realApi.jobDiffFile("t-1", "a.ts")).resolves.toEqual({ text: "diff --git a/a b/a\n", truncated: false });
+  });
+
+  it("撤销预览走 GET，撤销走 POST 带确认标记和 X-Hob-Job-Request", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ jobId: "t-1", base: "6d66091", files: [{ path: "a.ts", status: "M" }], removedFiles: 0, patchBytes: 128, running: false }), { headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, restored: { files: 1, removedFiles: 0 }, backupPath: "/tmp/revert.patch" }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(realApi.jobRevertPreview("t-1")).resolves.toMatchObject({ jobId: "t-1", removedFiles: 0, running: false });
+    await expect(realApi.jobRevert("t-1")).resolves.toEqual({ ok: true, restored: { files: 1, removedFiles: 0 }, backupPath: "/tmp/revert.patch" });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/jobs/t-1/revert/preview");
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/api/jobs/t-1/revert");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ "content-type": "application/json", "X-Hob-Job-Request": "1" });
+    expect(JSON.parse(String(init.body))).toEqual({ confirm: "revert" });
+  });
+
+  it("撤销接口的错误码原样带出来", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "任务在跑", code: "JOB_RUNNING" }), { status: 409 })));
+    await expect(realApi.jobRevert("t-1")).rejects.toMatchObject({ status: 409, code: "JOB_RUNNING" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "缺确认", code: "JOB_REVERT_CONFIRM_REQUIRED" }), { status: 400 })));
+    await expect(realApi.jobRevert("t-1")).rejects.toMatchObject({ status: 400, code: "JOB_REVERT_CONFIRM_REQUIRED" });
   });
 
   it("没有工作树的 409 带 JOB_NO_WORKTREE，界面靠它整区不显示", async () => {

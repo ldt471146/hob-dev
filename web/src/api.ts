@@ -118,7 +118,7 @@ import type {
 
 import type { KnowledgeCollection, KnowledgeCollectionPatch, KnowledgeEntry, KnowledgeGroup, KnowledgeOrigin, KnowledgePage, KnowledgeEntryView } from "../../shared/knowledge.ts";
 import { PERSONA_WRITE_HEADER, PERSONA_WRITE_HEADER_VALUE, type PersonaView } from "../../shared/persona.ts";
-import type { JobDiff, JobDiffText } from "./job-changes.ts";
+import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./job-changes.ts";
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
 import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
@@ -184,6 +184,9 @@ async function reqBytes(path: string): Promise<ArrayBuffer> {
 
 /** 服务端截断了响应（任务改动的 patch 超过上限）：见 server/src/router-job-diff.ts。 */
 const DIFF_TRUNCATED_HEADER = "x-hob-diff-truncated";
+
+/** 撤销任务改动是写操作：服务端要这个头才认（和其他写接口一样）。 */
+const JOB_WRITE_HEADERS = { "X-Hob-Job-Request": "1" };
 
 /** 要文本的接口（patch）：错误体和 req() 一样解析成 ApiError，同时带回有没有被截断。 */
 async function reqPatch(path: string): Promise<JobDiffText> {
@@ -483,6 +486,10 @@ export interface HobApi {
   jobDiffFile(jobId: string, path: string): Promise<JobDiffText>;
   /** 整份 patch：复制和下载都用它。 */
   jobDiffPatch(jobId: string): Promise<JobDiffText>;
+  /** 撤销预览：要撤哪些文件、其中几个是任务新建的（会被删掉）、任务是否还在跑。 */
+  jobRevertPreview(jobId: string): Promise<JobRevertPreview>;
+  /** 撤销这次改动（服务端先备份成 patch）；要带 X-Hob-Job-Request: 1。 */
+  jobRevert(jobId: string): Promise<JobRevertResult>;
   push(): Promise<PushView>;
   /** 设置 → 通知：总开关、事件开关、已订阅设备（endpoint 只有 host）。 */
   pushStatus(): Promise<PushStatusView>;
@@ -863,6 +870,8 @@ export const realApi: HobApi = {
   jobDiff: (jobId) => req<JobDiff>(`/api/jobs/${encodeURIComponent(jobId)}/diff`),
   jobDiffFile: (jobId, path) => reqPatch(`/api/jobs/${encodeURIComponent(jobId)}/diff?path=${encodeURIComponent(path)}`),
   jobDiffPatch: (jobId) => reqPatch(`/api/jobs/${encodeURIComponent(jobId)}/diff.patch`),
+  jobRevertPreview: (jobId) => req<JobRevertPreview>(`/api/jobs/${encodeURIComponent(jobId)}/revert/preview`),
+  jobRevert: (jobId) => req<JobRevertResult>(`/api/jobs/${encodeURIComponent(jobId)}/revert`, json({ confirm: "revert" }, "POST", JOB_WRITE_HEADERS)),
   push: () => req<PushView>("/api/push"),
   pushStatus: () => req<PushStatusView>("/api/push/status"),
   patchPushConfig: (patch) => req<PushStatusView>("/api/push/config", json(patch, "PATCH", PUSH_WRITE_HEADERS)),

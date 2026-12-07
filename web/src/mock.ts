@@ -1259,11 +1259,14 @@ cp now.txt "$seen"`,
     };
     const empty: Job = { ...done, id: "t-diff-empty", title: L("检查登录页文案", "Check the login page copy"), summary: L("文案没有要改的。", "No copy needed changing."), worktree: tree("/srv/app-worktrees/t-diff-empty", 0) };
     const running: Job = { ...done, id: "t-diff-running", title: L("给登录页补测试", "Add tests for the login page"), status: "running", createdAt: minsAgo(2), startedAt: minsAgo(2), endedAt: undefined, durationMs: undefined, summary: undefined, worktree: tree("/srv/app-worktrees/t-diff-running", 2) };
-    for (const job of [done, empty, running]) jobs[job.id] = job;
+    // 24 个文件：演示搜索、筛选和折叠
+    const many: Job = { ...done, id: "t-diff-many", title: L("结账流程拆出优惠券和税", "Split coupons and tax out of checkout"), summary: L("拆完了，顺手补了三个测试。", "Split done, plus three new tests."), worktree: tree("/srv/app-worktrees/t-diff-many", 24) };
+    for (const job of [done, empty, running, many]) jobs[job.id] = job;
     items.hob = [
       { kind: "user", id: "diff-user", at: minsAgo(25), text: L("登录页加一个「记住我」，改完把改动给我看看。", "Add \"Remember me\" to the login page and show me what changed.") },
       { kind: "job", id: "diff-card-done", at: minsAgo(24), jobId: done.id },
       { kind: "job", id: "diff-card-empty", at: minsAgo(12), jobId: empty.id },
+      { kind: "job", id: "diff-card-many", at: minsAgo(8), jobId: many.id },
       { kind: "job", id: "diff-card-running", at: minsAgo(2), jobId: running.id },
     ];
   }
@@ -2812,6 +2815,44 @@ function demoDiffs(): Record<string, DemoDiff> {
     "",
   ].join("\n"));
   const file = (path: string, status: DiffFile["status"], additions: number, deletions: number, extra: Partial<DiffFile> = {}): DiffFile => ({ path, status, additions, deletions, binary: false, ...extra });
+  // 24 个文件：演示「超过 8 个给搜索和筛选、超过 20 个先折起来」
+  const manyFiles: DiffFile[] = [
+    file("web/src/components/checkout/AddressForm.tsx", "M", 12, 4),
+    file("web/src/components/checkout/CartList.tsx", "M", 8, 6),
+    file("web/src/components/checkout/CouponField.tsx", "A", 34, 0),
+    file("web/src/components/checkout/PaymentPicker.tsx", "M", 5, 2),
+    file("web/src/components/checkout/ShippingOptions.tsx", "M", 3, 3),
+    file("web/src/components/checkout/SubmitBar.tsx", "M", 7, 1),
+    file("web/src/checkout/api.ts", "M", 10, 2),
+    file("web/src/checkout/cart-store.ts", "R", 4, 4, { oldPath: "web/src/checkout/cart.ts" }),
+    file("web/src/checkout/coupon.ts", "A", 28, 0),
+    file("web/src/checkout/format.ts", "M", 2, 2),
+    file("web/src/checkout/guards.ts", "M", 6, 0),
+    file("web/src/checkout/session.ts", "M", 1, 1),
+    file("web/src/checkout/tax.ts", "A", 19, 0),
+    file("web/src/checkout/types.ts", "M", 9, 3),
+    file("web/src/checkout/validate.ts", "M", 4, 5),
+    file("server/src/router-checkout.ts", "M", 22, 7),
+    file("shared/checkout.ts", "A", 41, 0),
+    file("docs/checkout-flow.md", "M", 14, 2),
+    file("docs/payments.md", "D", 0, 87),
+    file("docs/legacy-checkout.md", "D", 0, 43),
+    file("web/test/checkout-cart.test.ts", "A", 56, 0),
+    file("web/test/checkout-coupon.test.ts", "A", 48, 0),
+    file("web/test/checkout-tax.test.ts", "M", 11, 3),
+    file("package.json", "M", 2, 1),
+  ];
+  const manyPatches: Record<string, { text: string }> = {};
+  for (const item of manyFiles) {
+    const hunks = item.status === "A"
+      ? `@@ -0,0 +1,3 @@\n+// ${item.path}\n+export const ready = true;\n`
+      : item.status === "D"
+        ? `@@ -1,2 +0,0 @@\n-// ${item.path}\n-export const ready = false;\n`
+        : item.status === "R"
+          ? ""
+          : `@@ -1,3 +1,3 @@\n export const ready = true;\n-export const mode = "old";\n+export const mode = "new";\n`;
+    manyPatches[item.path] = { text: demoPatch(item.path, hunks, item.oldPath) };
+  }
   demoDiffCache = {
     "t-diff-done": {
       files: [
@@ -2834,18 +2875,27 @@ function demoDiffs(): Record<string, DemoDiff> {
         "package.json": { text: manifest, truncated: true },
       },
     },
+    "t-diff-many": { files: manyFiles, patches: manyPatches },
     "t-diff-empty": { files: [], patches: {} },
   };
   return demoDiffCache;
 }
 
+/** 演示模式里撤销过的任务：再拉变更就是空的（真接口撤销后工作树回到基线）。 */
+const demoReverted = new Set<string>();
+
+/** 任务还在用工作树：演示模式里和真接口的 JOB_RUNNING 判定一致。 */
+function demoJobActive(job: Job): boolean {
+  return job.status === "running" || job.status === "queued" || job.status === "waiting";
+}
+
 /** 演示模式的任务变更：形状和真接口一致，没有工作树的照样 409。 */
-export function mockJobDiff(jobs: Record<string, Job>): Pick<HobApi, "jobDiff" | "jobDiffFile" | "jobDiffPatch"> {
+export function mockJobDiff(jobs: Record<string, Job>): Pick<HobApi, "jobDiff" | "jobDiffFile" | "jobDiffPatch" | "jobRevertPreview" | "jobRevert"> {
   function read(id: string): { job: Job; view: DemoDiff } {
     if (!Object.hasOwn(jobs, id)) throw new ApiError(404, t("任务不存在"), "JOB_NOT_FOUND");
     const job = jobs[id];
     if (!job.worktree || job.worktree.cleanedUp) throw new ApiError(409, t("这个任务没有可用的工作树（只读任务，或者工作树已经清理了），看不到改动。"), "JOB_NO_WORKTREE");
-    return { job, view: demoDiffs()[id] ?? { files: [], patches: {} } };
+    return { job, view: demoReverted.has(id) ? { files: [], patches: {} } : demoDiffs()[id] ?? { files: [], patches: {} } };
   }
   return {
     jobDiff: async (id) => {
@@ -2871,6 +2921,25 @@ export function mockJobDiff(jobs: Record<string, Job>): Pick<HobApi, "jobDiff" |
     jobDiffPatch: async (id) => {
       const { view } = read(id);
       return { text: view.files.map((item) => view.patches[item.path]?.text ?? "").join(""), truncated: false };
+    },
+    jobRevertPreview: async (id) => {
+      const { job, view } = read(id);
+      return {
+        jobId: id,
+        base: (job.worktree?.base ?? "6d66091").slice(0, 7),
+        files: view.files.map((item) => ({ path: item.path, status: item.status })),
+        removedFiles: view.files.filter((item) => item.status === "A" || item.status === "R").length,
+        patchBytes: view.files.reduce((sum, item) => sum + new TextEncoder().encode(view.patches[item.path]?.text ?? "").length, 0),
+        running: demoJobActive(job),
+      };
+    },
+    jobRevert: async (id) => {
+      const { job, view } = read(id);
+      if (demoJobActive(job)) throw new ApiError(409, t("任务还在运行，结束后再撤销。"), "JOB_RUNNING");
+      const removedFiles = view.files.filter((item) => item.status === "A" || item.status === "R").length;
+      if (!view.files.length) return { ok: true as const, restored: { files: 0, removedFiles: 0 }, backupPath: null };
+      demoReverted.add(id);
+      return { ok: true as const, restored: { files: view.files.length - removedFiles, removedFiles }, backupPath: `/srv/app/.hob/reverts/${id}.patch` };
     },
   };
 }

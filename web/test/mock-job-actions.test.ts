@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Job } from "../../shared/types.ts";
-import { mockJobActions } from "../src/mock.ts";
+import { mockJobActions, mockJobDiff } from "../src/mock.ts";
 
 function fixture(status: Job["status"], extra: Partial<Job> = {}) {
   const job: Job = { id: "target", assistantId: "hob", title: "test", instruction: "test", createdAt: "2026-01-01", status,
@@ -58,5 +58,33 @@ describe("mock job actions", () => {
     expect(job.status).toBe("queued");
     expect(job.sediment).toBeUndefined();
     expect(job.rounds![0].sediment).toBeUndefined();
+  });
+});
+
+describe("mock 撤销任务改动", () => {
+  const job = (id: string, status: Job["status"]): Job => ({
+    id, assistantId: "hob", title: id, instruction: id, status,
+    createdAt: "2026-12-07T10:00:00Z", stats: { reads: 0, commands: 0, edits: 0 }, activity: [],
+    worktree: { path: `/srv/app-worktrees/${id}`, repoRoot: "/srv/app", branch: "hob/x", base: "6d66091", changedFiles: 24 },
+  });
+
+  it("预览给出要撤的文件、新建的几个、备份大小；撤销后变更变空", async () => {
+    const api = mockJobDiff({ "t-diff-many": job("t-diff-many", "done") });
+    const before = await api.jobDiff("t-diff-many");
+    const preview = await api.jobRevertPreview("t-diff-many");
+    expect(preview.files).toHaveLength(before.files.length);
+    expect(preview.removedFiles).toBe(before.files.filter((file) => file.status === "A" || file.status === "R").length);
+    expect(preview.removedFiles).toBeGreaterThan(0);
+    expect(preview.patchBytes).toBeGreaterThan(0);
+    expect(preview.running).toBe(false);
+    await expect(api.jobRevert("t-diff-many")).resolves.toMatchObject({ ok: true, restored: { removedFiles: preview.removedFiles } });
+    await expect(api.jobDiff("t-diff-many")).resolves.toMatchObject({ stat: { files: 0, additions: 0, deletions: 0 }, files: [] });
+    await expect(api.jobRevertPreview("t-diff-many")).resolves.toMatchObject({ files: [], removedFiles: 0 });
+  });
+
+  it("任务还在跑时预览标 running，撤销给 409 JOB_RUNNING", async () => {
+    const api = mockJobDiff({ "t-diff-running": job("t-diff-running", "running") });
+    await expect(api.jobRevertPreview("t-diff-running")).resolves.toMatchObject({ running: true });
+    await expect(api.jobRevert("t-diff-running")).rejects.toMatchObject({ status: 409, code: "JOB_RUNNING" });
   });
 });

@@ -23,6 +23,32 @@ export const jobChangesEn: Record<string, TranslationEntry> = {
   "重命名的文件": "Renamed file",
   "二进制文件，不显示 diff": "Binary file — no diff to show",
 
+  // 搜索和筛选（文件超过 8 个才出现；超过 20 个先折起来）
+  "搜索文件路径": "Search file paths",
+  "筛选文件": "Filter files",
+  "只看新增": "New only",
+  "只看删除": "Deleted only",
+  "只看修改": "Modified only",
+  "没有匹配的文件": "No matching files",
+  "改了 {n} 个文件，展开": { one: "{n} file changed — expand", other: "{n} files changed — expand" },
+
+  // 撤销这次改动
+  "撤销这次改动": "Revert these changes",
+  "任务运行中，结束后可以撤销": "The job is running — you can revert once it finishes",
+  "会把这 {n} 个文件恢复到任务开始时的状态": { one: "This file goes back to how it was when the job started", other: "These {n} files go back to how they were when the job started" },
+  "其中 {n} 个是任务新建的文件，会被删掉": { one: "{n} of them is a file the job created — it will be deleted", other: "{n} of them are files the job created — they will be deleted" },
+  "撤销前会先备份成 patch，撤销后仍可手动恢复": "A patch is saved first, so you can still restore these changes by hand afterwards",
+  "我确认撤销": "I confirm the revert",
+  "正在撤销…": "Reverting…",
+  "已撤销，备份在 {path}": "Reverted — the backup is at {path}",
+  "已撤销，没有改动需要备份": "Reverted — there were no changes to back up",
+  "任务还在运行，结束后再撤销。": "The job is still running. Revert once it finishes.",
+  "这个任务没有可用的工作树，没法撤销。": "This job has no working tree left, so there is nothing to revert.",
+  "没有权限撤销这次改动。": "You don't have permission to revert these changes.",
+  "撤销没有成功：缺少确认标记。": "The revert didn't go through: the confirmation was missing.",
+  "无法读取撤销预览：{error}": "Couldn't read the revert preview: {error}",
+  "撤销失败：{error}": "Couldn't revert: {error}",
+
   // 展开的 diff
   "正在读取 diff…": "Loading diff…",
   "无法读取这个文件的改动：{error}": "Couldn't read this file's changes: {error}",

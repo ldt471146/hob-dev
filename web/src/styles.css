@@ -7492,11 +7492,36 @@ button.screen,
 @media (hover: hover) {
   .jc-more:hover { color: var(--text); }
 }
+/* 搜索 + 筛选：文件超过 8 个才出现；挤在一行里，筛选用横向滚动的小胶囊 */
+.jc-tools { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
+.jc-search { flex: 1 1 140px; min-width: 0; height: 30px; padding: 0 10px; border-radius: 9px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); font-size: 12.5px; color: var(--text); }
+.jc-search::placeholder { color: var(--text3); }
+.jc-filters { flex: 0 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.jc-filters::-webkit-scrollbar { display: none; }
+.jc-chip { flex: none; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; color: var(--text2); background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); white-space: nowrap; }
+.jc-chip.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 40%, transparent); }
+@media (hover: hover) {
+  .jc-chip:hover { color: var(--text); }
+}
+/* 文件超过 20 个先折成一行，点开才铺列表 */
+.jc-fold { display: block; width: 100%; margin-top: 8px; padding: 9px 10px; border-radius: 10px; border: 1px dashed var(--line); font-size: 12.5px; color: var(--text2); text-align: left; }
+@media (hover: hover) {
+  .jc-fold:hover { color: var(--text); background: var(--hover); }
+}
+/* 撤销：变更区最底下，红色次要按钮 + 不能撤的原因 */
+.jc-revert { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.jc-revert .jc-note { margin-top: 0; }
+.jc-revert-line { margin: 0 0 8px; font-size: 12.5px; line-height: 1.6; color: var(--text2); }
+.jc-revert-line.danger { color: var(--danger); }
+.jc-revert-line.muted { margin-bottom: 12px; color: var(--text3); }
 @media (max-width: 767px) {
   .jc-head { gap: 6px; }
   .jc-row { gap: 6px; padding: 8px; }
   .jc-no { width: 26px; }
   .jc-bin { padding-left: 32px; }
+  .jc-tools { gap: 6px; }
+  .jc-search { flex: 1 1 96px; height: 32px; }
+  .jc-chip { height: 30px; }
 }
 .jd-more {
   font-size: 12.5px;

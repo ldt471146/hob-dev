@@ -6,7 +6,7 @@ import { clampSideWidth, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from "./sidebar-resize
 import { useRef, useSyncExternalStore } from "react";
 import { currentLocale, localeFromBrowser, setLocale as setSharedLocale, t, type Locale } from "../../shared/i18n.ts";
 import { conversationTarget } from "../../shared/push-target.ts";
-import type { JobDiff, JobDiffText } from "./job-changes.ts";
+import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./job-changes.ts";
 import type {
   PluginModelOverridePatch,
   StarredMessage,
@@ -4772,6 +4772,16 @@ export function loadJobDiffFile(jobId: string, path: string): Promise<JobDiffTex
 /** 整份 patch：复制、下载都用它。 */
 export function loadJobDiffPatch(jobId: string): Promise<JobDiffText> {
   return api.jobDiffPatch(jobId);
+}
+
+/** 撤销前的预览：几个文件、其中几个是新建的（会被删掉）、任务是否还在跑。 */
+export function loadJobRevertPreview(jobId: string): Promise<JobRevertPreview> {
+  return api.jobRevertPreview(jobId);
+}
+
+/** 撤销这次改动（服务端先备份成 patch）；成功后调用方自己重新拉变更区。 */
+export function revertJobChanges(jobId: string): Promise<JobRevertResult> {
+  return api.jobRevert(jobId);
 }
 
 /** 打开文件预览（盖在最上层；点 esc 或背景关闭）。 */
