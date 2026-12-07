@@ -8,6 +8,7 @@ import type { SearchSettings, SearchProviderSetting } from "../../shared/search.
 import type { ProviderSettings } from "../../shared/types.ts";
 import { createOpenAISearchProvider } from "./openai-search.ts";
 import { createDeepSeekSearchProvider } from "./deepseek-search.ts";
+import { createTavilyMcpProvider } from "./tavily-mcp.ts";
 import { readSecrets } from "./secrets.ts";
 
 export type SearchClient = ReturnType<typeof createSearchProvider>;
@@ -35,6 +36,10 @@ export class WebSearch {
     if (provider.name === "deepseek" && this.factory === createSearchProvider) {
       return createDeepSeekSearchProvider(keys["search:deepseek"]) as SearchClient;
     }
+    // tavily 走远程 MCP：服务端的 Tavily 兼容 HTTP 接口在鉴权后会挂住，MCP 接口正常。
+    if (provider.name === "tavily" && this.factory === createSearchProvider) {
+      return createTavilyMcpProvider(keys["search:tavily"] ?? "", provider.baseUrl) as unknown as SearchClient;
+    }
     return this.factory(provider.name, { apiKey: keys[`search:${provider.name}`], baseUrl: provider.baseUrl });
   }
   async search(query: string, depth: "fast" | "deep" = "fast", max = 8) {
@@ -48,7 +53,7 @@ export class WebSearch {
     const merged = new Map<string, { title: string; url: string; snippet: string; sources: string[] }>();
     const run = async (p: SearchProviderSetting) => {
       try {
-        const timeoutMs = p.name === "openai" ? (depth === "deep" ? 45_000 : 30_000) : 15_000;
+        const timeoutMs = p.name === "openai" ? (depth === "deep" ? 45_000 : 30_000) : p.name === "tavily" ? 45_000 : 15_000;
         const response = await this.client(p, keys, depth).search(query, count, AbortSignal.timeout(timeoutMs));
         return { p, response };
       } catch (error) { return { p, error: safeError(error, Object.values(keys)) }; }
