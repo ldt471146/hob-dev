@@ -19,7 +19,9 @@ import type {
   ProviderSettings,
   ProviderView,
   ProvidersView,
-  PushView,
+  PushEvents,
+  PushStatusView,
+  PushSubscriptionView,
   RosterEntry,
   Rule,
   SettingsFile,
@@ -45,7 +47,7 @@ import { thinkingText } from "../../../shared/thinking.ts";
 import { Icon, type IconName } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
 import { fitThinking, thinkingLevels } from "../model-list.ts";
-import { currentSubscription, pushSupportIssue } from "../push.ts";
+import { PUSH_EVENT_KEYS, currentSubscription, permissionState, pushDeviceTitle, pushEventLabel, pushSupportIssue, pushTestIssue } from "../push.ts";
 import { fmtWhen } from "../util.ts";
 import { skillOriginText } from "../skill-origin.ts";
 import {
@@ -76,16 +78,17 @@ import {
   loadMemory,
   loadProviders,
   loadLoreImport,
-  loadPush,
+  loadPushStatus,
   importLore,
   openJobs,
-  removePushDevice,
+  removePushDeviceById,
   saveImage,
   saveMemoryLore,
   saveMemoryProvider,
+  savePushConfig,
   saveProvider,
   saveSettings,
-  sendTestPush,
+  sendTestPushToDevice,
   setComposerModelPicker,
   setPalette,
   setSection,
@@ -1478,103 +1481,196 @@ function WorkSection() {
   );
 }
 
-/** 设置 → 通知：本机推送开关、已订阅设备、测试、iOS 说明。 */
+/** 设置 → 通知：总开关、五类事件开关、本机推送的权限、已订阅的设备。 */
 function PushSection() {
   const s = useApp();
   const feedback = useSaveFeedback();
-  const [view, setView] = useState<PushView | null>(null);
+  const [view, setView] = useState<PushStatusView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [endpoint, setEndpoint] = useState<string | null>(null);
-  const [confirmEndpoint, setConfirmEndpoint] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [permission, setPermission] = useState<NotificationPermission | null>(null);
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const supportIssue = pushSupportIssue();
   const supported = supportIssue === null;
 
-  const refreshSubscribed = () =>
-    void currentSubscription().then((subscription) => setEndpoint(subscription?.endpoint ?? null));
-
-  useEffect(() => {
-    void loadPush().then((result) => (result.ok ? setView(result.view) : setLoadError(result.error)));
-    refreshSubscribed();
-  }, []);
-
-  if (loadError) return <div className="note">{loadError}</div>;
-  if (!view) return <Empty>{t("正在读取推送设置…")}</Empty>;
-
-  const denied = supported && typeof Notification !== "undefined" && Notification.permission === "denied";
-  const on = Boolean(endpoint && view.devices.some((device) => device.endpoint === endpoint));
-
-  const toggle = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    setDone(null);
-    try {
-      const result = on ? await disconnectPush() : await connectPush();
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
-      setView(result.view);
-      refreshSubscribed();
-      setDone(on ? t("此设备将不再接收推送") : t("此设备将接收推送"));
-    } finally {
-      setBusy(false);
-    }
+  /** 这台浏览器自己的状态：通知权限、浏览器里有没有订阅（列表里只有 endpoint 的 host，对不上号）。 */
+  const readLocal = async () => {
+    setPermission(supported && typeof Notification !== "undefined" ? Notification.permission : null);
+    setSubscribed(supported ? Boolean(await currentSubscription().catch(() => null)) : false);
   };
 
-  const drop = async (target: string) => {
-    const result = await removePushDevice(target);
+  const refresh = async () => {
+    const result = await loadPushStatus();
+    if (result.ok) {
+      setView(result.view);
+      setLoadError(null);
+    } else setLoadError(result.error);
+    await readLocal();
+  };
+
+  useEffect(() => {
+    void refresh();
+    // 去浏览器的站点设置里改完权限回来，重新读一次
+    const onVisible = () => { if (document.visibilityState === "visible") void readLocal(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const reset = () => { setError(null); setDone(null); };
+
+  /** 总开关 / 事件开关：改完用服务端回的视图刷新，不自己猜。 */
+  const patch = async (key: string, body: { enabled?: boolean; events?: Partial<PushEvents> }) => {
+    if (busy) return;
+    setBusy(key);
+    reset();
+    const result = await savePushConfig(body);
+    setBusy(null);
+    if (!result.ok) { setError(result.error); return; }
+    setView(result.view);
+  };
+
+  /** 这台设备：在浏览器里订阅 / 退订（订阅按钮仍旧走旧接口，新接口只做开关和按 id 退订）。 */
+  const toggleLocal = async () => {
+    if (busy) return;
+    setBusy("local");
+    reset();
+    const result = subscribed ? await disconnectPush() : await connectPush();
+    setBusy(null);
+    if (!result.ok) { setError(result.error); return; }
+    setDone(subscribed ? t("此设备将不再接收推送") : t("此设备将接收推送"));
+    await refresh();
+  };
+
+  const test = async (device: PushSubscriptionView) => {
+    if (busy) return;
+    setBusy(`test:${device.id}`);
+    reset();
+    const result = await sendTestPushToDevice(device.id);
+    setBusy(null);
     if (!result.ok) {
-      setError(result.error);
+      const issue = pushTestIssue(result.status);
+      if (issue === "gone") {
+        setError(t("这台设备已经不在了，列表已更新。"));
+        await refresh();
+      } else if (issue === "rejected") setError(t("推送服务拒绝了这条通知：{error}", { error: result.error }));
+      else setError(result.error);
+      return;
+    }
+    if (result.sent) setDone(t("测试通知已发送"));
+    else if (result.removed) {
+      // 推送服务说这台设备已经没了，服务端顺手删掉，列表跟着更新
+      setError(t("这台设备的订阅已失效，已自动移除。"));
+      await refresh();
+    } else setDone(t("未发送：这台设备尚未订阅"));
+  };
+
+  const drop = async (device: PushSubscriptionView) => {
+    if (busy) return;
+    setBusy(`remove:${device.id}`);
+    reset();
+    const result = await removePushDeviceById(device.id);
+    setBusy(null);
+    setConfirmId(null);
+    if (!result.ok) {
+      if (pushTestIssue(result.status) === "gone") {
+        setError(t("这台设备已经不在了，列表已更新。"));
+        await refresh();
+      } else setError(result.error);
       return;
     }
     setView(result.view);
-    setConfirmEndpoint(null);
-    refreshSubscribed();
+    await readLocal();
   };
 
-  const test = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    setDone(null);
-    try {
-      const result = await sendTestPush();
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
-      if (result.sent) setDone(t("测试通知已发送"));
-      else if (result.removed) {
-        // 订阅已经失效被服务端删了：刷新列表，开关会显示成关
-        setError(t("这台设备的订阅已失效，已移除；请重新开启本机推送"));
-        void loadPush().then((next) => next.ok && setView(next.view));
-      } else setDone(t("未发送：这台设备尚未订阅"));
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (loadError) {
+    return (
+      <>
+        <PageHead title={t("通知")} desc={t("本机推送与已订阅的设备。")} />
+        <div className="badline" role="status">{loadError}</div>
+        <div className="ctl">
+          <button className="hob-btn" onClick={() => void refresh()}>{t("重试")}</button>
+        </div>
+      </>
+    );
+  }
+  if (!view) return <Empty>{t("正在读取推送设置…")}</Empty>;
+
+  const perm = permissionState(permission);
 
   return (
     <>
       <PageHead title={t("通知")} desc={t("本机推送与已订阅的设备。")} />
+      {error ? <div className="badline push-msg" role="status">{error}</div> : done ? <div className="okline push-msg" role="status">{done}</div> : null}
+
+      <Group>
+        <div className="lbl">{t("通知总开关")}</div>
+        <div className="push-row">
+          <span className="n">{t("接收通知")}</span>
+          <button
+            role="switch"
+            aria-checked={view.enabled}
+            aria-label={t("接收通知")}
+            className={`tog${view.enabled ? "" : " off"}`}
+            title={view.enabled ? t("关闭通知") : t("开启通知")}
+            disabled={busy !== null}
+            onClick={() => void patch("enabled", { enabled: !view.enabled })}
+          />
+        </div>
+        <div className="note">{t("关掉后所有设备都收不到通知。")}</div>
+      </Group>
+
+      <Group>
+        <div className="lbl">{t("通知内容")}</div>
+        {PUSH_EVENT_KEYS.map((key) => {
+          const label = pushEventLabel(key);
+          const on = view.events[key];
+          return (
+            <Fragment key={key}>
+              <div className="push-row">
+                <span className="n">{label}</span>
+                <button
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={label}
+                  className={`tog${on ? "" : " off"}`}
+                  title={on ? t("关闭这个通知") : t("开启这个通知")}
+                  disabled={busy !== null}
+                  onClick={() => void patch(`event:${key}`, { events: { [key]: !on } })}
+                />
+              </div>
+              {key === "routine" ? <div className="note">{t("定时任务的通知可能会比较吵。")}</div> : null}
+            </Fragment>
+          );
+        })}
+      </Group>
 
       <Group>
         <div className="lbl">{t("本机推送")}</div>
         {supported ? (
-          <div className="ctl">
-            <span style={{ fontSize: 14 }}>{t("需要我回答或做完时通知我")}</span>
-            <span className="sp" />
-            <button
-              className={`tog${on ? "" : " off"}`}
-              title={on ? t("关闭本机推送") : t("开启本机推送")}
-              onClick={() => void toggle()}
-              disabled={busy}
-            />
-          </div>
+          <>
+            <div className="push-row">
+              <span className="n">{t("在这台设备上接收通知")}</span>
+              <button
+                role="switch"
+                aria-checked={subscribed}
+                aria-label={t("在这台设备上接收通知")}
+                className={`tog${subscribed ? "" : " off"}`}
+                title={subscribed ? t("关闭本机推送") : t("开启本机推送")}
+                disabled={busy !== null}
+                onClick={() => void toggleLocal()}
+              />
+            </div>
+            <div className="push-row">
+              <span className="n">{t("浏览器通知权限")}</span>
+              <span className={`push-perm${perm.tone ? ` ${perm.tone}` : ""}`}>{perm.text}</span>
+            </div>
+            {permission === "denied" ? <div className="note">{t("已拒绝。在浏览器的站点设置里允许通知（点地址栏左侧的图标 → 通知 → 允许），改完刷新本页。")}</div> : null}
+            {permission === "default" ? <div className="note">{t("还没允许。打开上面的开关时浏览器会问你要不要允许。")}</div> : null}
+          </>
         ) : (
           <div className="sline">
             {supportIssue === "insecure-context"
@@ -1582,36 +1678,43 @@ function PushSection() {
               : t("这个浏览器不支持推送：请使用 Chrome、Edge、Safari 16.4+，或在 iPhone 上将 Hob 添加到主屏幕。")}
           </div>
         )}
-        {denied ? (
-          <div className="note">
-            {t("浏览器已拒绝通知权限：点击地址栏左侧的图标 → 通知 → 允许，然后刷新本页并重新开启。")}
-          </div>
-        ) : null}
         <div className="note">{t("页面在前台时不推送，页面不在前台或锁屏时才推送。各助手还需在助手设置中开启「需要我回答或做完时通知我」。")}</div>
         <div className="note">{t("在 iPhone 上需先将 Hob 添加到主屏幕，再从主屏幕打开才能接收推送。")}</div>
       </Group>
 
       <Group>
         <div className="lbl">{t("已订阅的设备")}</div>
-        {view.devices.length ? (
-          view.devices.map((device) => (
-            <div className="dev" key={device.endpoint}>
-              <span className="n">{device.label}</span>
-              <span className="tm">{fmtWhen(device.createdAt)}</span>
-              <span className="sp" />
-              {confirmEndpoint === device.endpoint ? <><span className="note">{t("确认删除？")}</span><button className="hob-btn" onClick={() => setConfirmEndpoint(null)}>{t("取消")}</button><button className="hob-btn hob-btn-danger" onClick={() => void drop(device.endpoint)}>{t("确认删除")}</button></> : <button className="del" title={t("删除这台设备")} onClick={() => setConfirmEndpoint(device.endpoint)}>{t("删除")}</button>}
+        {view.subscriptions.length ? view.subscriptions.map((device) => (
+          <div className="dev" key={device.id}>
+            <div className="dev-main">
+              <span className="n">{pushDeviceTitle(device)}</span>
+              <span className="tm">{device.endpointHost}</span>
+              <span className="tm">{device.lastUsedAt ? t("最后使用 {when}", { when: fmtWhen(device.lastUsedAt) }) : t("还没有推送成功过")}</span>
             </div>
-          ))
-        ) : (
-          <Empty>{t("暂无已订阅的设备")}</Empty>
+            <div className="dev-acts">
+              {confirmId === device.id ? (
+                <>
+                  <span className="note">{t("确认删除？")}</span>
+                  <button className="hob-btn" onClick={() => setConfirmId(null)}>{t("取消")}</button>
+                  <button className="hob-btn hob-btn-danger" disabled={busy !== null} onClick={() => void drop(device)}>{t("确认删除")}</button>
+                </>
+              ) : (
+                <>
+                  <button className="hob-btn" disabled={busy !== null} onClick={() => void test(device)}>
+                    {busy === `test:${device.id}` ? t("正在发送…") : t("发送测试通知")}
+                  </button>
+                  <button className="del" title={t("删除这台设备")} disabled={busy !== null} onClick={() => setConfirmId(device.id)}>{t("移除")}</button>
+                </>
+              )}
+            </div>
+          </div>
+        )) : (
+          <>
+            <Empty>{t("暂无已订阅的设备")}</Empty>
+            <div className="note">{t("在你的浏览器里允许通知才能收到。")}</div>
+            <div className="note">{t("手机上的 APK 收不到通知：它是 WebView 外壳，不支持 Web Push。要收到得用浏览器打开 Hob，再「添加到主屏幕」（iOS 需要 16.4 以上，并添加到主屏幕）。")}</div>
+          </>
         )}
-        <div className="ctl">
-          <button className="hob-btn" onClick={() => void test()} disabled={busy || !view.devices.length}>
-            {t("发送测试通知")}
-          </button>
-          {done && !error ? <span className="okline">{done}</span> : null}
-          {error ? <span className="badline">{error}</span> : null}
-        </div>
       </Group>
 
       <Group>

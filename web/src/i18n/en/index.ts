@@ -10,6 +10,7 @@ import { rowMenuEn } from "./row-menu.ts";
 import { homeFoldEn } from "./home-fold.ts";
 import { contextEn } from "./context.ts";
 import { homeContextEn } from "./home-context.ts";
+import { notificationsEn } from "./notifications.ts";
 
 // 各区域一个文件，分票翻译时互不冲突；导入这个文件就把词条并进 t() 用的总表
-addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn, ...homeGroupsEn, ...rowMenuEn, ...homeFoldEn, ...contextEn, ...homeContextEn });
+addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn, ...homeGroupsEn, ...rowMenuEn, ...homeFoldEn, ...contextEn, ...homeContextEn, ...notificationsEn });

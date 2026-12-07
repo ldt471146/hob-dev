@@ -2,6 +2,7 @@
 import { t } from "../../shared/i18n.ts";
 import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
 import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
+import { PUSH_WRITE_HEADER, PUSH_WRITE_HEADER_VALUE } from "../../shared/push.ts";
 import {
   CONTEXT_RESET_CONFIRM,
   CONTEXT_WRITE_HEADER,
@@ -98,6 +99,8 @@ import type {
   ProvidersView,
   PushSubscriptionJson,
   PairCodeView,
+  PushEvents,
+  PushStatusView,
   PushView,
   Routine,
   RoutineTick,
@@ -456,9 +459,15 @@ export interface HobApi {
   fileMeta(path: string): Promise<FileMeta>;
   jobFiles(jobId: string, path?: string): Promise<JobFilesView>;
   push(): Promise<PushView>;
+  /** 设置 → 通知：总开关、事件开关、已订阅设备（endpoint 只有 host）。 */
+  pushStatus(): Promise<PushStatusView>;
+  patchPushConfig(patch: { enabled?: boolean; events?: Partial<PushEvents> }): Promise<PushStatusView>;
+  /** 按 id 退订一台设备（不碰本机浏览器里的订阅）。 */
+  unsubscribePushDevice(id: string): Promise<PushStatusView>;
+  /** 按 id 给一台设备发测试通知。 */
+  testPushDevice(id: string): Promise<{ sent: number; removed: number }>;
   subscribePush(subscription: PushSubscriptionJson, label: string): Promise<PushView>;
   unsubscribePush(endpoint: string): Promise<PushView>;
-  testPush(endpoint?: string): Promise<{ sent: number; removed: number; error?: string }>;
   visibility(clientId: string, visible: boolean, target: string | null, opts?: { keepalive?: boolean }): Promise<void>;
   events(handlers: EventHandlers, clientId?: string): () => void;
 }
@@ -817,6 +826,10 @@ export const realApi: HobApi = {
   fileMeta: (path) => req<FileMeta>(`/api/files/meta?path=${encodeURIComponent(path)}`),
   jobFiles: (jobId, path) => req<JobFilesView>(`/api/jobs/${encodeURIComponent(jobId)}/files${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   push: () => req<PushView>("/api/push"),
+  pushStatus: () => req<PushStatusView>("/api/push/status"),
+  patchPushConfig: (patch) => req<PushStatusView>("/api/push/config", json(patch, "PATCH", PUSH_WRITE_HEADERS)),
+  unsubscribePushDevice: (id) => req<PushStatusView>("/api/push/unsubscribe", json({ id }, "POST", PUSH_WRITE_HEADERS)),
+  testPushDevice: (id) => req<{ sent: number; removed: number }>("/api/push/test", json({ id })),
   // 服务端回 { device, push }：取 push 那份视图
   subscribePush: (subscription, label) =>
     req<{ push: PushView }>("/api/push/subscribe", json({ subscription, label })).then((r) => r.push),
@@ -826,8 +839,6 @@ export const realApi: HobApi = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ endpoint }),
     }),
-  testPush: (endpoint) =>
-    req<{ sent: number; removed: number; error?: string }>("/api/push/test", json(endpoint ? { endpoint } : {})),
   visibility: (clientId, visible, target, opts) =>
     req<void>("/api/visibility", {
       ...json({ clientId, visible, target }),
@@ -950,6 +961,9 @@ export const realApi: HobApi = {
  * 单独成一组，不塞进 HobApi：演示（mock）里用不到，也不该让假后端去实现。
  */
 const PACK_WRITE_HEADERS = { [HOBPACK_WRITE_HEADER]: HOBPACK_WRITE_HEADER_VALUE };
+
+/** 通知的写接口（总开关 / 事件开关 / 按 id 退订）要带 `X-Hob-Push-Request: 1`，服务端拿它挡跨站表单。 */
+const PUSH_WRITE_HEADERS = { [PUSH_WRITE_HEADER]: PUSH_WRITE_HEADER_VALUE };
 
 export const hobpack = {
   /** 导出预览：返回清单、脱敏检查结果和一次性 exportId（有它才能下载）。 */

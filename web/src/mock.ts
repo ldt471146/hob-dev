@@ -48,6 +48,8 @@ import type {
   ProviderSettings,
   ProvidersView,
   PushSubscriptionJson,
+  PushEvents,
+  PushStatusView,
   PushView,
   RewindResult,
   ScratchpadEntry,
@@ -3767,6 +3769,22 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     email: db.settings.settings.push.email,
     devices: clone(devices),
   });
+  /** 模拟模式的通知开关：和真服务一样，总开关默认开、定时任务默认关。 */
+  const pushEvents: PushEvents = { jobDone: true, jobFailed: true, jobWaiting: true, approval: true, routine: false };
+  let pushEnabled = true;
+  const pushDeviceId = (endpoint: string) => `d-${endpoint.split("/").pop() ?? endpoint}`;
+  const pushStatusView = (): PushStatusView => ({
+    enabled: pushEnabled,
+    vapidPublicKey: "BOmockVapidPublicKeyForPreviewOnly",
+    events: { ...pushEvents },
+    subscriptions: devices.map((device) => ({
+      id: pushDeviceId(device.endpoint),
+      endpointHost: device.endpoint.replace(/^https?:\/\//, "").split("/")[0] ?? "push.example",
+      label: device.label,
+      createdAt: device.createdAt,
+      lastUsedAt: device.createdAt,
+    })),
+  });
 
   /** 模拟模式的任务过程：拿活动流拼一份，只为看界面。 */
   const stepsOf = (job: Job): JobStep[] => {
@@ -5758,6 +5776,18 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return { files, total: files.length, directoryCount, fileCount: files.length - directoryCount };
     },
     push: async () => pushView(),
+    pushStatus: async () => pushStatusView(),
+    patchPushConfig: async (patch) => {
+      if (typeof patch.enabled === "boolean") pushEnabled = patch.enabled;
+      if (patch.events) Object.assign(pushEvents, patch.events);
+      return pushStatusView();
+    },
+    unsubscribePushDevice: async (id: string) => {
+      const i = devices.findIndex((device) => pushDeviceId(device.endpoint) === id);
+      if (i >= 0) devices.splice(i, 1);
+      return pushStatusView();
+    },
+    testPushDevice: async () => ({ sent: 1, removed: 0 }),
     subscribePush: async (subscription: PushSubscriptionJson, label: string) => {
       const rest = devices.filter((device) => device.endpoint !== subscription.endpoint);
       devices.splice(0, devices.length, ...rest, {
@@ -5772,7 +5802,6 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       if (i >= 0) devices.splice(i, 1);
       return pushView();
     },
-    testPush: async () => ({ sent: 1, removed: 0 }),
     visibility: async () => {},
     events: (handlers) => {
       listeners.add(handlers.onEvent);

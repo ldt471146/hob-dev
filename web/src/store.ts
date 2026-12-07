@@ -53,6 +53,8 @@ import type {
   ProviderImportView,
   ProvidersView,
   PairCodeView,
+  PushEvents,
+  PushStatusView,
   PushView,
   RewindResult,
   Routine,
@@ -1219,11 +1221,32 @@ export const clearDoneLocalScratchpad = (date?: string) => localMemoryResult(api
 
 export type PushResult = { ok: true; view: PushView } | { ok: false; error: string };
 
+/** 设置 → 通知的状态视图：失败时带上 HTTP 状态码，界面按 404 / 502 分支。 */
+export type PushStatusResult = { ok: true; view: PushStatusView } | { ok: false; error: string; status?: number };
+
 export async function loadPush(): Promise<PushResult> {
   try {
     return { ok: true, view: await api.push() };
   } catch (e) {
     return { ok: false, error: t("无法读取推送设置：{error}", { error: errText(e) }) };
+  }
+}
+
+/** 设置 → 通知：总开关、五类事件开关、已订阅的设备。 */
+export async function loadPushStatus(): Promise<PushStatusResult> {
+  try {
+    return { ok: true, view: await api.pushStatus() };
+  } catch (e) {
+    return { ok: false, error: t("无法读取推送设置：{error}", { error: errText(e) }), status: statusOf(e) };
+  }
+}
+
+/** 改总开关 / 某类事件要不要推，拿回新的状态视图。 */
+export async function savePushConfig(patch: { enabled?: boolean; events?: Partial<PushEvents> }): Promise<PushStatusResult> {
+  try {
+    return { ok: true, view: await api.patchPushConfig(patch) };
+  } catch (e) {
+    return { ok: false, error: t("保存通知设置失败：{error}", { error: errText(e) }), status: statusOf(e) };
   }
 }
 
@@ -1293,15 +1316,28 @@ export async function removePushDevice(endpoint: string): Promise<PushResult> {
   }
 }
 
-/** 设置页的「发送测试通知」：发给这台设备。 */
-export async function sendTestPush(): Promise<{ ok: true; sent: number; removed: number } | { ok: false; error: string }> {
-  const subscription = await currentSubscription();
+/** 按 id 退订设备列表里的一台（旧接口按 endpoint，这个是新接口，要标记头）。 */
+export async function removePushDeviceById(id: string): Promise<PushStatusResult> {
   try {
-    const result = await api.testPush(subscription?.endpoint);
+    return { ok: true, view: await api.unsubscribePushDevice(id) };
+  } catch (e) {
+    return { ok: false, error: t("删除设备失败：{error}", { error: errText(e) }), status: statusOf(e) };
+  }
+}
+
+/** 设置页每台设备的「发送测试通知」：只发给这一台。 */
+export async function sendTestPushToDevice(id: string): Promise<{ ok: true; sent: number; removed: number } | { ok: false; error: string; status?: number }> {
+  try {
+    const result = await api.testPushDevice(id);
     return { ok: true, sent: result.sent, removed: result.removed };
   } catch (e) {
-    return { ok: false, error: errText(e) };
+    return { ok: false, error: errText(e), status: statusOf(e) };
   }
+}
+
+/** ApiError 的 HTTP 状态码；网络不通是 0，其余异常没有状态码。 */
+function statusOf(error: unknown): number | undefined {
+  return error instanceof ApiError ? error.status : undefined;
 }
 
 /* ---------------- 主题 ---------------- */

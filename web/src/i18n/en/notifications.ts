@@ -1,0 +1,30 @@
+import type { TranslationEntry } from "../../../../shared/i18n-en.ts";
+
+/** English translations for 设置 → 通知 (Web Push switches, permission, subscribed devices). */
+export const notificationsEn: Record<string, TranslationEntry> = {
+  "通知总开关": "Notification master switch",
+  "接收通知": "Receive notifications",
+  "关掉后所有设备都收不到通知。": "When this is off, no device receives notifications.",
+  "通知内容": "What to notify me about",
+  "任务完成": "Job finished",
+  "任务失败": "Job failed",
+  "等你回复": "Waiting for your reply",
+  "关闭这个通知": "Turn this notification off",
+  "开启这个通知": "Turn this notification on",
+  "定时任务的通知可能会比较吵。": "Schedule notifications can get noisy.",
+  "在这台设备上接收通知": "Receive notifications on this device",
+  "浏览器通知权限": "Browser notification permission",
+  "已允许": "Allowed",
+  "还没允许": "Not allowed yet",
+  "还没允许。打开上面的开关时浏览器会问你要不要允许。": "Not allowed yet. The browser will ask when you turn the switch above on.",
+  "已拒绝。在浏览器的站点设置里允许通知（点地址栏左侧的图标 → 通知 → 允许），改完刷新本页。": "Blocked. Allow notifications in the browser's site settings (open the icon to the left of the address bar → Notifications → Allow), then refresh this page.",
+  "最后使用 {when}": "Last used {when}",
+  "还没有推送成功过": "No notification delivered yet",
+  "正在发送…": "Sending…",
+  "这台设备已经不在了，列表已更新。": "This device is no longer there. The list has been updated.",
+  "推送服务拒绝了这条通知：{error}": "The push service rejected this notification: {error}",
+  "这台设备的订阅已失效，已自动移除。": "This device's subscription had expired and was removed.",
+  "在你的浏览器里允许通知才能收到。": "Allow notifications in your browser to receive them.",
+  "手机上的 APK 收不到通知：它是 WebView 外壳，不支持 Web Push。要收到得用浏览器打开 Hob，再「添加到主屏幕」（iOS 需要 16.4 以上，并添加到主屏幕）。": "Notifications don't reach the phone APK: it is a WebView shell and does not support Web Push. To receive them, open Hob in a browser and add it to the Home Screen (on iOS you need 16.4 or later and adding it to the Home Screen).",
+  "保存通知设置失败：{error}": "Couldn't save notification settings: {error}",
+};

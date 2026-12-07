@@ -26,6 +26,42 @@ export function deviceLabel(userAgent: string): string {
   return t("浏览器");
 }
 
+/** 设备列表里显示的名字：订阅时报的名字优先，没有就按 ua 认（都不认识就是「浏览器」）。 */
+export function pushDeviceTitle(device: { label?: string; ua?: string }): string {
+  const label = device.label?.trim();
+  return label ? label : deviceLabel(device.ua ?? "");
+}
+
+/** 浏览器通知权限的显示：文案 + 颜色（ok 绿、bad 红、空是默认灰）。 */
+export function permissionState(permission: NotificationPermission | null | undefined): { text: string; tone: "ok" | "bad" | "" } {
+  if (permission === "granted") return { text: t("已允许"), tone: "ok" };
+  if (permission === "denied") return { text: t("已拒绝"), tone: "bad" };
+  return { text: t("还没允许"), tone: "" };
+}
+
+/** 设置页的五类通知，顺序固定；名字显示时再翻。 */
+export const PUSH_EVENT_KEYS = ["jobDone", "jobFailed", "jobWaiting", "approval", "routine"] as const;
+export type PushEventKey = (typeof PUSH_EVENT_KEYS)[number];
+
+export function pushEventLabel(key: PushEventKey): string {
+  switch (key) {
+    case "jobDone": return t("任务完成");
+    case "jobFailed": return t("任务失败");
+    case "jobWaiting": return t("等你回复");
+    case "approval": return t("等你确认");
+    case "routine": return t("定时任务");
+  }
+}
+
+/** 测试通知失败怎么解释：404 是这台设备已经不在了，502 是推送服务拒收，其余照原样显示。 */
+export type PushTestIssue = "gone" | "rejected" | "other";
+
+export function pushTestIssue(status: number | undefined): PushTestIssue {
+  if (status === 404) return "gone";
+  if (status === 502) return "rejected";
+  return "other";
+}
+
 /** VAPID 公钥是 base64url，PushManager 要 Uint8Array。 */
 export function base64ToBytes(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");

@@ -6043,16 +6043,52 @@ button:not(:disabled):active {
 .settings-page.narrow .set-mgroup-card .setitem-chev {
   color: var(--text3);
 }
-/* 设置 → 通知：已订阅的设备一行（名称、时间、删除） */
-.dev {
+/* 设置 → 通知：页头下面的结果 / 失败提示，和下面的分组拉开一点 */
+.push-msg {
+  margin-bottom: 14px;
+}
+/* 设置 → 通知：一行开关（左边名字、右边开关），名字长也不把开关挤出屏幕 */
+.push-row {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.push-row .n {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+/* 浏览器通知权限：已允许绿、已拒绝红、还没允许灰 */
+.push-perm {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--text2);
+}
+.push-perm.ok {
+  color: var(--ok);
+}
+.push-perm.bad {
+  color: var(--danger);
+}
+/* 设置 → 通知：已订阅的设备一行（名称、推送服务域名、最后使用；右边测试 / 移除），手机上按钮换到下一行 */
+.dev {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
   padding: 10px 2px;
   border-top: 1px solid var(--line);
 }
 .dev:first-of-type {
   border-top: 0;
+}
+.dev-main {
+  flex: 1 1 170px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .dev .n {
   font-size: 14px;
@@ -6061,9 +6097,20 @@ button:not(:disabled):active {
 .dev .tm {
   font-size: 12.5px;
   color: var(--text3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.dev .sp {
-  flex: 1;
+.dev-acts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.dev-acts .note {
+  margin: 0;
 }
 .dev .del {
   font-size: 12.5px;
