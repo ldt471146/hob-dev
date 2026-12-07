@@ -21,6 +21,7 @@ export const notificationsEn: Record<string, TranslationEntry> = {
   "最后使用 {when}": "Last used {when}",
   "还没有推送成功过": "No notification delivered yet",
   "正在发送…": "Sending…",
+  "发测试通知": "Send test",
   "这台设备已经不在了，列表已更新。": "This device is no longer there. The list has been updated.",
   "推送服务拒绝了这条通知：{error}": "The push service rejected this notification: {error}",
   "这台设备的订阅已失效，已自动移除。": "This device's subscription had expired and was removed.",

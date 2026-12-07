@@ -1701,7 +1701,7 @@ function PushSection() {
               ) : (
                 <>
                   <button className="hob-btn" disabled={busy !== null} onClick={() => void test(device)}>
-                    {busy === `test:${device.id}` ? t("正在发送…") : t("发送测试通知")}
+                    {busy === `test:${device.id}` ? t("正在发送…") : t("发测试通知")}
                   </button>
                   <button className="del" title={t("删除这台设备")} disabled={busy !== null} onClick={() => setConfirmId(device.id)}>{t("移除")}</button>
                 </>
