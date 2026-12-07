@@ -185,6 +185,15 @@ describe("task change view", () => {
     expect(truncatedText.startsWith("diff --git")).toBe(true);
   });
 
+  it("includes binary contents in the whole patch so it can be applied", async () => {
+    const whole = await request(`/api/jobs/${JOB}/diff.patch`);
+    expect(whole.status).toBe(200);
+    const text = await whole.text();
+    // 带 --binary 时二进制以「GIT binary patch」形式内联，才能 git apply
+    expect(text).toContain("GIT binary patch");
+    expect(text).not.toContain("Binary files a/bin/blob.dat and /dev/null differ");
+  });
+
   it("explains a job without a worktree and a job that does not exist", async () => {
     const job = hob.runtime.store.job(JOB)!;
     hob.runtime.store.saveJob({ ...job, worktree: { ...job.worktree!, cleanedUp: true } });

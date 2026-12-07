@@ -251,7 +251,7 @@ export function readJobDiffPatch(tree: JobWorktree): Promise<{ text: string; tru
     const base = await diffBase(tree);
     const patch = await withDiffIndex(tree, base, (config, env) => gitCapped(
       tree.path,
-      ["diff", ...DIFF_FLAGS, base, "--"],
+      ["diff", ...DIFF_FLAGS, "--binary", base, "--"],
       { config, env, timeoutMs: DIFF_TIMEOUT_MS, maxBytes: DIFF_TOTAL_LIMIT },
     ));
     return clip(patch);
