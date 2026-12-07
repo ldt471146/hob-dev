@@ -7,6 +7,9 @@ import { t } from "../../shared/i18n.ts";
 /** 知识库页里「库」那一栏的伪分类：列所有库的卡片，不是某个库。 */
 export const COLLECTIONS_VIEW = "collections";
 
+/** 知识库页里「使用统计」那一栏的伪分类：看条目被命中 / 读取的情况，不列文件。 */
+export const STATS_VIEW = "stats";
+
 /** 老库没有 domain，按素材算（服务端迁移前也能显示对）。 */
 export function domainOf(collection: Pick<KnowledgeCollection, "domain">): KnowledgeDomain {
   return collection.domain ?? "material";

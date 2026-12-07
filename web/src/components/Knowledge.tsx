@@ -18,8 +18,9 @@ import { FilePreviewOverlay } from "./FilePreview.tsx";
 import { KnowledgeCollectionDialog } from "./KnowledgeCollectionForm.tsx";
 import { t } from "../../../shared/i18n.ts";
 import {
-  COLLECTIONS_VIEW, collectionDescription, collectionUnreachable, domainGroups, scopeBadge, scopeDetail, scopeOf,
+  COLLECTIONS_VIEW, STATS_VIEW, collectionDescription, collectionUnreachable, domainGroups, scopeBadge, scopeDetail, scopeOf,
 } from "../knowledge-collections.ts";
+import { KnowledgeStatsPanel } from "./StatsPanel.tsx";
 
 export { collectionDeleteText } from "../knowledge-collections.ts";
 
@@ -44,6 +45,7 @@ function categoryLabel(category: string): string {
     case "output": return t("助手产出");
     case "chat": return t("对话上传");
     case COLLECTIONS_VIEW: return t("所有知识库");
+    case STATS_VIEW: return t("使用统计");
     default: return category;
   }
 }
@@ -73,7 +75,7 @@ function NameInput({ initial = "", label, save, cancel }: { initial?: string; la
 
 function Categories({ collections, selected, narrow, onCreate, onEdit }: { collections: KnowledgeCollection[]; selected: string; narrow: boolean; onCreate: () => void; onEdit: (collection: KnowledgeCollection) => void }) {
   const rows = <>
-      {[COLLECTIONS_VIEW, "all", "output", "chat"].map((id) => (
+      {[COLLECTIONS_VIEW, STATS_VIEW, "all", "output", "chat"].map((id) => (
         <div key={id}>
           <button className={`navrow${selected === id ? " sel" : ""}`} onClick={() => setKnowledgeFilter({ category: id })}>
             {categoryLabel(id)}
@@ -390,6 +392,7 @@ export function Knowledge({ narrow, leaving }: { narrow: boolean; leaving: boole
     return () => window.removeEventListener("keydown", onKey);
   }, [s.page, preview]);
   const board = knowledge.category === COLLECTIONS_VIEW;
+  const stats = knowledge.category === STATS_VIEW;
   const selected = knowledge.collections.find((c) => c.id === knowledge.category);
   return (
     <main className={`setpage knowledge${narrow ? " narrow" : ""}${preview && !narrow ? " has-preview" : ""}${preview?.full && !narrow ? " preview-full" : ""}${leaving ? " leaving" : ""}`}>
@@ -407,7 +410,9 @@ export function Knowledge({ narrow, leaving }: { narrow: boolean; leaving: boole
         onEdit={(collection) => setEditing(collection)}
       />
       <section className="knowledge-main">
-        {board ? (
+        {stats ? (
+          <KnowledgeStatsPanel />
+        ) : board ? (
           <CollectionBoard
             knowledge={knowledge}
             groups={s.groups}

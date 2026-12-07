@@ -39,6 +39,7 @@ import {
 import type { Palette } from "../palette.ts";
 import type { SkillImportSource, SkillImportView, SkillsView, SkillView } from "../../../shared/skills.ts";
 import { Markdown } from "./Markdown.tsx";
+import { SkillStatsPanel } from "./StatsPanel.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 const DesktopScreen = lazy(() => import("./DesktopView.tsx").then((module) => ({ default: module.DesktopView })) );
 import { SCORE_STAGES, contextText, guessModelScores, scoreLabel, scoreSummary } from "../../../shared/model-note.ts";
@@ -2334,6 +2335,7 @@ function SkillsSection() {
   return (
     <>
       <PageHead title={t("技能")} desc={t("这里的技能所有助手都能用，任务按需读取。助手也能改 Hob 的技能；Lore 和本机目录里的只读，去原处改。同名时 Hob 的技能优先，其次是 Lore，最后是本机目录。")} />
+      <SkillStatsPanel />
       <Group>
         <div className="lbl">{t("Hob 的技能")}</div>
         <div className="group-card settings-card">

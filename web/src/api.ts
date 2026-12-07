@@ -3,6 +3,7 @@ import { t } from "../../shared/i18n.ts";
 import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
 import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
 import { PUSH_WRITE_HEADER, PUSH_WRITE_HEADER_VALUE } from "../../shared/push.ts";
+import { STATS_WRITE_HEADER, STATS_WRITE_HEADER_VALUE, type KnowledgeStatsView, type SkillStatsView, type StatsResetTarget } from "../../shared/stats.ts";
 import {
   CONTEXT_RESET_CONFIRM,
   CONTEXT_WRITE_HEADER,
@@ -288,6 +289,12 @@ export interface HobApi {
   skillsImport(source: SkillImportSource): Promise<SkillImportView>;
   importSkills(source: SkillImportSource, ids: string[], overwrite: boolean): Promise<SkillImportResult>;
   deleteSkill(id: string): Promise<void>;
+  /** 使用统计：知识库条目的命中 / 读取、每个库的汇总、命中排行和最近检索。 */
+  knowledgeStats(): Promise<KnowledgeStatsView>;
+  /** 使用统计：技能的加载次数、从没加载过的技能和最近加载。 */
+  skillStats(): Promise<SkillStatsView>;
+  /** 清零重新统计（要带 X-Hob-Stats-Request）。 */
+  resetStats(target: StatsResetTarget): Promise<{ ok: true; target: StatsResetTarget }>;
   rollbackGeneralSkill(name: string): Promise<AssistantSkill>;
   desktop(): Promise<DesktopView>;
   desktopScreens(): Promise<{ screens: DesktopScreen[]; profiles: Record<string, string>; users?: Record<string, DesktopScreenUser[]> }>;
@@ -537,6 +544,9 @@ export const realApi: HobApi = {
   skillsImport: (source) => req<SkillImportView>(`/api/skills/import/${source}`),
   importSkills: (source: SkillImportSource, ids: string[], overwrite: boolean) => req<SkillImportResult>(`/api/skills/import/${source}`, json({ ids, overwrite })),
   deleteSkill: (id) => req<void>(`/api/skills/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  knowledgeStats: () => req<KnowledgeStatsView>("/api/knowledge/stats"),
+  skillStats: () => req<SkillStatsView>("/api/skills/stats"),
+  resetStats: (target) => req<{ ok: true; target: StatsResetTarget }>("/api/stats/reset", json({ confirm: "reset", target }, "POST", STATS_WRITE_HEADERS)),
   rollbackGeneralSkill: (name) => req<AssistantSkill>(`/api/skills/${encodeURIComponent(name)}/rollback`, { method: "POST" }),
   desktop: () => req<DesktopView>("/api/desktop"),
   desktopScreens: () => req<{ screens: DesktopScreen[]; profiles: Record<string, string>; users?: Record<string, DesktopScreenUser[]> }>("/api/desktop/screens"),
@@ -978,6 +988,9 @@ const PACK_WRITE_HEADERS = { [HOBPACK_WRITE_HEADER]: HOBPACK_WRITE_HEADER_VALUE 
 
 /** 通知的写接口（总开关 / 事件开关 / 按 id 退订）要带 `X-Hob-Push-Request: 1`，服务端拿它挡跨站表单。 */
 const PUSH_WRITE_HEADERS = { [PUSH_WRITE_HEADER]: PUSH_WRITE_HEADER_VALUE };
+
+/** 重置统计要带 `X-Hob-Stats-Request: 1`，服务端拿它挡跨站表单。 */
+const STATS_WRITE_HEADERS = { [STATS_WRITE_HEADER]: STATS_WRITE_HEADER_VALUE };
 
 /** 人格 / 工作笔记的写接口要带 `X-Hob-Persona-Request: 1`（人格锁定，只有用户能改）。 */
 const PERSONA_WRITE_HEADERS = { [PERSONA_WRITE_HEADER]: PERSONA_WRITE_HEADER_VALUE };

@@ -3,14 +3,13 @@
 import type { Hono } from "hono";
 import type { Context } from "hono";
 import { t } from "../../shared/i18n.ts";
-import { knowledgeStatsView, skillStatsView, type SkillRef } from "../../shared/stats.ts";
+import { knowledgeStatsView, skillStatsView, STATS_WRITE_HEADER, STATS_WRITE_HEADER_VALUE, type SkillRef } from "../../shared/stats.ts";
 import type { VisibleSkill } from "../../shared/skills.ts";
 import { writeGuard } from "./router-write-guard.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { skillOwner, visibleSkills } from "./skills.ts";
 
-export const STATS_WRITE_HEADER = "X-Hob-Stats-Request";
-export const STATS_WRITE_HEADER_VALUE = "1";
+export { STATS_WRITE_HEADER, STATS_WRITE_HEADER_VALUE };
 
 function guard(c: Context): Response | null {
   return writeGuard(c, {

@@ -73,6 +73,7 @@ import type {
 } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
 import type { KnowledgeCollection, KnowledgeCollectionPatch, KnowledgeEntry, KnowledgeGroup } from "../../shared/knowledge.ts";
+import type { KnowledgeStatsView, SkillStatsView, StatsResetTarget } from "../../shared/stats.ts";
 import type { PersonaView } from "../../shared/persona.ts";
 import { defaultSearch, type SearchProviderName, type SearchSettings } from "../../shared/search.ts";
 import { avatarRevisionOf } from "../../shared/assistant-avatar.ts";
@@ -92,7 +93,7 @@ import { applyPalette, flashThemeSwitch, readStoredPalette, storePalette, type P
 import { isNarrow, resolveTheme, updateManifest, updateStatusColor } from "./theme.ts";
 import { popPage, pushPage, removeMissingLivePages, replacePage, selectPanelStack, type PanelPage } from "./panel-stack.ts";
 import { FOLDABLE_SECTIONS, foldedForFilter, type FoldableSection, type HomeFolded } from "./home.ts";
-import { COLLECTIONS_VIEW } from "./knowledge-collections.ts";
+import { COLLECTIONS_VIEW, STATS_VIEW } from "./knowledge-collections.ts";
 export type { FilePreviewState, PanelPage } from "./panel-stack.ts";
 
 export type Theme = "system" | "light" | "dark";
@@ -855,6 +856,34 @@ export async function loadUsage(): Promise<{ ok: true; view: UsageView } | { ok:
     return { ok: true, view: await api.usage() };
   } catch (e) {
     return { ok: false, error: t("无法读取消耗统计：{error}", { error: errText(e) }) };
+  }
+}
+
+/** 使用统计：知识库的命中 / 读取（打开「使用统计」时拉一次）。 */
+export async function loadKnowledgeStats(): Promise<{ ok: true; view: KnowledgeStatsView } | { ok: false; error: string }> {
+  try {
+    return { ok: true, view: await api.knowledgeStats() };
+  } catch (e) {
+    return { ok: false, error: t("无法读取知识库统计：{error}", { error: errText(e) }) };
+  }
+}
+
+/** 使用统计：技能的加载次数和最近加载。 */
+export async function loadSkillStats(): Promise<{ ok: true; view: SkillStatsView } | { ok: false; error: string }> {
+  try {
+    return { ok: true, view: await api.skillStats() };
+  } catch (e) {
+    return { ok: false, error: t("无法读取技能统计：{error}", { error: errText(e) }) };
+  }
+}
+
+/** 清零重新统计；成功后由调用方重新拉一次。 */
+export async function resetStats(target: StatsResetTarget): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await api.resetStats(target);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: t("重置统计失败：{error}", { error: errText(e) }) };
   }
 }
 
@@ -4364,8 +4393,8 @@ export async function loadKnowledge(more = false, refresh = false) {
   if (more && (state.knowledge.loading || !state.knowledge.hasMore)) return;
   const k = state.knowledge;
   const request = ++knowledgeRequest;
-  // 「库」视图只列卡片，不列条目：把库列表拉新就够，不白拿一页文件
-  if (k.category === COLLECTIONS_VIEW) {
+  // 「库」和「使用统计」视图不列条目：把库列表拉新就够，不白拿一页文件
+  if (k.category === COLLECTIONS_VIEW || k.category === STATS_VIEW) {
     try {
       const page = await api.knowledge({ limit: 1 });
       if (request === knowledgeRequest) set({ knowledge: { ...state.knowledge, collections: page.collections, collectionsLoaded: true, loading: false, error: null } });

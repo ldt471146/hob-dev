@@ -78,6 +78,7 @@ import { accessibleCollections, knowledgeGroup, normalizeCollection, type Knowle
 import { WORKING_NOTES_MAX_CHARS, WORKING_NOTES_WARN_CHARS, countNotesChars, type NotesHistorySummary, type PersonaView } from "../../shared/persona.ts";
 import type { PluginLoginView, PluginUpdate, PluginView } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
+import { knowledgeStatsView, skillStatsView, type KnowledgeStatsFile, type KnowledgeStatsView, type SkillRef, type SkillStatsFile, type SkillStatsView } from "../../shared/stats.ts";
 import { ApiError, type HobApi } from "./api.ts";
 import { jobActionsEn } from "../../server/src/i18n/en/user-facing.ts";
 import { addEnglish, currentLocale, t } from "../../shared/i18n.ts";
@@ -3917,6 +3918,82 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       { kind: "assistant", id: "star-demo-code", at: minsAgo(20), text: "可以用这条命令查看温室记录：\n\n```sh\ngarden report --weekly\n```" },
     ];
   }
+  /** 演示用的技能清单：Hob / 本机 / Lore 三档，同名只留优先级最高的一份。 */
+  const mockSkills = () => {
+    const off = db.settings.settings.skills?.disabled ?? [];
+    const skill = (id: string, source: "hob" | "common" | "lore", description: string, content: string, overridden = false, extra: { title?: string; version?: number; updatedAt?: string; rollbackable?: boolean } = {}) =>
+      ({ id, name: id, description, source, content, enabled: !off.includes(`${source}:${id}`), overridden, ...extra });
+    const at = new Date(Date.now() - 86400_000 * 2).toISOString();
+    return { skills: [
+      skill("weekly-report", "hob", "按固定结构整理本周进展、风险和下周计划，生成可直接发出的周报。", "# 周报\n\n1. 汇总本周做完的事\n2. 列出风险和需要的支持\n3. 写下周计划", false, { title: "每周周报", version: 3, updatedAt: at, rollbackable: true }),
+      skill("research", "hob", "查阅可靠来源，交叉核对后整理结论，并为每条结论注明出处。", "# 研究\n\n查阅可靠来源，整理结论并注明出处。", false, { title: "资料研究", version: 1, updatedAt: at, rollbackable: false }),
+      skill("server-checkup", "hob", "检查主机的磁盘、内存、服务状态和最近的错误日志，给出处理建议。", "# 主机巡检\n\n逐台检查磁盘、内存、服务与日志。", false, { title: "主机巡检", version: 2, updatedAt: at, rollbackable: true }),
+      skill("browser", "common", "在浏览器中打开页面、操作并截图，验证改动是否生效。", "# 浏览器\n\n通过浏览器检查和验证页面。"),
+      skill("pdf", "common", "读取、拆分、合并 PDF，提取其中的表格和文字。", "# PDF\n\n处理 PDF 文件。"),
+      skill("research", "common", "通用的资料检索流程。", "# research", true),
+      skill("meeting-notes", "lore", "把会议记录整理成带待办的纪要。", "# 纪要\n\n1. 分段\n2. 列出待办"),
+      skill("release-notes", "lore", "把一批变更整理成可直接发出的发布说明。", "# 发布说明\n\n按模块分组，标注影响面。"),
+    ], loreActive: true, loreUrl: "https://lore.example.com" };
+  };
+
+  /** 演示用的知识库统计：前面的条目命中多，后面的零命中，口径和 /api/knowledge/stats 一样。 */
+  const knowledgeStatsDemo = (): KnowledgeStatsView => {
+    const now = Date.now();
+    const at = (hours: number) => new Date(now - Math.round(hours * 3600_000)).toISOString();
+    const stats: KnowledgeStatsFile = { version: 1, entries: {}, recent: [] };
+    entries.forEach((entry, index) => {
+      const hits = Math.max(0, 6 - index * 2);
+      stats.entries[entry.id] = { hits, reads: hits ? hits + 2 : 0, ...(hits ? { lastHitAt: at(index + 1) } : {}) };
+    });
+    stats.recent = [
+      { at: at(0.4), query: "发布流程", hitEntryIds: entries.slice(0, 2).map((entry) => entry.id) },
+      { at: at(2), query: "报销标准", hitEntryIds: entries.slice(1, 3).map((entry) => entry.id) },
+      { at: at(26), query: "会议纪要模板", hitEntryIds: [] },
+    ];
+    return knowledgeStatsView(
+      stats,
+      entries.map((entry) => ({ id: entry.id, name: entry.name, collections: entry.collections })),
+      collections.map((collection) => ({ id: collection.id, name: collection.name })),
+    );
+  };
+
+  /** 演示用的技能统计：每周周报和资料研究用得最多，后几个从没加载过。 */
+  const skillStatsDemo = (): SkillStatsView => {
+    const now = Date.now();
+    const at = (hours: number) => new Date(now - Math.round(hours * 3600_000)).toISOString();
+    const refs: SkillRef[] = [
+      { name: "weekly-report", scope: "general", owner: "" },
+      { name: "research", scope: "general", owner: "" },
+      { name: "server-checkup", scope: "general", owner: "" },
+      { name: "browser", scope: "general", owner: "" },
+      { name: "pdf", scope: "general", owner: "" },
+      { name: "meeting-notes", scope: "group", owner: "g-home" },
+      { name: "release-notes", scope: "assistant", owner: "hob" },
+    ];
+    const stats: SkillStatsFile = {
+      version: 1,
+      skills: {
+        "weekly-report": { loads: 14, lastLoadedAt: at(1), scope: "general", owner: "" },
+        research: { loads: 9, lastLoadedAt: at(6), scope: "general", owner: "" },
+        "server-checkup": { loads: 3, lastLoadedAt: at(30), scope: "general", owner: "" },
+        browser: { loads: 2, lastLoadedAt: at(80), scope: "general", owner: "" },
+        "meeting-notes": { loads: 1, lastLoadedAt: at(120), scope: "group", owner: "g-home" },
+      },
+      assistants: {
+        hob: { "weekly-report": { loads: 12, lastLoadedAt: at(1) }, research: { loads: 9, lastLoadedAt: at(6) }, browser: { loads: 2, lastLoadedAt: at(80) } },
+        page: { "weekly-report": { loads: 2, lastLoadedAt: at(9) }, "server-checkup": { loads: 3, lastLoadedAt: at(30) } },
+      },
+      recent: [
+        { at: at(1), assistantId: "hob", skill: "weekly-report" },
+        { at: at(6), assistantId: "hob", skill: "research" },
+        { at: at(9), assistantId: "page", skill: "weekly-report" },
+        { at: at(30), assistantId: "page", skill: "server-checkup" },
+        { at: at(80), assistantId: "hob", skill: "browser" },
+      ],
+    };
+    return skillStatsView(stats, refs);
+  };
+
   let stars: import("../../shared/types.ts").StarredMessage[] = starsDemo ? ["star-demo-answer", "star-demo-code"].map((id, i) => {
     const item = db.items.hob.find((row) => row.id === id)! as Extract<Item, { kind: "assistant" }>;
     return { conversation: { kind: "assistant" as const, id: "hob" }, itemId: id, speaker: "hob", at: item.at, starredAt: minsAgo(i), text: item.text };
@@ -4167,22 +4244,10 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       }, 0);
       return { ok: true };
     },
-    skills: async () => {
-      const off = db.settings.settings.skills?.disabled ?? [];
-      const skill = (id: string, source: "hob" | "common" | "lore", description: string, content: string, overridden = false, extra: { title?: string; version?: number; updatedAt?: string; rollbackable?: boolean } = {}) =>
-        ({ id, name: id, description, source, content, enabled: !off.includes(`${source}:${id}`), overridden, ...extra });
-      const at = new Date(Date.now() - 86400_000 * 2).toISOString();
-      return { skills: [
-        skill("weekly-report", "hob", "按固定结构整理本周进展、风险和下周计划，生成可直接发出的周报。", "# 周报\n\n1. 汇总本周做完的事\n2. 列出风险和需要的支持\n3. 写下周计划", false, { title: "每周周报", version: 3, updatedAt: at, rollbackable: true }),
-        skill("research", "hob", "查阅可靠来源，交叉核对后整理结论，并为每条结论注明出处。", "# 研究\n\n查阅可靠来源，整理结论并注明出处。", false, { title: "资料研究", version: 1, updatedAt: at, rollbackable: false }),
-        skill("server-checkup", "hob", "检查主机的磁盘、内存、服务状态和最近的错误日志，给出处理建议。", "# 主机巡检\n\n逐台检查磁盘、内存、服务与日志。", false, { title: "主机巡检", version: 2, updatedAt: at, rollbackable: true }),
-        skill("browser", "common", "在浏览器中打开页面、操作并截图，验证改动是否生效。", "# 浏览器\n\n通过浏览器检查和验证页面。"),
-        skill("pdf", "common", "读取、拆分、合并 PDF，提取其中的表格和文字。", "# PDF\n\n处理 PDF 文件。"),
-        skill("research", "common", "通用的资料检索流程。", "# research", true),
-        skill("meeting-notes", "lore", "把会议记录整理成带待办的纪要。", "# 纪要\n\n1. 分段\n2. 列出待办"),
-        skill("release-notes", "lore", "把一批变更整理成可直接发出的发布说明。", "# 发布说明\n\n按模块分组，标注影响面。"),
-      ], loreActive: true, loreUrl: "https://lore.example.com" };
-    },
+    skills: async () => mockSkills(),
+    knowledgeStats: async () => knowledgeStatsDemo(),
+    skillStats: async () => skillStatsDemo(),
+    resetStats: async (target) => ({ ok: true, target }),
     skillsImport: async () => ({ found: true, skipped: [], skills: [{ id: "review", name: "review", description: "检查代码和资料。", exists: false }, { id: "research", name: "research", description: "整理研究结果。", exists: true }] }),
     importSkills: async (_source, ids) => ({ imported: ids, skipped: [], errors: [] }),
     deleteSkill: async () => {},

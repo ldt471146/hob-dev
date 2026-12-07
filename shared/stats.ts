@@ -3,6 +3,10 @@
 // 统计不进提示词、不参与检索和读文件：坏了只少一份数据，主流程照常。
 import type { SkillScope } from "./skills.ts";
 
+/** 重置统计要带的请求头：界面靠它告诉服务端这是本人发起的写操作（服务端在 server/src/router-stats.ts 校验）。 */
+export const STATS_WRITE_HEADER = "X-Hob-Stats-Request";
+export const STATS_WRITE_HEADER_VALUE = "1";
+
 /** 环形缓冲长度：最近 500 次检索、300 次技能加载，够看「最近搜了什么、命中什么」。 */
 export const KNOWLEDGE_RECENT_LIMIT = 500;
 export const SKILL_RECENT_LIMIT = 300;
