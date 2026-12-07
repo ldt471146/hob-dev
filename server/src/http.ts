@@ -89,6 +89,7 @@ import { mountHobpackRoutes } from "./router-hobpack.ts";
 import { mountCommunityRoutes } from "./router-community.ts";
 import { mountAssistantContextRoutes } from "./router-context.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
+import { mountStatsRoutes } from "./router-stats.ts";
 import { mountPushRoutes } from "./router-push.ts";
 import { mountAssistantPersonaRoutes } from "./router-persona.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
@@ -1447,6 +1448,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   // 数据目录清理：看策略 / 改策略 / dry-run 或真删（见 router-cleanup.ts）
   mountCleanupRoutes(app, runtime);
 
+  // 使用统计：知识库命中 / 读取、技能加载，以及清零重新统计（见 router-stats.ts）
+  mountStatsRoutes(app, runtime);
+
   // 人格与工作笔记：看 / 改人格、工作笔记与历史版本、回滚（见 router-persona.ts）
   mountAssistantPersonaRoutes(app, runtime);
 
@@ -2319,6 +2323,8 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     const raw = c.req.query("chunk");
     if (raw !== undefined && !/^\d+$/.test(raw)) return c.json({ error: "段号无效" }, 400);
     const view = await runtime.knowledge.entry(c.req.param("id"), raw === undefined ? undefined : Number(raw));
+    // 打开整个条目算一次完整读取；只看某一段（chunk）不算
+    if (view && raw === undefined) runtime.knowledge.noteRead(view.entry.id);
     return view ? c.json(view) : c.json({ error: "条目不存在" }, 404);
   });
 

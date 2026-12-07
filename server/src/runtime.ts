@@ -37,6 +37,7 @@ import { RouterManager as RouterManagerImpl } from "./router.ts";
 import { RoutineScheduler as RoutineSchedulerImpl } from "./routines.ts";
 import { SettingsStore as SettingsStoreImpl } from "./settings.ts";
 import { Store as StoreImpl } from "./store.ts";
+import { StatsStore } from "./stats.ts";
 import { UsagePrices as UsagePricesImpl } from "./usage-prices.ts";
 import { UsageService as UsageServiceImpl } from "./usage.ts";
 import { UpdateChecker } from "./update-check.ts";
@@ -58,6 +59,8 @@ export interface HobRuntime {
   store: Store;
   bus: Bus;
   knowledge: KnowledgeStore;
+  /** 使用统计：知识库条目命中 / 读取、技能加载（HOB_HOME/system/*-stats.json） */
+  stats: StatsStore;
   pi: PiHost;
   plugins: PluginHost;
   /** 带模型的插件：共享 Bun 宿主、账号凭据、五种登录流程、模型缓存与内部代理 */
@@ -164,6 +167,8 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
     ...(options.providerPlugins ?? {}),
   });
   providers.setProviderPlugins(providerPlugins);
+  // 统计：知识库和技能都用它，埋点坏了只记日志（见 stats.ts）
+  const stats = new StatsStore(options.home);
   const runtime = {
     userHome: options.userHome ?? homedir(),
     scriptTools: new ScriptToolCredentials(),
@@ -171,7 +176,8 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
     config: options.config,
     store,
     bus,
-    knowledge: new KnowledgeStore(options.home, bus, store, undefined, () => settings.settings.knowledge?.embedding ?? { source: "off" }),
+    knowledge: new KnowledgeStore(options.home, bus, store, undefined, () => settings.settings.knowledge?.embedding ?? { source: "off" }, stats),
+    stats,
     pi: options.pi,
     plugins,
     providerPlugins,

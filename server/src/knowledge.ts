@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileKind, isTextKind } from "../../shared/files.ts";
 import { knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeDomain, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeScope } from "../../shared/knowledge.ts";
@@ -9,7 +9,13 @@ import { extractChunks, UnsupportedIndex, type IndexedChunk } from "./knowledge-
 import type { Bus } from "./bus.ts";
 import { looksText, isInPagesDir } from "./files.ts";
 import { newId } from "./ids.ts";
+import type { StatsStore } from "./stats.ts";
 import type { Store } from "./store.ts";
+
+/** 真实路径；解析不了就用原路径（只用来比对是不是同一个文件）。 */
+function realpath(path: string): string {
+  try { return realpathSync(path); } catch { return path; }
+}
 
 /** 从数据目录内的相对路径推任务 id：老布局 jobs/<jid>/…，新布局 assistants/<aid>/jobs/<jid>/… */
 function jobIdFromPath(rel: string): string | undefined {
@@ -37,10 +43,13 @@ export class KnowledgeStore {
   private indexing: Promise<unknown> = Promise.resolve();
   private generations = new Map<string, number>();
   private eventTimer?: ReturnType<typeof setTimeout>;
-  constructor(private home: string, private bus: Bus, private store: Store, private maxBytes = 100 * 1024 * 1024, private embedding: () => EmbeddingSettings = () => ({ source: "off" })) {
+  constructor(private home: string, private bus: Bus, private store: Store, private maxBytes = 100 * 1024 * 1024, private embedding: () => EmbeddingSettings = () => ({ source: "off" }), private stats?: StatsStore) {
     this.root = join(home, "knowledge");
     // 先把老库迁到新模型（scope=global、domain=material），再做索引检查：迁移只写一次，重复启动不会重跑
     this.migrate();
+    // 统计文件里可能留着早就删掉的条目：按现有条目收一遍，别让死 id 越积越多
+    try { this.stats?.pruneKnowledge(this.entries().map((entry) => entry.id)); }
+    catch (error) { console.error("收敛知识库统计失败：", error); }
     queueMicrotask(() => { void this.refreshIndexes().catch((error) => console.error("知识库启动索引检查失败：", error)); });
   }
   private enqueue<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -334,6 +343,30 @@ export class KnowledgeStore {
     const displayed = selected && index?.name && selected.heading.startsWith(index.name) ? { ...selected, heading: entry.name + selected.heading.slice(index.name.length) } : selected;
     return { entry, ...(displayed ? { chunk: displayed } : {}) };
   }
+
+  /** 给统计用：现在有哪些条目、叫什么、归哪些库。 */
+  entryIndex(): { id: string; name: string; collections: string[] }[] {
+    return this.entries().map((entry) => ({ id: entry.id, name: entry.name, collections: [...entry.collections] }));
+  }
+
+  /** 一个条目被完整读出来一次（界面打开条目、read 读到原文件）。统计坏了不影响读。 */
+  noteRead(entryId: string): void {
+    try { this.stats?.noteEntryRead(entryId); }
+    catch (error) { console.error("记录知识库读取统计失败：", error); }
+  }
+
+  /**
+   * 读到的是知识库里的某个文件（read 工具）：换算成条目再记一次完整读取。
+   * 不在知识库目录下的路径直接跳过，不做任何事。
+   */
+  noteReadByPath(path: string): void {
+    try {
+      const target = resolve(path);
+      if (target !== this.root && !target.startsWith(`${this.root}${sep}`)) return;
+      const entry = this.entries().find((item) => resolve(item.path) === target || realpath(item.path) === realpath(target));
+      if (entry) this.stats?.noteEntryRead(entry.id);
+    } catch (error) { console.error("记录知识库读取统计失败：", error); }
+  }
   /** 不给 collectionId 就重试所有库里失败的（换了 Key 时用）。 */
   reindex(collectionId?: string): Promise<boolean> {
     return this.enqueue(() => {
@@ -475,6 +508,9 @@ export class KnowledgeStore {
         if (!used.has(v.path)) rmSync(v.path, { force: true });
         if (!hashes.has(v.hash)) rmSync(join(this.root, "text", `${v.hash}.txt`), { force: true });
       }
+      // 条目真删了：统计里也清掉，别留死 id（统计写失败不影响删条目）
+      try { this.stats?.forgetEntry(e.id); }
+      catch (error) { console.error("清理知识库统计失败：", error); }
     }
   }
   deleteCollection(id: string): Promise<number | undefined> {

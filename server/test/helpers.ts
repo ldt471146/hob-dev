@@ -139,6 +139,7 @@ export function makeHob(overrides: Partial<HobConfig> = {}, options: MakeHobOpti
       runtime.desktopControl.dispose();
       runtime.jobs.disposeAll();
       runtime.router.disposeAll();
+      runtime.stats.dispose();
       rmSync(home, { recursive: true, force: true });
     },
   };

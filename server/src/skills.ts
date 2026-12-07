@@ -3,7 +3,7 @@
 import { loadSkillsFromDir, type Skill } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillSource, SkillView, VisibleSkill } from "../../shared/skills.ts";
 import { assistantSkillsDir, groupSkillsDir, isSkillName, skillHead, skillIndex, listSkills, saveAssistantSkillsIndex } from "./assistant-skills.ts";
@@ -151,6 +151,18 @@ export function loadedVisibleSkills(skills: VisibleSkill[]): Skill[] {
 export function skillDirOf(runtime: HobRuntime, skill: VisibleSkill, assistantId: string, group?: Group): string {
   if (skill.scope === "general") return generalSkillsDir(runtime.home);
   return skill.scope === "group" && group ? groupSkillsDir(runtime.home, group.parentId ?? group.id) : assistantSkillsDir(runtime.home, assistantId);
+}
+
+/**
+ * 技能属于谁：本群 → 群 id，助手自己 → 助手 id，通用（含 Lore、本机、自带）→ 空字符串。
+ * 按技能目录相对数据目录的位置算，不看读它的助手是谁。
+ */
+export function skillOwner(home: string, skill: Pick<VisibleSkill, "scope" | "dir">): string {
+  if (skill.scope === "general") return "";
+  const parts = relative(resolve(home), resolve(skill.dir)).split(sep);
+  if (parts[0] === "groups" && parts[1]) return parts[1];
+  if (parts[0] === "assistants" && parts[1]) return parts[1];
+  return "";
 }
 
 /** 只读技能改不了：说清它在哪、去哪改。找不到就是没有这份技能。 */

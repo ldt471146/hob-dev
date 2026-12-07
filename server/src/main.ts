@@ -117,6 +117,8 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
     runtime.desktopControl.dispose();
     runtime.routines.stop();
     runtime.scriptTools.close();
+    // 统计是攒着写的：关机前把最后一批落盘
+    runtime.stats.dispose();
     runtime.jobs.disposeAll();
     runtime.router.recordShutdownTurns();
     runtime.router.disposeAll();

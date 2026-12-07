@@ -38,7 +38,7 @@ import { pushJobWaiting } from "./push.ts";
 import { duration, jobProcessLines, reviewedSkillsText } from "./job-view.ts";
 import { overviewTool } from "./overview.ts";
 import { buildWorkerPrompt, type Abilities, type PromptSettings } from "./prompt.ts";
-import { loadedVisibleSkills, skillDirOf, visibleSkills } from "./skills.ts";
+import { loadedVisibleSkills, skillDirOf, skillOwner, visibleSkills } from "./skills.ts";
 import { combinedSkills, recordSkillUse, usableAssistantSkills } from "./assistant-skills.ts";
 import { jobReopenNote, type EventDetails, type JobReopenKind } from "./router.ts";
 import type { HobRuntime } from "./runtime.ts";
@@ -849,17 +849,26 @@ export class JobManager {
     return lines.length ? `等在前面的任务：\n${lines.join("\n")}` : undefined;
   }
 
-  /** 任务读了技能：能改的那几档记一次用量，读到的任一档都记进 skillsUsed。 */
+  /** 任务读了技能：能改的那几档记一次用量，读到的任一档都记进 skillsUsed；使用统计每次读都记。 */
   private recordSkillUse(worker: WorkerState, path: string): void {
     const job = this.store.job(worker.job.id);
     if (!job) return;
     let absolute: string;
     try { absolute = realpathSync(resolve(job.cwd ?? homedir(), path)); }
     catch { return; }
-    const skills = visibleSkills(this.runtime, job.assistantId, job.groupId ? this.store.group(job.groupId) : undefined);
+    // 读到的是知识库里的文件：记一次完整读取（和技能无关，读哪个文件都要看）
+    try { this.runtime.knowledge.noteReadByPath(absolute); }
+    catch (error) { console.error("记录知识库读取统计失败：", error); }
+    const group = job.groupId ? this.store.group(job.groupId) : undefined;
+    const skills = visibleSkills(this.runtime, job.assistantId, group);
     const skill = skills.find((item) => existsSync(item.path) && realpathSync(item.path) === absolute);
-    if (!skill || job.skillsUsed?.includes(skill.name)) return;
-    if (skill.editable) recordSkillUse(skillDirOf(this.runtime, skill, job.assistantId, job.groupId ? this.store.group(job.groupId) : undefined), skill.name);
+    if (!skill) return;
+    // 使用统计：一次读算一次加载（同一个任务读几遍就是几次，不受 skillsUsed 去重影响）
+    try {
+      this.runtime.stats.noteSkillLoad({ name: skill.name, scope: skill.scope, owner: skillOwner(this.runtime.home, skill), assistantId: job.assistantId });
+    } catch (error) { console.error("记录技能加载统计失败：", error); }
+    if (job.skillsUsed?.includes(skill.name)) return;
+    if (skill.editable) recordSkillUse(skillDirOf(this.runtime, skill, job.assistantId, group), skill.name);
     const next = { ...job, skillsUsed: [...(job.skillsUsed ?? []), skill.name] };
     this.store.saveJob(next);
     worker.job = next;

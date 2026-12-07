@@ -40,6 +40,7 @@ import { searchPluginsTool } from "./search-plugins.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { assistantSkillsDir, groupSkillsDir, listSkills } from "./assistant-skills.ts";
 import { bundledPlaywrightSkillDir, generalSkillsDir, notEditable, skillDirOf, visibleSkills } from "./skills.ts";
+import { noteSkillRead } from "./stats.ts";
 import { jobView, reviewedSkillsText } from "./job-view.ts";
 import { handoverEvent } from "./groups.ts";
 import { sessionOrigin } from "./origin.ts";
@@ -421,6 +422,37 @@ export function buildRouterTools(
   const topicCurrentRules = () =>
     isGroupTopic ? store.groupRules(groupId!) : store.topicRules(assistantId, topicId!);
 
+  type ReadCall = Parameters<Tool["execute"]>;
+
+  /** read 工具的实现：读文件、看图。工具那头在它外面记使用统计，这里只管读。 */
+  const readForTool = async (id: ReadCall[0], args: { path: string; offset?: number; limit?: number }, signal: ReadCall[2], update: ReadCall[3], ctx: ReadCall[4]) => {
+    try {
+      const path = checkFile(resolve(cwd, args.path));
+      if (IMAGE_TYPES[extname(path).toLowerCase()]) {
+        if (ctx?.model && !ctx.model.input.includes("image")) return fail("当前对话模型无法查看图片");
+        return await read.execute(id, { ...args, path }, signal, update, ctx);
+      }
+      const lines = (await readFile(checkFile(path), "utf8")).split("\n");
+      const start = Math.max(0, Math.floor(args.offset ?? 1) - 1);
+      if (start >= lines.length) return fail(`Offset ${args.offset} is beyond end of file (${lines.length} lines total)`);
+      const end = Math.min(lines.length, start + Math.max(0, Math.floor(args.limit ?? lines.length)));
+      let count = start;
+      let size = 0;
+      while (count < end && size + lines[count].length + (count > start ? 1 : 0) <= 3900) {
+        size += lines[count].length + (count > start ? 1 : 0);
+        count++;
+      }
+      if (count === start && start < end) {
+        const next = start + 2 <= lines.length ? `；接着读用 offset=${start + 2}` : "";
+        const text = `${lines[start].slice(0, 3900)}\n（第 ${start + 1} 行共 ${lines[start].length} 字，这里只有前 3,900 字${next}）`;
+        return { ...ok(text), structuredContent: text };
+      }
+      const content = lines.slice(start, count).join("\n");
+      const text = count < lines.length ? `${content}\n（共 ${lines.length} 行，这里到第 ${count} 行；接着读用 offset=${count + 1}）` : content;
+      return { ...ok(text), structuredContent: text };
+    } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+  };
+
   const tools: Tool[] = [
     {
       name: "react",
@@ -514,31 +546,14 @@ export function buildRouterTools(
       ...read,
       description: "读取文件或查看图片：用户发来的附件、任务的目录和产出、页面。长文件用 offset 分段读取。",
       execute: async (id, args: { path: string; offset?: number; limit?: number }, signal, update, ctx) => {
-        try {
-          const path = checkFile(resolve(cwd, args.path));
-          if (IMAGE_TYPES[extname(path).toLowerCase()]) {
-            if (ctx?.model && !ctx.model.input.includes("image")) return fail("当前对话模型无法查看图片");
-            return await read.execute(id, { ...args, path }, signal, update, ctx);
-          }
-          const lines = (await readFile(checkFile(path), "utf8")).split("\n");
-          const start = Math.max(0, Math.floor(args.offset ?? 1) - 1);
-          if (start >= lines.length) return fail(`Offset ${args.offset} is beyond end of file (${lines.length} lines total)`);
-          const end = Math.min(lines.length, start + Math.max(0, Math.floor(args.limit ?? lines.length)));
-          let count = start;
-          let size = 0;
-          while (count < end && size + lines[count].length + (count > start ? 1 : 0) <= 3900) {
-            size += lines[count].length + (count > start ? 1 : 0);
-            count++;
-          }
-          if (count === start && start < end) {
-            const next = start + 2 <= lines.length ? `；接着读用 offset=${start + 2}` : "";
-            const text = `${lines[start].slice(0, 3900)}\n（第 ${start + 1} 行共 ${lines[start].length} 字，这里只有前 3,900 字${next}）`;
-            return { ...ok(text), structuredContent: text };
-          }
-          const content = lines.slice(start, count).join("\n");
-          const text = count < lines.length ? `${content}\n（共 ${lines.length} 行，这里到第 ${count} 行；接着读用 offset=${count + 1}）` : content;
-          return { ...ok(text), structuredContent: text };
-        } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+        const result = await readForTool(id, args, signal, update, ctx);
+        // 读成功才记：技能被加载、知识库条目被完整读出来（统计坏了不影响返回）
+        if (!(result as { isError?: boolean } | undefined)?.isError) {
+          const path = resolve(cwd, args.path);
+          noteSkillRead(runtime, assistantId, currentGroup, path);
+          runtime.knowledge.noteReadByPath(path);
+        }
+        return result;
       },
     },
     {

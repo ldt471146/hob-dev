@@ -58,6 +58,16 @@ export function formatKnowledge(results: { entry: KnowledgeEntry; chunk: Knowled
   return lines.join("\n");
 }
 
+/**
+ * 检索命中的条目各记一次（同一条目同一次结果只 +1）；同时把这次检索放进最近检索的环形缓冲。
+ * 统计出任何问题都只记日志：检索结果照常返回。
+ */
+function noteSearchUse(runtime: HobRuntime, query: string, collectionId: string | undefined, results: { entry: KnowledgeEntry }[]): void {
+  try {
+    runtime.stats.noteSearch({ query, ...(collectionId ? { collectionId } : {}), entryIds: [...new Set(results.map((item) => item.entry.id))] });
+  } catch (error) { console.error("记录知识库检索统计失败：", error); }
+}
+
 export function searchKnowledgeTool(runtime: HobRuntime, assistantId: string): ToolDefinition<any, any> {
   return {
     name: "search_knowledge",
@@ -72,6 +82,8 @@ export function searchKnowledgeTool(runtime: HobRuntime, assistantId: string): T
         const bound = boundKnowledge(runtime, assistantId);
         const selected = bound.find((collection) => collection.name === params.collection);
         const results = await runtime.knowledge.search(params.query, selected ? [selected.id] : bound.map((collection) => collection.id), { limit: 6 });
+        // 统计：每个条目这次最多记一次命中（结果里同一条目可能有好几段）
+        noteSearchUse(runtime, params.query, selected?.id, results);
         const prefix = runtime.settings.settings.knowledge?.embedding.source === "openai" ? "" : "（只按关键词查）\n";
         const intro = `${KNOWLEDGE_INTRO}\n`;
         const formatted = formatKnowledge(results, 6000 - [...prefix, ...intro].length);
