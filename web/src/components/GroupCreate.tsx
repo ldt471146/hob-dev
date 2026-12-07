@@ -8,6 +8,7 @@ import { useMenu } from "./use-menu.ts";
 import { Icon } from "../icons.tsx";
 import { AssistantAvatar } from "../sprites.tsx";
 import { groupReplyModes, replyModeLabel } from "./Groups.tsx";
+import { CategoryField } from "./Categories.tsx";
 import { createGroup, setAssistantCreateOpen, useApp } from "../store.ts";
 import { t } from "../../../shared/i18n.ts";
 
@@ -56,8 +57,9 @@ export function draftError(name: string, members: string[]): string | null {
 }
 
 /** 建群时交给服务端的字段。 */
-export function createBody(name: string, purpose: string, members: string[], ownerId: string, cwd = "", replyMode?: GroupReplyMode) {
+export function createBody(name: string, purpose: string, members: string[], ownerId: string, cwd = "", replyMode?: GroupReplyMode, category = "") {
   const trimmedCwd = cwd.trim();
+  const trimmedCategory = category.trim();
   return {
     name: name.trim(),
     purpose: purpose.trim(),
@@ -65,6 +67,7 @@ export function createBody(name: string, purpose: string, members: string[], own
     members,
     ...(replyMode ? { replyMode } : {}),
     ...(trimmedCwd ? { cwd: trimmedCwd } : {}),
+    ...(trimmedCategory ? { category: trimmedCategory } : {}),
   };
 }
 
@@ -110,6 +113,8 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
   const [purpose, setPurpose] = useState("");
   const [replyMode, setReplyMode] = useState<GroupReplyMode>("owner");
   const [cwd, setCwd] = useState("");
+  // 群分类：默认未分类，建完直接出现在那个分类下
+  const [category, setCategory] = useState("");
   const [members, setMembers] = useState<string[]>([]);
   const [ownerId, setOwnerId] = useState("");
   const [from, setFrom] = useState("");
@@ -137,7 +142,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
     const problem = draftError(name, members);
     if (problem) return setError(problem);
     setBusy(true);
-    const failure = await createGroup(createBody(name, purpose, members, ownerId, cwd, replyMode));
+    const failure = await createGroup(createBody(name, purpose, members, ownerId, cwd, replyMode, category));
     setBusy(false);
     if (failure) setError(t("建群失败：{error}", { error: failure }));
     else onClose();
@@ -165,6 +170,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
           <span>{t("工作目录（可选）")}</span>
           <input value={cwd} placeholder={t("如 /workspace/app，创建后不可修改")} onChange={(event) => setCwd(event.target.value)} />
         </label>
+        <CategoryField kind="group" value={category} onChange={setCategory} />
         <div className="gcreate-field">
           <span>{t("回应方式")}</span>
           <Select

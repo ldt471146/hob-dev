@@ -94,6 +94,8 @@ import { applyPalette, flashThemeSwitch, readStoredPalette, storePalette, type P
 import { isNarrow, resolveTheme, updateManifest, updateStatusColor } from "./theme.ts";
 import { popPage, pushPage, removeMissingLivePages, replacePage, selectPanelStack, type PanelPage } from "./panel-stack.ts";
 import { FOLDABLE_SECTIONS, foldedForFilter, type FoldableSection, type HomeFolded } from "./home.ts";
+import { EMPTY_CATEGORIES } from "./categories.ts";
+import type { Category, CategoryKind, CategoryList } from "../../shared/categories.ts";
 import { COLLECTIONS_VIEW, STATS_VIEW } from "./knowledge-collections.ts";
 export type { FilePreviewState, PanelPage } from "./panel-stack.ts";
 
@@ -173,6 +175,8 @@ export interface State {
   assistantTopics: AssistantTopicSummary[];
   groups: GroupSummary[];
   groupPrefs: Record<string, GroupPrefs>;
+  /** 首页分类（文件夹）：助手和群各一套，只影响首页怎么分组显示。 */
+  categories: CategoryList;
   groupItems: Record<string, GroupItem[]>;
   groupGen: Record<string, number>; // 重新拉这个群的整条时间线 +1
   groupPages: Record<string, { hasMore: boolean; loading: boolean; error: string | null }>;
@@ -526,6 +530,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     assistantTopics: [],
     groups: [],
     groupPrefs: loadGroupPrefs(),
+    categories: EMPTY_CATEGORIES,
     groupItems: {},
     groupGen: {},
     groupPages: {},
@@ -1608,6 +1613,63 @@ async function loadGroups(generation: number) {
   }
 }
 
+/**
+ * 分类变了之后重拉成员列表：分类删掉时成员的 category 要跟着消失（变回未分类）。
+ * 助手列表只有 bootstrap 里有，群列表另外拉；拉不到就等下次 bootstrap 对齐。
+ */
+async function reloadMembers(): Promise<void> {
+  const generation = bootstrapGeneration;
+  try {
+    const boot = await api.bootstrap();
+    if (generation !== bootstrapGeneration) return;
+    set({ assistants: mergeAssistantSummaries(boot.assistants) });
+  } catch {
+    /* 下次 bootstrap 再对齐 */
+  }
+  await loadGroups(generation);
+}
+
+/**
+ * 首页分类：不在 bootstrap 里，单独拉。拉不到（服务端还没这个接口、网络刚断）就当没有分类，
+ * 首页保持平铺；下次 bootstrap 会再拉。
+ */
+async function loadCategories(): Promise<void> {
+  try {
+    const list = await api.categories();
+    set({ categories: { assistants: list.assistants ?? [], groups: list.groups ?? [] } });
+  } catch {
+    set({ categories: EMPTY_CATEGORIES });
+  }
+}
+
+/** 新建分类：成功返回新分类和最新列表，失败返回服务端给的错误原文（重名、超上限）。 */
+export async function createCategory(name: string, kind: CategoryKind): Promise<{ category: Category } | { error: string }> {
+  try {
+    const saved = await api.createCategory({ name: name.trim(), kind });
+    set({ categories: { assistants: saved.assistants ?? [], groups: saved.groups ?? [] } });
+    return { category: saved.category };
+  } catch (e) {
+    return { error: errText(e) };
+  }
+}
+
+/** 把助手 / 群放进分类（null = 移出分类）。先改本地让列表立刻重排，失败回滚并提示。 */
+export async function moveToCategory(kind: CategoryKind, id: string, category: string | null): Promise<void> {
+  if (kind === "assistant") {
+    // 接口接受 null 表示移出分类，档案上的 category 只有 string；失败时 patchAssistant 自己会回滚并写 notice
+    await patchAssistant(id, { category } as Partial<Assistant>);
+    return;
+  }
+  const before = state.groups.find((g) => g.id === id);
+  if (!before) return;
+  set((s) => ({ groups: s.groups.map((g) => (g.id === id ? { ...g, category: category ?? undefined } : g)) }));
+  try {
+    await api.patchGroup(id, { category });
+  } catch (e) {
+    set((s) => ({ groups: s.groups.map((g) => (g.id === id ? before : g)), notice: t("保存失败：{error}", { error: errText(e) }) }));
+  }
+}
+
 function connectEvents(resuming: boolean) {
   const connected = (resync: boolean) => {
     const status = openedThisSession ? "reconnect" : "open";
@@ -1669,6 +1731,7 @@ async function loadBootstrap(reconnect = false) {
     localStorage.setItem(THEME_KEY, boot.settings.settings.general.theme);
     if (!stopEvents) connectEvents(false);
     void loadStars();
+    void loadCategories();
     const sel =
       state.sel && boot.assistants.some((a) => a.id === state.sel)
         ? state.sel
@@ -1763,6 +1826,11 @@ function applyEventState(ev: HobEvent) {
       break;
     case "rules":
       if (state.page === "settings" && state.section === "rules") void loadRules();
+      break;
+    case "categories":
+      // 分类有增删改（可能是另一个窗口改的）：分类和成员归属一起重拉
+      void loadCategories();
+      void reloadMembers();
       break;
     case "page-live": {
       const first = !state.livePages[ev.callId];
@@ -2221,6 +2289,7 @@ export async function createGroup(body: Parameters<HobApi["createGroup"]>[0]): P
       members: body.members,
       ...(body.replyMode ? { replyMode: body.replyMode } : {}),
       ...(cwd ? { cwd } : {}),
+      ...(body.category ? { category: body.category } : {}),
     });
     set((s) => ({ groups: upsert(s.groups, { ...group, unread: 0, busy: [] }) }));
     await selectGroup(group.id);

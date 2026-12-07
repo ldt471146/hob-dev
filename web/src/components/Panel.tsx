@@ -95,6 +95,7 @@ import { DELEGATION_STATUS, JOB_STATUS, StatusTag, jobStatusIcon } from "./statu
 import { GroupCluster, groupReplyModes, membersOf, replyModeLabel } from "./Groups.tsx";
 import { PlaceJobs, TopicClose } from "./Topics.tsx";
 import { topicsOf } from "../topics.ts";
+import { categoriesOf, EMPTY_CATEGORIES } from "../categories.ts";
 
 // noVNC 要顶层 await，单独分包按需加载
 const DesktopMini = lazy(() => import("./DesktopView.tsx").then((m) => ({ default: m.DesktopMini })));
@@ -670,6 +671,15 @@ function GroupSettings({ id }: { id: string }) {
     <div className="pgroup"><div className="bigav"><GroupCluster g={group} assistants={s.assistants} size={64} /></div>
       <div className="sech"><span>{t("基本信息")}</span></div><div className="group-card sidebar-card-group">
       {([ ["name", t("群名")], ["purpose", t("职责")] ] as const).map(([key, label]) => <div key={key}><div className="lbl">{label}</div><PanelText value={group[key] ?? ""} multiline={key === "purpose"} save={(value) => save({ [key]: value })} /></div>)}
+      <div>
+        <div className="lbl">{t("分类")}</div>
+        <Select
+          aria-label={t("分类")}
+          value={categoriesOf(s.categories ?? EMPTY_CATEGORIES, "group").some((category) => category.id === group.category) ? group.category! : ""}
+          onChange={(value) => void save({ category: value || null })}
+          options={[{ value: "", label: t("未分类") }, ...categoriesOf(s.categories ?? EMPTY_CATEGORIES, "group").map((category) => ({ value: category.id, label: category.name }))]}
+        />
+      </div>
       {group.cwd ? (
         <>
           <div className="lbl">{t("工作目录")}</div>

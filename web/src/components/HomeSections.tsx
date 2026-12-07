@@ -1,12 +1,13 @@
 // 首页各组：等你处理、助手、任务、定时任务。
 // 手机首页（Mobile）和桌面左栏（Sidebar）共用这一份，筛选规则在 ../home.ts，
 // 两边的头部（我的 / 搜索框 / 新建）各自保留。
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
+import type { CategoryKind } from "../../../shared/categories.ts";
 import type { AssistantSummary, AssistantTopicSummary, GroupSummary, Job } from "../../../shared/types.ts";
 import { plainText } from "../../../shared/plain-text.ts";
-import { contextWatchIds, fullContextIds, homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry, type FoldableSection, type HomeOrder } from "../home.ts";
+import { contextWatchIds, fullContextIds, groupedByCategory, homeGroups, lastEndedMark, type AssistantRowData, type CategoryGroup, type ConversationEntry, type FoldableSection, type HomeOrder } from "../home.ts";
 import { peekContextUsage } from "../context-usage.ts";
 import { assistantStatus } from "../sidebar-data.ts";
 import { Icon } from "../icons.tsx";
@@ -22,6 +23,7 @@ import { activityParts } from "./Panel.tsx";
 import { GroupRow } from "./Groups.tsx";
 import { NewGroupDialog } from "./GroupCreate.tsx";
 import { ContextBadge, useContextUsageWatch } from "./ContextBadge.tsx";
+import { CategoryAreaMenu } from "./Categories.tsx";
 
 /** 行里的状态只看这几份数据：切页、打开别的对话都不牵动首页这些行。 */
 type StatusSource = Pick<State, "jobs" | "approvals" | "delegations"> & Partial<Pick<State, "assistantTopics">>;
@@ -34,12 +36,13 @@ const pickStatus = (s: State): StatusSource => ({
 const pickJobs = (s: State) => ({ jobs: s.jobs });
 
 /** 首页那一份：分组要的数据。桌面上才关心当前选中谁（高亮用），手机上不带，切页就不重画。 */
-type HomeSlice = Pick<State, "assistants" | "assistantTopics" | "groups" | "groupPrefs" | "jobs" | "approvals" | "delegations" | "routines" | "query" | "tick" | "homeFilter" | "homeOrder" | "homeFolded" | "sel" | "gsel" | "locale">;
+type HomeSlice = Pick<State, "assistants" | "assistantTopics" | "groups" | "groupPrefs" | "categories" | "jobs" | "approvals" | "delegations" | "routines" | "query" | "tick" | "homeFilter" | "homeOrder" | "homeFolded" | "sel" | "gsel" | "locale">;
 const homeSlice = (s: State, marks: boolean): HomeSlice => ({
   assistants: s.assistants,
   assistantTopics: s.assistantTopics,
   groups: s.groups,
   groupPrefs: s.groupPrefs,
+  categories: s.categories,
   jobs: s.jobs,
   approvals: s.approvals,
   delegations: s.delegations,
@@ -301,7 +304,7 @@ function ConversationRows({ rows, size, assistantId, groupId, reorder, allowPin,
 }
 
 /** 一节可以点标题收起：折叠时标题右边显示条数，收起/展开用 .expand 的高度过渡。 */
-function Section({ title, more, fold, children }: { title: string; more?: ReactNode; fold?: { open: boolean; count: number; onToggle: () => void }; children: ReactNode }) {
+function Section({ title, more, fold, onContextMenu, children }: { title: string; more?: ReactNode; fold?: { open: boolean; count: number; onToggle: () => void }; onContextMenu?: (event: ReactMouseEvent) => void; children: ReactNode }) {
   return (
     <>
       <div className="gt">
@@ -321,10 +324,26 @@ function Section({ title, more, fold, children }: { title: string; more?: ReactN
       </div>
       {fold ? (
         <div className={`expand${fold.open ? " open" : ""}`} inert={!fold.open}>
-          <div>{children}</div>
+          <div onContextMenu={onContextMenu}>{children}</div>
         </div>
-      ) : children}
+      ) : onContextMenu ? <div onContextMenu={onContextMenu}>{children}</div> : children}
     </>
+  );
+}
+
+/**
+ * 分类小组的标题：和「助手」「任务」两节同一套折叠交互（.gt-fold），
+ * 名字后面一直带数量（组里有几个）。
+ */
+function CategoryHeading({ group, open, onToggle }: { group: CategoryGroup; open: boolean; onToggle: () => void }) {
+  return (
+    <div className="gt cat">
+      <button className="gt-fold" aria-expanded={open} title={open ? t("收起这一节") : t("展开这一节")} onClick={onToggle}>
+        <span>{group.name}</span>
+        <span className="gt-count">{group.rows.length}</span>
+        <Icon name="down" size={13} className={`gt-arrow${open ? "" : " folded"}`} />
+      </button>
+    </div>
   );
 }
 
@@ -367,6 +386,10 @@ function OrderBar({ order, editing, onEdit }: { order: HomeOrder; editing: boole
 export const HomeSections = memo(function HomeSections({ size = 42, markSel = false }: { size?: number; markSel?: boolean }) {
   const s = useAppSelect(markSel ? pickHomeMarked : pickHome, shallow);
   const [folded, setFolded] = useState(true);
+  // 分类小组各自收起/展开（key 是「类型:id」）；只记在这次打开里，和两节的折叠同一套交互
+  const [catFolded, setCatFolded] = useState<Record<string, boolean>>({});
+  // 列表空白处右键弹的「新建分类」菜单：记下是哪一节的类型和弹在哪
+  const [areaMenu, setAreaMenu] = useState<{ kind: CategoryKind; x: number; y: number } | null>(null);
   // 固定顺序下点「编辑」才出拖动把手：平时手指在列表上是滚动
   const [editing, setEditing] = useState(false);
   // 群聊空态里的「建群」：用的是左上角「+」菜单里的同一个对话框
@@ -375,6 +398,35 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
   const filter = g.searching ? "all" : s.homeFilter ?? "all";
   const order = s.homeOrder ?? "recent";
   const owner = (id: string) => s.assistants.find((a) => a.id === id);
+  // 分类小组：搜索时全展开（不然命中的行看不见），其余时候点标题切
+  const catKey = (kind: CategoryKind, id: string | null) => `${kind}:${id ?? ""}`;
+  const catOpen = (kind: CategoryKind, id: string | null) => g.searching || !catFolded[catKey(kind, id)];
+  const toggleCat = (kind: CategoryKind, id: string | null) => setCatFolded((v) => ({ ...v, [catKey(kind, id)]: !v[catKey(kind, id)] }));
+  // 列表空白处右键：按这一节的类型建分类；点在行、按钮、小标题上不算空白
+  const blankMenu = (kind: CategoryKind) => (event: ReactMouseEvent) => {
+    if ((event.target as HTMLElement).closest("button, a, input, textarea, select, .home-row, .gt, .fold")) return;
+    event.preventDefault();
+    setAreaMenu({ kind, x: event.clientX, y: event.clientY });
+  };
+  const renderRows = (rows: ConversationEntry[]) => (
+    <ConversationRows rows={rows} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin flash={flash} />
+  );
+  // 有分类就分小组：每组一个可折叠标题（名字 + 数量），「未分类」永远在最后；
+  // 所有行都没分类时照旧平铺，不显示「未分类」标题
+  const renderCategorized = (kind: CategoryKind, groups: CategoryGroup[], flat: ConversationEntry[]) =>
+    groupedByCategory(groups)
+      ? groups.map((group) => {
+          const open = catOpen(kind, group.id);
+          return (
+            <div className="home-cat" key={catKey(kind, group.id)}>
+              <CategoryHeading group={group} open={open} onToggle={() => toggleCat(kind, group.id)} />
+              <div className={`expand${open ? " open" : ""}`} inert={!open}>
+                <div>{renderRows(group.rows)}</div>
+              </div>
+            </div>
+          );
+        })
+      : renderRows(flat);
   const showHidden = !folded || g.searching;
   // 顺序控件只挂在能看见的第一节：有助手就先挂在助手，没有助手就挂到群聊
   const assistantsShown = (filter === "all" || filter === "assistants") && Boolean(g.rows.length || g.hidden.length);
@@ -431,8 +483,9 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
           title={t("助手")}
           more={assistantsFolded ? undefined : orderBar}
           fold={foldOf("assistants", g.rows.length + g.hidden.length)}
+          onContextMenu={blankMenu("assistant")}
         >
-          <ConversationRows rows={g.rows} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin flash={flash} />
+          {renderCategorized("assistant", g.assistantGroups, g.rows)}
           {g.hidden.length && !g.searching ? (
             <button className="fold" onClick={() => setFolded((v) => !v)}>
               <span>{t("收起的助手")}</span>
@@ -452,8 +505,8 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
 
       {/* 群聊单独一节：头像、成员数、最后活动时间、未读/待处理标记都和置顶那排一致，行高和助手行一样 */}
       {(filter === "all" || filter === "groups") && g.groupRows.length ? (
-        <Section title={t("群聊")} more={assistantsShown ? undefined : orderBar}>
-          <ConversationRows rows={g.groupRows} size={size} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin />
+        <Section title={t("群聊")} more={assistantsShown ? undefined : orderBar} onContextMenu={blankMenu("group")}>
+          {renderCategorized("group", g.groupSections, g.groupRows)}
         </Section>
       ) : null}
 
@@ -525,6 +578,7 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
       ) : null}
 
       {creating ? <NewGroupDialog onClose={() => setCreating(false)} /> : null}
+      {areaMenu ? <CategoryAreaMenu kind={areaMenu.kind} x={areaMenu.x} y={areaMenu.y} onClose={() => setAreaMenu(null)} /> : null}
     </>
   );
 });

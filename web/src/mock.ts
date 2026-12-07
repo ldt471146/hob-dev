@@ -90,6 +90,8 @@ import { formatConversationMarkdown, itemsToExportMessages, safeExportFilename }
 import { normalizeThinkingMap, thinkingPlan } from "../../shared/thinking.ts";
 import { newerPluginVersion } from "../../shared/plugin-version.ts";
 import { DOC_REPORT_CARD, GALLERY, galleryRecords } from "./mock-cards-gallery.ts";
+import type { Category, CategoryKind, CategoryList, CategoryWithCount } from "../../shared/categories.ts";
+import { CATEGORY_LIMIT_PER_KIND, categoryNameError, categoryNameKey, compareCategories } from "../../shared/categories.ts";
 
 const mockUpdate: UpdateCheck = { status: "available", latest: "1.21.0" };
 
@@ -338,6 +340,8 @@ interface Db {
   worklog: Record<string, WorklogEntry[]>;
   settings: Bootstrap["settings"];
   cards: Record<string, CardRecord>;
+  /** 首页分类（文件夹）：助手和群各一套，只影响首页怎么分组。 */
+  categories: Category[];
 }
 
 /**
@@ -2188,6 +2192,7 @@ cp now.txt "$seen"`,
   return {
     assistants,
     groups,
+    categories: [],
     groupItems: { "g-home": homeItems, "g-dev": devItems, ...readmeTopicItems, ...topicItems },
     items,
     jobs,
@@ -4089,6 +4094,20 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     return steps;
   };
 
+  /** 分类列表：count 每次现算（和真服务端一样，不存进分类本身）。 */
+  function categoryList(): CategoryList {
+    const withCount = (kind: CategoryKind): CategoryWithCount[] => db.categories
+      .filter((category) => category.kind === kind)
+      .sort(compareCategories)
+      .map((category) => ({
+        ...clone(category),
+        count: kind === "assistant"
+          ? db.assistants.filter((item) => item.category === category.id).length
+          : db.groups.filter((item) => !item.parentId && item.category === category.id).length,
+      }));
+    return { assistants: withCount("assistant"), groups: withCount("group") };
+  }
+
   function setAssistant(id: string, patch: Partial<AssistantSummary>) {
     const a = assistant(id);
     if (!a) return;
@@ -4343,6 +4362,47 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       update: clone(mockUpdate),
       pluginUpdates: mockPluginUpdates(),
     }),
+    categories: async () => categoryList(),
+    createCategory: async (body) => {
+      const problem = categoryNameError(body.name);
+      if (problem) throw new ApiError(400, problem);
+      const name = body.name.trim();
+      const siblings = db.categories.filter((category) => category.kind === body.kind);
+      if (siblings.length >= CATEGORY_LIMIT_PER_KIND) throw new ApiError(400, `每类最多 ${CATEGORY_LIMIT_PER_KIND} 个分类。`);
+      if (siblings.some((category) => categoryNameKey(category.name) === categoryNameKey(name))) throw new ApiError(409, `已经有叫「${name}」的分类。`);
+      const category: Category = { id: uid("cat-"), name, kind: body.kind, order: siblings.length, createdAt: new Date().toISOString() };
+      db.categories.push(category);
+      return { category: clone(category), ...categoryList() };
+    },
+    updateCategory: async (id, patch) => {
+      const category = db.categories.find((item) => item.id === id);
+      if (!category) throw new ApiError(404, "分类不存在。");
+      if (patch.name !== undefined) {
+        const problem = categoryNameError(patch.name);
+        if (problem) throw new ApiError(400, problem);
+        const name = patch.name.trim();
+        if (db.categories.some((item) => item.id !== id && item.kind === category.kind && categoryNameKey(item.name) === categoryNameKey(name))) throw new ApiError(409, `已经有叫「${name}」的分类。`);
+        category.name = name;
+      }
+      if (patch.order !== undefined) {
+        if (!Number.isInteger(patch.order)) throw new ApiError(400, "顺序必须是数字。");
+        const siblings = db.categories.filter((item) => item.kind === category.kind && item.id !== id).sort(compareCategories);
+        siblings.splice(Math.max(0, Math.min(patch.order, siblings.length)), 0, category);
+        siblings.forEach((item, index) => { item.order = index; });
+      }
+      return { category: clone(category), ...categoryList() };
+    },
+    deleteCategory: async (id) => {
+      const category = db.categories.find((item) => item.id === id);
+      if (!category) throw new ApiError(404, "分类不存在。");
+      db.categories = db.categories.filter((item) => item.id !== id);
+      let assistants = 0;
+      let groups = 0;
+      for (const a of db.assistants) if (a.category === id) { delete a.category; assistants += 1; }
+      for (const g of db.groups) if (g.category === id) { delete g.category; groups += 1; }
+      emit({ type: "categories" });
+      return { ok: true as const, removed: clone(category), cleared: { assistants, groups }, ...categoryList() };
+    },
     settings: async () => clone(db.settings),
     rules: async () => ({ rules: clone(globalRules) }),
     saveRules: async (rules) => {
@@ -5025,6 +5085,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         sprite: manualAssistantSprite(body.sprite, db.assistants.map((item) => item.sprite)),
         abilities: assistantAbilities(body.abilities),
         ...(cwd ? { cwd } : {}),
+        ...(body.category ? { category: body.category } : {}),
         primary: false,
         pinned: false,
         hidden: false,
@@ -5489,6 +5550,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       if (!members.includes(body.ownerId)) throw new ApiError(400, "群主必须是群里的一员。");
       const cwd = body.cwd?.trim();
       if (cwd && !cwd.startsWith("/") && !cwd.startsWith("~")) throw new ApiError(400, "工作目录必须填写绝对路径（如 /workspace/app）。");
+      if (body.category && !db.categories.some((category) => category.id === body.category && category.kind === "group")) throw new ApiError(404, "分类不存在。");
       const group: Group = {
         id: uid("g-"),
         name: body.name.trim(),
@@ -5496,6 +5558,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         ownerId: body.ownerId,
         members,
         ...(cwd ? { cwd } : {}),
+        ...(body.category ? { category: body.category } : {}),
         createdAt: new Date().toISOString(),
       };
       db.groups.push({ ...group, unread: 0, busy: [] });
@@ -5582,6 +5645,10 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     patchGroup: async (groupId, patch) => {
       const group = db.groups.find((g) => g.id === groupId);
       if (!group) throw new ApiError(404, "群不存在。");
+      // 分类只认群分类，话题不分类
+      if (patch.category !== undefined && patch.category !== null && !db.categories.some((category) => category.id === patch.category && category.kind === "group")) {
+        throw new ApiError(404, "分类不存在。");
+      }
       if (patch.rule) {
         const text = patch.rule.text.trim();
         if (group.parentId) {
@@ -5649,6 +5716,11 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         }
       }
       if (patch.name !== undefined) group.name = patch.name.trim() || group.name;
+      if (patch.category !== undefined) {
+        if (group.parentId) throw new ApiError(400, "话题不分类，请给所属的群设置分类。");
+        if (patch.category === null) delete group.category;
+        else group.category = patch.category;
+      }
       if (patch.replyMode === null && group.parentId) {
         const ov: TopicOverrides = { ...group.overrides };
         delete ov.replyMode;
@@ -5670,6 +5742,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       }
       if (typeof patch.listOrder === "number" && Number.isFinite(patch.listOrder)) group.listOrder = Math.max(0, Math.round(patch.listOrder));
       emitGroup(groupId);
+      if (patch.category !== undefined) emit({ type: "categories" });
       return clone(group);
     },
     patchGroupMemberModels: async (groupId, assistantId, patch) => {
@@ -5859,6 +5932,9 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     },
     patchAssistant: async (assistantId, patch) => {
       if (!assistant(assistantId)) throw new ApiError(404, "助手不存在。");
+      if (patch.category !== undefined && patch.category !== null && !db.categories.some((category) => category.id === patch.category && category.kind === "assistant")) {
+        throw new ApiError(404, "分类不存在。");
+      }
       if (patch.rule) {
         const rules = (db.rules[assistantId] ??= []);
         const existing = patch.rule.id === undefined ? undefined : rules.find((item) => item.id === patch.rule!.id);
@@ -5873,6 +5949,8 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         return { rule: clone(rule) };
       }
       setAssistant(assistantId, patch);
+      // 归属变了：分类数量要重算（真服务端也推这个事件）
+      if (patch.category !== undefined) emit({ type: "categories" });
     },
     // 浏览器假后端：图片头像只在真后端里实现，这里按接口形状回一个可用的结果，
     // 让 ?mock=1 的界面能走完流程（不落盘、不校验格式）。

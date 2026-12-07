@@ -7,6 +7,7 @@ import { createAssistantWithAvatar, newAssistant, useApp } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { PetPicker } from "./PetPicker.tsx";
 import { AvatarImageInput, AvatarModeTabs, usePickedAvatarImage, type AvatarMode } from "./AssistantAvatarPicker.tsx";
+import { CategoryField } from "./Categories.tsx";
 import { DirectoryField } from "./DirectoryField.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 
@@ -20,6 +21,8 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
   const [avatarPhase, setAvatarPhase] = useState<"idle" | "creating" | "uploading">("idle");
   const [avatarPercent, setAvatarPercent] = useState(0);
   const [cwd, setCwd] = useState("");
+  // 分类：默认未分类（空），建完直接出现在那个分类下
+  const [category, setCategory] = useState("");
   const [more, setMore] = useState(false);
   const [abilities, setAbilities] = useState(() => assistantAbilities(undefined));
   const [topics, setTopics] = useState(false);
@@ -58,6 +61,7 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
       instructions: field("instructions"),
       cwd: field("cwd"),
       abilities,
+      ...(category ? { category } : {}),
       ...(topics ? { topics } : {}),
     }, file, {
       // 助手已经建好，接下来是传图：这里切到「正在上传头像…」
@@ -171,6 +175,8 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
           <span>{t("补充提示词")}</span>
           <textarea name="instructions" rows={2} placeholder={t("性格、说话风格或工作规范")} />
         </label>
+
+        <CategoryField kind="assistant" value={category} onChange={setCategory} />
 
         <Disclosure label={t("更多选项")} open={more} onToggle={() => setMore(!more)}>
           <div className="assistant-create-options">

@@ -1,6 +1,9 @@
 // 首页各组的数据筛选：手机首页（Mobile）和桌面左栏（Sidebar）共用一份规则，渲染在
 // components/HomeSections.tsx。这里只算数据，不碰界面，好单测。
 import { t } from "../../shared/i18n.ts";
+import type { CategoryList, CategoryWithCount } from "../../shared/categories.ts";
+import { compareCategories } from "../../shared/categories.ts";
+import { categoriesOf } from "./categories.ts";
 import { contextLevel } from "./context-usage.ts";
 import type { Approval, AssistantSummary, AssistantTopicSummary, Delegation, GroupSummary, Job, Routine } from "../../shared/types.ts";
 import type { GroupPrefs } from "./store.ts";
@@ -242,7 +245,51 @@ export interface HomeSource {
   query: string;
   homeFilter?: HomeFilter;
   homeOrder?: HomeOrder;
+  /** 首页分类（文件夹）：助手和群各一套；没有就全按未分类平铺。 */
+  categories?: CategoryList;
   delegations?: Record<string, import("../../shared/types.ts").Delegation>;
+}
+
+/** 首页一节里的一个分类小组：id 为 null 的是「未分类」，永远排在最后。 */
+export interface CategoryGroup {
+  id: string | null;
+  name: string;
+  rows: ConversationEntry[];
+}
+
+/** 行上记着的分类 id；指向不存在的分类（删掉了、旧档案）按未分类算。 */
+function categoryOfRow(row: ConversationEntry, known: Map<string, CategoryWithCount>): string | null {
+  const raw = row.kind === "assistant" ? row.a.category : row.g.category;
+  return raw && known.has(raw) ? raw : null;
+}
+
+/**
+ * 按分类把一行行分小组：分类按服务端的顺序，空分类不出现，「未分类」永远排最后；
+ * 组里的行保持传进来的顺序（最近活跃 / 固定顺序已经在外面排好了）。
+ * 一行分类都没有时只返回一个 id 为 null 的小组，调用方据此保持平铺（不显示「未分类」标题）。
+ */
+export function categoryGroups(rows: ConversationEntry[], categories: CategoryWithCount[]): CategoryGroup[] {
+  if (!rows.length) return [];
+  const known = new Map(categories.map((category) => [category.id, category]));
+  const buckets = new Map<string | null, ConversationEntry[]>();
+  for (const row of rows) {
+    const id = categoryOfRow(row, known);
+    const bucket = buckets.get(id);
+    if (bucket) bucket.push(row);
+    else buckets.set(id, [row]);
+  }
+  const groups: CategoryGroup[] = categories
+    .filter((category) => buckets.has(category.id))
+    .sort(compareCategories)
+    .map((category) => ({ id: category.id, name: category.name, rows: buckets.get(category.id)! }));
+  const uncategorized = buckets.get(null);
+  if (uncategorized?.length) groups.push({ id: null, name: t("未分类"), rows: uncategorized });
+  return groups;
+}
+
+/** 要不要分小组显示：只有一个「未分类」小组（或者没有行）时照旧平铺，不加标题。 */
+export function groupedByCategory(groups: CategoryGroup[]): boolean {
+  return groups.some((group) => group.id !== null);
 }
 
 export interface HomeGroups {
@@ -254,6 +301,10 @@ export interface HomeGroups {
   rows: ConversationEntry[];
   /** 群聊一节：没置顶、也不在等你处理里的群，排序规则和助手一样。 */
   groupRows: ConversationEntry[];
+  /** 助手一节：按分类分好的小组（只有一个「未分类」小组时调用方平铺）。 */
+  assistantGroups: CategoryGroup[];
+  /** 群聊一节：按群分类分好的小组。 */
+  groupSections: CategoryGroup[];
   hidden: AssistantSummary[];
   asks: Approval[];
   live: Job[];
@@ -306,6 +357,10 @@ export function homeGroups(s: HomeSource, now = Date.now()): HomeGroups {
   const rows = visible.filter((row): row is Extract<ConversationEntry, { kind: "assistant" }> => row.kind === "assistant");
   const groupRows = visible.filter((row): row is Extract<ConversationEntry, { kind: "group" }> => row.kind === "group");
   const hidden = remaining.filter((row): row is Extract<ConversationEntry, { kind: "assistant" }> => row.kind === "assistant" && row.hidden).map((row) => row.a);
+  // 分类只影响显示：分好组后组内仍是上面那套排序，未分类永远排最后
+  const categories = s.categories ?? { assistants: [], groups: [] };
+  const assistantGroups = categoryGroups(rows, categoriesOf(categories, "assistant"));
+  const groupSections = categoryGroups(groupRows, categoriesOf(categories, "group"));
   const asks: Approval[] = searching
     ? []
     : approvals
@@ -344,5 +399,5 @@ export function homeGroups(s: HomeSource, now = Date.now()): HomeGroups {
             ? filteredRoutines.length > 0
             : Boolean(filteredAttention.length || filteredRows.length || filteredGroups.length || filteredHidden.length || tasks.length || filteredRoutines.length);
   const empty = !categoryHasContent;
-  return { searching, pins, attention: filteredAttention, rows: filteredRows, groupRows: filteredGroups, hidden: filteredHidden, asks, live: filteredLive, recent: filteredRecent, tasks, routines: filteredRoutines, empty };
+  return { searching, pins, attention: filteredAttention, rows: filteredRows, groupRows: filteredGroups, assistantGroups, groupSections, hidden: filteredHidden, asks, live: filteredLive, recent: filteredRecent, tasks, routines: filteredRoutines, empty };
 }

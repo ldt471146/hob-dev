@@ -122,6 +122,7 @@ import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
 import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
+import { CATEGORY_WRITE_HEADER, CATEGORY_WRITE_HEADER_VALUE, type Category, type CategoryList, type CreateCategoryBody, type UpdateCategoryBody } from "../../shared/categories.ts";
 import type { SearchSettings, SearchView } from "../../shared/search.ts";
 import type { PluginCatalogView, PluginLoginsView, PluginPatch, PluginToolLoginPollResult, PluginToolLoginStartResult, PluginToolLoginStatus, PluginView, PluginsView } from "../../shared/types.ts";
 
@@ -459,8 +460,14 @@ export interface HobApi {
   deleteGroupRule(groupId: string, ruleId: string): Promise<void>;
   resetGroupRule(groupId: string, ruleId: string): Promise<void>;
   groups(): Promise<GroupSummary[]>;
-  createGroup(body: { name: string; purpose: string; ownerId: string; members: string[]; replyMode?: import("../../shared/types.ts").GroupReplyMode; cwd?: string }): Promise<Group>;
-  patchGroup(groupId: string, patch: { rule?: { id?: string; text: string }; name?: string; purpose?: string; replyMode?: import("../../shared/types.ts").GroupReplyMode | null; listOrder?: number; pinned?: boolean; models?: { conversation?: import("../../shared/types.ts").ModelPick | null; work?: import("../../shared/types.ts").ModelPick | null }; ownerId?: string; members?: string[] }): Promise<Group>;
+  createGroup(body: { name: string; purpose: string; ownerId: string; members: string[]; replyMode?: import("../../shared/types.ts").GroupReplyMode; cwd?: string; category?: string | null }): Promise<Group>;
+  patchGroup(groupId: string, patch: { rule?: { id?: string; text: string }; name?: string; purpose?: string; replyMode?: import("../../shared/types.ts").GroupReplyMode | null; listOrder?: number; pinned?: boolean; models?: { conversation?: import("../../shared/types.ts").ModelPick | null; work?: import("../../shared/types.ts").ModelPick | null }; ownerId?: string; members?: string[]; category?: string | null }): Promise<Group>;
+  /** 首页分类（文件夹）：助手和群各一套，只影响首页怎么分组 */
+  categories(): Promise<CategoryList>;
+  /** 新建分类：响应里带着新的分类和两类的最新列表（省一次 GET） */
+  createCategory(body: CreateCategoryBody): Promise<CategoryList & { category: Category }>;
+  updateCategory(categoryId: string, body: UpdateCategoryBody): Promise<CategoryList & { category: Category }>;
+  deleteCategory(categoryId: string): Promise<CategoryList & { ok: true; removed: Category; cleared: { assistants: number; groups: number } }>;
   patchGroupMemberModels(groupId: string, assistantId: string, patch: { work?: import("../../shared/types.ts").ModelPick | null }): Promise<Group>;
   archiveGroup(groupId: string): Promise<void>;
   /** 在群里开一个话题 */
@@ -543,6 +550,10 @@ export const realApi: HobApi = {
   rules: () => req<{ rules: Rule[] }>("/api/rules"),
   saveRules: (rules) => req<{ rules: Rule[] }>("/api/rules", json({ rules }, "PUT")),
   models: () => req<ModelsView>("/api/models"),
+  categories: () => req<CategoryList>("/api/categories"),
+  createCategory: (body) => req<CategoryList & { category: Category }>("/api/categories", json(body, "POST", { [CATEGORY_WRITE_HEADER]: CATEGORY_WRITE_HEADER_VALUE })),
+  updateCategory: (categoryId, body) => req<CategoryList & { category: Category }>(`/api/categories/${encodeURIComponent(categoryId)}`, json(body, "PATCH", { [CATEGORY_WRITE_HEADER]: CATEGORY_WRITE_HEADER_VALUE })),
+  deleteCategory: (categoryId) => req<CategoryList & { ok: true; removed: Category; cleared: { assistants: number; groups: number } }>(`/api/categories/${encodeURIComponent(categoryId)}`, { method: "DELETE", headers: { [CATEGORY_WRITE_HEADER]: CATEGORY_WRITE_HEADER_VALUE } }),
   putSettings: (revision, patch) => req<SettingsFile>("/api/settings", json({ revision, patch }, "PUT")),
   providers: () => req<ProvidersView>("/api/providers"),
   stars: () => req<{ stars: StarredMessage[] }>("/api/stars"),

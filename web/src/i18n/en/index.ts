@@ -14,6 +14,7 @@ import { notificationsEn } from "./notifications.ts";
 import { knowledgeEn } from "./knowledge.ts";
 import { statsEn } from "./stats.ts";
 import { jobChangesEn } from "./job-changes.ts";
+import { categoriesEn } from "./categories.ts";
 
 // 各区域一个文件，分票翻译时互不冲突；导入这个文件就把词条并进 t() 用的总表
-addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn, ...homeGroupsEn, ...rowMenuEn, ...homeFoldEn, ...contextEn, ...homeContextEn, ...notificationsEn, ...knowledgeEn, ...statsEn, ...jobChangesEn });
+addEnglish({ ...settingsEn, ...conversationEn, ...pluginsEn, ...cardsEn, ...hobpackEn, ...communityEn, ...homeGroupsEn, ...rowMenuEn, ...homeFoldEn, ...contextEn, ...homeContextEn, ...notificationsEn, ...knowledgeEn, ...statsEn, ...jobChangesEn, ...categoriesEn });
