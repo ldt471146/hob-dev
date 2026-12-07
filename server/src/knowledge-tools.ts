@@ -1,22 +1,46 @@
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { knowledgeGroup, knowledgeLink, type KnowledgeCollection, type KnowledgeChunk, type KnowledgeEntry } from "../../shared/knowledge.ts";
+import { accessibleCollections, knowledgeGroup, knowledgeLabels, knowledgeLink, type KnowledgeCollection, type KnowledgeChunk, type KnowledgeEntry } from "../../shared/knowledge.ts";
 import type { HobRuntime } from "./runtime.ts";
+import type { Store } from "./store.ts";
 import { monthDayTimeText } from "./time.ts";
 
 export const KNOWLEDGE_INTRO = "（知识库里可能相关的内容。用得上就引用，并照抄出处链接；用不上就忽略。）";
 
-/** 知识库读不出来时当作没绑定：对话和任务照常，不被知识库拖垮。 */
-export async function boundKnowledge(runtime: HobRuntime, assistantId: string): Promise<KnowledgeCollection[]> {
-  const ids = runtime.store.assistant(assistantId)?.knowledge ?? [];
-  if (!ids.length) return [];
+/** 这个助手在哪些群里（含群话题）：scope=group 的库按它算。 */
+export function assistantGroupIds(store: Store, assistantId: string): string[] {
+  const ids = new Set<string>();
+  for (const group of store.groups()) {
+    if (!group.members.includes(assistantId)) continue;
+    ids.add(group.id);
+    if (group.parentId) ids.add(group.parentId);
+  }
+  return [...ids];
+}
+
+/**
+ * 这个助手实际能查的库：
+ * （所有 global 库 + 它所属群的 group 库 + 白名单含它的 restricted 库）− knowledgeExclude。
+ * 默认全开：没设 exclude 的助手就是全部库。读不出来时当作没有：对话和任务照常，不被知识库拖垮。
+ */
+export function boundKnowledge(runtime: HobRuntime, assistantId: string): KnowledgeCollection[] {
+  const assistant = runtime.store.assistant(assistantId);
+  if (!assistant) return [];
   try {
-    const { collections } = await runtime.knowledge.list({ limit: 1 });
-    return collections.filter((collection) => ids.includes(collection.id));
+    return accessibleCollections(runtime.knowledge.collectionList(), {
+      assistantId,
+      groups: assistantGroupIds(runtime.store, assistantId),
+      exclude: assistant.knowledgeExclude ?? [],
+    });
   } catch (error) {
     console.error("读取知识库失败：", error);
     return [];
   }
+}
+
+/** 提示词里列的库：名称（说明，超 30 字截断）。 */
+export function boundKnowledgeLabels(runtime: HobRuntime, assistantId: string): string[] {
+  return knowledgeLabels(boundKnowledge(runtime, assistantId));
 }
 
 export function formatKnowledge(results: { entry: KnowledgeEntry; chunk: KnowledgeChunk }[], max: number): string {
@@ -38,14 +62,14 @@ export function searchKnowledgeTool(runtime: HobRuntime, assistantId: string): T
   return {
     name: "search_knowledge",
     label: "查知识库",
-    description: "在绑定给你的知识库里查内容，返回和问题最相关的几段原文，每段带出处链接。",
+    description: "在这个助手能查的知识库里查内容，返回和问题最相关的几段原文，每段带出处链接。",
     parameters: Type.Object({
       query: Type.String({ description: "要查的问题或关键词，写成完整的一句效果更好。" }),
       collection: Type.Optional(Type.String({ description: "可选，只查这个知识库，填名称。" })),
     }),
     execute: async (_id, params: { query: string; collection?: string }) => {
       try {
-        const bound = await boundKnowledge(runtime, assistantId);
+        const bound = boundKnowledge(runtime, assistantId);
         const selected = bound.find((collection) => collection.name === params.collection);
         const results = await runtime.knowledge.search(params.query, selected ? [selected.id] : bound.map((collection) => collection.id), { limit: 6 });
         const prefix = runtime.settings.settings.knowledge?.embedding.source === "openai" ? "" : "（只按关键词查）\n";

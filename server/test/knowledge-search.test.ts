@@ -77,8 +77,8 @@ describe("索引生命周期和检索", () => {
       const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
       const json = (method: string, body: unknown) => ({ method, headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
       const col = await hob.runtime.knowledge.createCollection("文档");
-      expect((await app.request("/api/assistants/hob", json("PATCH", { knowledge: ["missing"] }))).status).toBe(400);
-      expect((await app.request("/api/assistants/hob", json("PATCH", { knowledge: [col.id] }))).status).toBe(200);
+      expect((await app.request("/api/assistants/hob", json("PATCH", { knowledgeExclude: ["missing"] }))).status).toBe(400);
+      expect((await app.request("/api/assistants/hob", json("PATCH", { knowledgeExclude: [col.id] }))).status).toBe(200);
       expect((await app.request(`/api/knowledge/collections/${col.id}/reindex`, json("POST", {}))).status).toBe(200);
       const path = join(hob.home, "interface.txt"); writeFileSync(path, "测试接口中的知识库原文");
       const entry = (await hob.runtime.knowledge.upload({ path, name: "interface.txt" }, col.id))!;
@@ -87,7 +87,8 @@ describe("索引生命周期和检索", () => {
       expect(await view.json()).toMatchObject({ entry: { id: entry.id }, chunk: { index: 0, text: "测试接口中的知识库原文" } });
       expect((await app.request("/api/knowledge/entries/missing", { headers: { cookie } })).status).toBe(404);
       expect((await app.request(`/api/knowledge/collections/${col.id}`, { method: "DELETE", headers: { cookie } })).status).toBe(200);
-      expect(hob.runtime.store.assistant("hob")?.knowledge).toEqual([]);
+      // 库删了：排除列表里的死 id 一起清掉
+      expect(hob.runtime.store.assistant("hob")?.knowledgeExclude).toEqual([]);
     } finally { await hob.runtime.knowledge.whenIndexed(); hob.close(); }
   });
 });

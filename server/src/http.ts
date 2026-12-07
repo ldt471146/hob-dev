@@ -53,6 +53,7 @@ import { verifyPassword } from "./password.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { readSecrets, writeSecret } from "./secrets.ts";
 import { SEARCH_PROVIDERS } from "../../shared/search.ts";
+import { parseCollectionPatch, type KnowledgeCollectionPatch } from "../../shared/knowledge.ts";
 import { WebSearch } from "./search.ts";
 import { inspectOpenAISearchStatus } from "./openai-search.ts";
 import { archiveSkill, groupSkillsDir, listAssistantSkills, listSkills, rollbackAssistantSkill, rollbackSkill, setAssistantSkillEnabled, setSkillEnabled } from "./assistant-skills.ts";
@@ -2265,17 +2266,40 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     return c.json(await runtime.knowledge.list({ origin: c.req.query("origin"), collection: c.req.query("collection"), kind: c.req.query("kind"), assistantId: c.req.query("assistantId"), groupId: c.req.query("groupId"), ...(c.req.query("topicId") ? { topicId: c.req.query("topicId")! } : {}), ...(exact ? { exact: true } : {}), q: c.req.query("q"), before: c.req.query("before"), ...(Number.isFinite(limit) && limit > 0 ? { limit: Math.floor(limit) } : {}) }));
   });
 
+  // 库里写的群 / 助手 id 必须真的存在：写错了别默默存进去
+  const collectionRefsMissing = (runtime: HobRuntime, patch: KnowledgeCollectionPatch): string | undefined => {
+    const missingGroup = patch.groups?.find((id) => !store.group(id));
+    if (missingGroup) return `群不存在：${missingGroup}`;
+    const missingAssistant = patch.assistants?.find((id) => !store.assistant(id));
+    if (missingAssistant) return `助手不存在：${missingAssistant}`;
+    return undefined;
+  };
+
   app.post("/api/knowledge/collections", async (c) => {
-    const body = await c.req.json().catch(() => ({})) as { name?: unknown };
-    if (typeof body.name !== "string" || !body.name.trim()) return c.json({ error: "名称不能为空" }, 400);
-    const collection = await runtime.knowledge.createCollection(body.name.trim());
+    const parsed = parseCollectionPatch(await c.req.json().catch(() => ({})));
+    if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+    const { patch } = parsed;
+    if (!patch.name) return c.json({ error: "名称不能为空" }, 400);
+    const missing = collectionRefsMissing(runtime, patch);
+    if (missing) return c.json({ error: missing }, 400);
+    const collection = await runtime.knowledge.createCollection({
+      name: patch.name,
+      ...(patch.description ? { description: patch.description } : {}),
+      ...(patch.domain ? { domain: patch.domain } : {}),
+      ...(patch.scope ? { scope: patch.scope } : {}),
+      ...(patch.groups ? { groups: patch.groups } : {}),
+      ...(patch.assistants ? { assistants: patch.assistants } : {}),
+    });
     return c.json({ collection: { ...collection, count: 0 } });
   });
 
   app.patch("/api/knowledge/collections/:id", async (c) => {
-    const body = await c.req.json().catch(() => ({})) as { name?: unknown };
-    if (typeof body.name !== "string" || !body.name.trim()) return c.json({ error: "名称不能为空" }, 400);
-    const collection = await runtime.knowledge.renameCollection(c.req.param("id"), body.name.trim());
+    const parsed = parseCollectionPatch(await c.req.json().catch(() => ({})));
+    if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+    const { patch } = parsed;
+    const missing = collectionRefsMissing(runtime, patch);
+    if (missing) return c.json({ error: missing }, 400);
+    const collection = await runtime.knowledge.updateCollection(c.req.param("id"), patch);
     if (!collection) return c.json({ error: "知识库不存在" }, 404);
     const count = (await runtime.knowledge.list()).collections.find((item) => item.id === collection.id)?.count ?? 0;
     return c.json({ collection: { ...collection, count } });

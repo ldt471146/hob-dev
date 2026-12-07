@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileKind, isTextKind } from "../../shared/files.ts";
-import { knowledgeGroup, type KnowledgeCollection, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage } from "../../shared/knowledge.ts";
-import type { EmbeddingSettings } from "../../shared/types.ts";
+import { knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeDomain, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeScope } from "../../shared/knowledge.ts";
+import type { Assistant, EmbeddingSettings } from "../../shared/types.ts";
 import { embed, embeddingKey, embeddingModel } from "./embedding.ts";
 import { extractChunks, UnsupportedIndex, type IndexedChunk } from "./knowledge-index.ts";
 import type { Bus } from "./bus.ts";
@@ -20,6 +20,7 @@ type Entry = KnowledgeEntry & { sourceKey?: string };
 type CollectInput = { origin: "output" | "chat"; path: string; name?: string; description?: string; assistantId: string; itemId?: string; jobId?: string; topicId?: string };
 type Query = { origin?: string; collection?: string; kind?: string; assistantId?: string; groupId?: string; topicId?: string; exact?: boolean; q?: string; before?: string; limit?: number };
 type Collection = Omit<KnowledgeCollection, "count">;
+type CreateCollectionInput = { name: string; description?: string; domain?: KnowledgeDomain; scope?: KnowledgeScope; groups?: string[]; assistants?: string[] };
 type IndexFile = { model: string; dims: number; name?: string; chunks: IndexedChunk[] };
 type SearchResult = { entry: KnowledgeEntry; chunk: IndexedChunk; score: number };
 // 评测（knowledge-eval.mjs）：0.55 保留 19/20 相关问题，无关误附 0/8。
@@ -38,6 +39,8 @@ export class KnowledgeStore {
   private eventTimer?: ReturnType<typeof setTimeout>;
   constructor(private home: string, private bus: Bus, private store: Store, private maxBytes = 100 * 1024 * 1024, private embedding: () => EmbeddingSettings = () => ({ source: "off" })) {
     this.root = join(home, "knowledge");
+    // 先把老库迁到新模型（scope=global、domain=material），再做索引检查：迁移只写一次，重复启动不会重跑
+    this.migrate();
     queueMicrotask(() => { void this.refreshIndexes().catch((error) => console.error("知识库启动索引检查失败：", error)); });
   }
   private enqueue<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -153,7 +156,56 @@ export class KnowledgeStore {
     return this.read<Entry>("entries.json");
   }
   private collections(): Collection[] {
-    return this.read<Collection>("collections.json");
+    // 读的时候也归一：手写 / 老版本写进去的库缺 scope、domain 时按默认值当，不报错
+    return this.read<Collection>("collections.json").map((item) => normalizeCollection(item as unknown as Record<string, unknown>).value as Collection);
+  }
+  /**
+   * 迁移到「分类 + 默认全开」模型：
+   * 1. 库没有 domain / scope 的：domain=material、scope=global；
+   * 2. 助手旧的 knowledge（勾选的库）→ knowledgeExclude（其余库都排除），保留原来的可见范围。
+   * 幂等：已经迁过的一律 changed=false，不写文件。
+   */
+  migrate(): void {
+    try {
+      const raw = this.read<Record<string, unknown>>("collections.json");
+      let changed = false;
+      const list = raw.map((item) => {
+        const normalized = normalizeCollection(item);
+        if (normalized.changed) changed = true;
+        return normalized.value;
+      });
+      if (changed) {
+        this.write("collections.json", list);
+        console.log(`知识库迁移：${list.length} 个库补上 domain / scope`);
+      }
+      const ids = new Set(list.map((item) => String(item.id)));
+      for (const assistant of this.store.assistants()) {
+        if (assistant.knowledge === undefined) continue;
+        const bound = new Set(assistant.knowledge);
+        // 原来勾了库：其余的都排除；一个没勾：就是「全不查」，也都排除
+        const exclude = new Set([...(assistant.knowledgeExclude ?? []), ...[...ids].filter((id) => !bound.has(id))]);
+        const next = { ...assistant, knowledgeExclude: [...exclude] } as typeof assistant & { knowledge?: string[] };
+        delete next.knowledge;
+        this.store.saveAssistant(next);
+        console.log(`知识库迁移：助手 ${assistant.id} 的 knowledge → knowledgeExclude（${exclude.size} 个排除）`);
+      }
+    } catch (error) {
+      console.error("知识库迁移失败（按未迁移继续跑）：", error);
+    }
+  }
+  /** 所有库（带条目数）。同步读，给提示词、工具和助手资料用，不等索引。 */
+  collectionList(): KnowledgeCollection[] {
+    const all = this.entries();
+    return this.collections().map((collection) => {
+      const entries = all.filter((entry) => entry.collections.includes(collection.id));
+      return {
+        ...collection,
+        count: entries.length,
+        indexed: entries.filter((entry) => entry.index?.state === "ready").length,
+        failed: entries.filter((entry) => entry.index?.state === "failed").length,
+        unsupported: entries.filter((entry) => entry.index?.state === "unsupported").length,
+      };
+    });
   }
   private timestamp(entries: Entry[]): string {
     return new Date(Math.max(Date.now(), ...entries.map((entry) => Date.parse(entry.updatedAt) + 1))).toISOString();
@@ -256,10 +308,7 @@ export class KnowledgeStore {
   async list(query: Query = {}): Promise<KnowledgePage> {
     await this.whenIdle();
     const all = this.entries();
-    const collections = this.collections().map((c) => {
-      const entries = all.filter((e) => e.collections.includes(c.id));
-      return { ...c, count: entries.length, indexed: entries.filter((e) => e.index?.state === "ready").length, failed: entries.filter((e) => e.index?.state === "failed").length, unsupported: entries.filter((e) => e.index?.state === "unsupported").length };
-    });
+    const collections = this.collectionList();
     const q = query.q?.toLocaleLowerCase();
     const limit = Math.max(1, Math.min(200, query.limit || 50));
     const candidates = all.filter((e) => (!query.origin || e.origin === query.origin) && (!query.groupId || (e.origin === "output" && (query.groupId === "none" ? !e.source?.jobId || !this.store.job(e.source.jobId)?.groupId : !!e.source?.jobId && !!this.store.job(e.source.jobId) && this.store.groupMatches(query.groupId, this.store.job(e.source.jobId)?.groupId, query.exact)))) && (!query.topicId || (e.origin === "output" && (e.source?.topicId === query.topicId || (!!e.source?.jobId && this.store.job(e.source.jobId)?.topicId === query.topicId)))) && (!query.collection || e.collections.includes(query.collection)) && (!query.kind || knowledgeGroup(e.kind) === query.kind as KnowledgeGroup) && (!query.assistantId || e.source?.assistantId === query.assistantId) && (!query.before || e.updatedAt < query.before)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -364,26 +413,59 @@ export class KnowledgeStore {
         return true;
       }).slice(0, Math.max(0, options.limit ?? 6)).map(({ entry, chunk, score }) => ({ entry, chunk, score }));
   }
-  createCollection(name: string): Promise<Collection> {
+  createCollection(input: CreateCollectionInput | string): Promise<Collection> {
+    const value: CreateCollectionInput = typeof input === "string" ? { name: input } : input;
     return this.enqueue(() => {
       const list = this.collections();
-      const item = { id: newId("kc-"), name, createdAt: new Date().toISOString() };
+      // 新库默认：所有人可查、归到素材组
+      const item: Collection = {
+        id: newId("kc-"),
+        name: value.name,
+        ...(value.description ? { description: value.description } : {}),
+        domain: value.domain ?? "material",
+        scope: value.scope ?? "global",
+        ...(value.scope === "group" && value.groups?.length ? { groups: [...new Set(value.groups)] } : {}),
+        ...(value.scope === "restricted" && value.assistants?.length ? { assistants: [...new Set(value.assistants)] } : {}),
+        createdAt: new Date().toISOString(),
+      };
       list.push(item);
       this.write("collections.json", list);
       this.changed();
       return item;
     });
   }
-  renameCollection(id: string, name: string): Promise<Collection | undefined> {
+  /** 改库：只改给了的字段（名称、说明、领域、范围、群 / 白名单）。 */
+  updateCollection(id: string, patch: KnowledgeCollectionPatch): Promise<Collection | undefined> {
     return this.enqueue(() => {
       const list = this.collections();
       const item = list.find((c) => c.id === id);
       if (!item) return;
-      item.name = name;
+      if (patch.name !== undefined) item.name = patch.name;
+      if (patch.description !== undefined) {
+        if (patch.description) item.description = patch.description;
+        else delete item.description;
+      }
+      if (patch.domain !== undefined) item.domain = patch.domain;
+      if (patch.scope !== undefined) item.scope = patch.scope;
+      if (patch.groups !== undefined) {
+        if (patch.groups.length) item.groups = [...new Set(patch.groups)];
+        else delete item.groups;
+      }
+      if (patch.assistants !== undefined) {
+        if (patch.assistants.length) item.assistants = [...new Set(patch.assistants)];
+        else delete item.assistants;
+      }
+      // 换了范围就把用不上的名单去掉：global 谁都能查，group 只认群，restricted 只认助手
+      if (item.scope === "global") { delete item.groups; delete item.assistants; }
+      else if (item.scope === "group") delete item.assistants;
+      else delete item.groups;
       this.write("collections.json", list);
       this.changed();
       return item;
     });
+  }
+  renameCollection(id: string, name: string): Promise<Collection | undefined> {
+    return this.updateCollection(id, { name });
   }
   private cleanup(removed: Entry[], remaining: Entry[]): void {
     const used = new Set(remaining.flatMap((e) => [e.path, ...(e.versions ?? []).map((v) => v.path)]));
@@ -416,10 +498,15 @@ export class KnowledgeStore {
       for (const entry of all) if (!entry.collections.length) { delete entry.index; this.removeUnusedIndex(entry.hash, kept); }
       this.write("entries.json", kept);
       for (const assistant of this.store.assistants()) {
-        if (assistant.knowledge?.includes(id)) {
-          this.store.saveAssistant({ ...assistant, knowledge: assistant.knowledge.filter((value) => value !== id) });
-          this.bus.emit({ type: "profile", assistantId: assistant.id });
-        }
+        // 旧字段 knowledge（已迁成 knowledgeExclude）和新字段都清掉这个库，别留死 id
+        const legacy = assistant.knowledge ?? [];
+        const exclude = assistant.knowledgeExclude ?? [];
+        if (!legacy.includes(id) && !exclude.includes(id)) continue;
+        const next: Assistant = { ...assistant };
+        if (exclude.includes(id)) next.knowledgeExclude = exclude.filter((value) => value !== id);
+        if (legacy.includes(id)) next.knowledge = legacy.filter((value) => value !== id);
+        this.store.saveAssistant(next);
+        this.bus.emit({ type: "profile", assistantId: assistant.id });
       }
       this.changed();
       return removed.length;

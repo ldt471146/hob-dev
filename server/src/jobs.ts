@@ -30,6 +30,7 @@ import { resolveMovedPath } from "./layout.ts";
 import { availableDesktopTools, browserShellEnv, type DesktopToolSession } from "./desktop-tools.ts";
 import { imageConfigured } from "./image.ts";
 import { boundKnowledge, findKnowledgeTool, searchKnowledgeTool } from "./knowledge-tools.ts";
+import { knowledgeLabels } from "../../shared/knowledge.ts";
 import { pluginCommandToolsForAssistant, pluginToolDisplayNames, pluginToolsForAssistant, type PluginToolOptions } from "./plugin-host.ts";
 import { archiveAssistantsDir, assistantJobsDir, engineDir } from "./config.ts";
 import { jobModel, assistantForPlace } from "./models.ts";
@@ -579,7 +580,7 @@ export class JobManager {
     };
     // 提示词里的「不能做」跟着这一轮实际给的工具走：沉淀一定要有 write、edit
     const promptAbilities: Abilities = sediment ? { ...abilities, write: true } : abilities;
-    const knowledge = await boundKnowledge(this.runtime, job.assistantId);
+    const knowledge = boundKnowledge(this.runtime, job.assistantId);
     const ownDir = this.store.workDir(job.id, job.assistantId);
     const workerCwd = job.cwd ?? ownDir;
     const agentsFiles = job.cwd && job.cwd !== ownDir ? loadWorkspaceAgentsFile(job.cwd) : [];
@@ -644,7 +645,7 @@ export class JobManager {
       skills: loadedVisibleSkills(taskSkillInfo),
       disabledSkills: this.runtime.settings.settings.skills?.disabled,
       systemPrompt: () =>
-        buildWorkerPrompt(this.store, job.id, { ...this.promptSettings(), abilities: promptAbilities, desktopEnabled: !!desktop, credentialsEnabled, knowledgeNames: knowledge.map((collection) => collection.name), ...(taskSkills ? { taskSkills } : {}) }),
+        buildWorkerPrompt(this.store, job.id, { ...this.promptSettings(), abilities: promptAbilities, desktopEnabled: !!desktop, credentialsEnabled, knowledgeNames: knowledgeLabels(knowledge), ...(taskSkills ? { taskSkills } : {}) }),
       tools: [
         ...new Set([
           ...workerTools(abilities),
@@ -673,7 +674,7 @@ export class JobManager {
             const livePlugins = pluginToolsForAssistant(this.runtime.plugins, job.assistantId, reserved, elicitation);
             for (const tool of livePlugins) reserved.add(tool.name);
             const commandTools = pluginCommandToolsForAssistant(this.runtime.plugins, job.assistantId, reserved);
-            return scriptToolList(customTools, !!(await boundKnowledge(this.runtime, job.assistantId)).length, livePlugins, commandTools);
+            return scriptToolList(customTools, boundKnowledge(this.runtime, job.assistantId).length > 0, livePlugins, commandTools);
           },
           onCall: (tool) => {
             const current = this.store.job(job.id);

@@ -23,6 +23,7 @@ import { createFromDraft, updateAssistant } from "./actions.ts";
 import { listAssistantSkills } from "./assistant-skills.ts";
 import { cronToChinese } from "./cron-text.ts";
 import { newId } from "./ids.ts";
+import { boundKnowledge } from "./knowledge-tools.ts";
 import { isValidTopicId } from "./place.ts";
 import type { HobRuntime } from "./runtime.ts";
 import type { Store } from "./store.ts";
@@ -197,10 +198,12 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
       `任务模型：${pick("work")}`,
       `能力：${able.length ? able.join("、") : "无"}`,
     ];
-    // 绑定的知识库写名字和 id；名字查不到（库已被删）就只写 id
-    const bound = target.knowledge ?? [];
-    const collections = bound.length ? (await runtime.knowledge.list()).collections : [];
-    lines.push(`知识库：${bound.length ? bound.map((id) => { const found = collections.find((item) => item.id === id); return found ? `${found.name}（${id}）` : id; }).join("、") : "没有"}`);
+    // 能查的知识库按新规则算（默认全开，排除 knowledgeExclude）；另把被排除的列出来，好看出为什么少了
+    const accessible = boundKnowledge(runtime, target.id);
+    const allCollections = runtime.knowledge.collectionList();
+    const excluded = (target.knowledgeExclude ?? []).map((id) => allCollections.find((item) => item.id === id)?.name ?? id);
+    lines.push(`能查的知识库：${accessible.length ? accessible.map((item) => `${item.name}（${item.id}）`).join("、") : "没有"}`);
+    if (excluded.length) lines.push(`排除的知识库：${excluded.join("、")}`);
     const rules = store.rules(target.id);
     lines.push(rules.length ? "规则：" : "规则：没有");
     for (const rule of rules) lines.push(`- ${rule.id} · ${rule.text}`);
@@ -471,7 +474,7 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
           conversationThinking: Type.Optional(Type.String({ description: `对话模型思考档：${THINKING_LEVELS.map((level) => `${level}=${THINKING_TEXT[level]}`).join(" | ")}` })),
           workModel: Type.Optional(Type.String({ description: "任务模型，填模型 ref；填 default 跟随全局设置" })),
           workThinking: Type.Optional(Type.String({ description: `任务模型思考档：${THINKING_LEVELS.map((level) => `${level}=${THINKING_TEXT[level]}`).join(" | ")}` })),
-          knowledge: Type.Optional(Type.Array(Type.String(), { description: "绑定的知识库 id，整体替换" })),
+          knowledgeExclude: Type.Optional(Type.Array(Type.String(), { description: "排除的知识库 id，整体替换；知识库默认全部可查" })),
           pinned: Type.Optional(Type.Boolean({ description: "置顶" })),
           hidden: Type.Optional(Type.Boolean({ description: "收起" })),
           notify: Type.Optional(Type.Boolean({ description: "需要确认时通知用户" })),
@@ -543,10 +546,10 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
           if (thinkingRaw !== undefined && (prev?.thinking ?? modelSettings[key].thinking) !== nextThinking) changes.push(thinkingLabel);
         }
         if (modelsGiven) patch.models = nextModels;
-        if (params.knowledge !== undefined) {
-          if (!Array.isArray(params.knowledge)) return fail("knowledge 要是知识库 id 的列表。");
-          const knowledge = [...new Set(params.knowledge.map((item: unknown) => String(item)))];
-          if (JSON.stringify(knowledge) !== JSON.stringify(target.knowledge ?? [])) { patch.knowledge = knowledge; changes.push("知识库"); }
+        if (params.knowledgeExclude !== undefined) {
+          if (!Array.isArray(params.knowledgeExclude)) return fail("knowledgeExclude 要是知识库 id 的列表。");
+          const exclude = [...new Set(params.knowledgeExclude.map((item: unknown) => String(item)))];
+          if (JSON.stringify(exclude) !== JSON.stringify(target.knowledgeExclude ?? [])) { patch.knowledgeExclude = exclude; changes.push("知识库"); }
         }
         for (const [key, given, label] of [["pinned", params.pinned, "置顶"], ["hidden", params.hidden, "收起"], ["notify", params.notify, "需要确认时通知"]] as const) {
           if (typeof given !== "boolean") continue;

@@ -18,6 +18,7 @@ export interface PromptSettings {
   models?: PromptModel[];
   /** 这个助手看得到哪些技能：本群、自己的、通用的，顺序就是提示词里的顺序。 */
   skills?: VisibleSkill[];
+  /** 能查的知识库，已按「名称（说明）」写好（见 shared/knowledge.ts 的 knowledgeLabels） */
   knowledgeNames?: string[];
   thinkingChoice?: "auto" | "fixed";
   abilities?: Abilities;
@@ -306,7 +307,7 @@ export function buildSystemPrompt(store: Store, assistantId: string, settings: P
   if (settings.searchEnabled) lines.push("需要最新的信息，或者要核实一个说法，用 web_search 查，用到的结论附上来源。");
   if (settings.imageEnabled) lines.push("用户需要图片，用 generate_image 生成，生成后会显示在对话里。");
   if (settings.showPageEnabled) lines.push("多步骤流程、复杂结构、大型数据或长篇完整材料，写成文件用 send_file 交付或做成页面（show_page）更好读，气泡里说清结论；几句话能讲清的直接回复。页面发出去，这一轮就结束了，要说的话放在做页面之前，一句点题就够。");
-  if (settings.knowledgeNames?.length) lines.push(`能查的知识库：${settings.knowledgeNames.join("、")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，方便用户核对，库里没有就直说没有。`);
+  if (settings.knowledgeNames?.length) lines.push(`能查的知识库：${settings.knowledgeNames.join("；")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，方便用户核对，库里没有就直说没有。`);
   if (settings.skills?.some((skill) => skill.enabled !== false)) lines.push("能用的技能在「技能」一节的清单里，需要时直接读它的 SKILL.md。");
   const disabled = [settings.memory === "off" && "记忆", !settings.searchEnabled && "联网搜索", !settings.imageEnabled && "图像生成", !settings.desktopEnabled && "云桌面"].filter(Boolean);
   if (disabled.length) lines.push(`未启用的能力：${disabled.join("、")}，在 设置 里开。`);
@@ -407,7 +408,7 @@ export function buildWorkerPrompt(store: Store, jobId: string, settings: PromptS
   if (settings.desktopEnabled) lines.push(`网页上的事用 playwright-cli 命令做，它操作的是云桌面的浏览器，用户看得到、能接手，登录也一直保持。云桌面是另一台机器，局域网和外网都通，但打不开这台机器上只监听 127.0.0.1 的服务。`, settings.credentialsEnabled
     ? "需要登录的网站：打开登录页后调 login，登录的每一步都交给它。密码管理器里存了账号的，Hob 核对网址、请用户批准后直接填进页面；没存的，Hob 请用户在卡片上填一次、存好再填。扫码、第三方账号、短信或邮箱验证码这类只能用户本人完成的，也调 login：Hob 会出一张卡，用户点卡上的按钮打开云桌面登完，再点「已登录」，你就会收到消息接着做；只在聊天里请用户去登，用户登完还得回来再告诉你一次。你看不到密码；填好后你点登录按钮。注册新账号或修改密码时用 fill_new_password。用户说要自己登录的，也调 login，self 填 true：Hob 直接出那张卡，不替他填。用户要交给你密码时，请他在 login 的卡片上填，或者在云桌面里自己填，密码就不会经过聊天。"
     : `需要登录的网站，用 ask_user 告诉「${name}」要登录哪个网站，它会请用户在云桌面里登录；账号和密码是用户的，登录一次以后会一直保持。`);
-  if (settings.knowledgeNames?.length) lines.push(`能查的知识库：${settings.knowledgeNames.join("、")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，库里没有就直说没有。`);
+  if (settings.knowledgeNames?.length) lines.push(`能查的知识库：${settings.knowledgeNames.join("；")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，库里没有就直说没有。`);
   if (settings.abilities) {
     const cannot = [!settings.abilities.exec && "执行命令（bash）", !settings.abilities.write && "修改文件（edit、write）", !settings.abilities.image && "生成图片（generate_image）"].filter(Boolean);
     if (cannot.length) lines.push(`不能做：${cannot.join("、")}。`);

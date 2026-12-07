@@ -32,14 +32,138 @@ export interface KnowledgeEntry {
   index?: KnowledgeIndex; // 二期：只在条目属于至少一个用户知识库时有
 }
 
+/** 库归到哪一组：项目 / 个人 / 素材。只用来分组，不做三级树。 */
+export type KnowledgeDomain = "project" | "personal" | "material";
+
+/**
+ * 谁能查这个库：
+ * - global：所有助手都能查（默认）
+ * - group：只有 groups 里那几个群的成员能查
+ * - restricted：只有 assistants 白名单里的助手能查
+ * 助手侧另有一份 knowledgeExclude（见 Assistant），默认全开、按需排除。
+ */
+export type KnowledgeScope = "global" | "group" | "restricted";
+
+export const KNOWLEDGE_DOMAINS: readonly KnowledgeDomain[] = ["project", "personal", "material"];
+export const KNOWLEDGE_SCOPES: readonly KnowledgeScope[] = ["global", "group", "restricted"];
+/** 说明只写一句话：太长时提示词里截断（见 knowledgeLabels）。 */
+export const KNOWLEDGE_DESCRIPTION_MAX = 300;
+/** 提示词里列库时，说明最多留几个字。 */
+export const KNOWLEDGE_LABEL_DESCRIPTION_MAX = 30;
+
 export interface KnowledgeCollection {
   id: string; // kc-xxxx
   name: string;
+  /** 一句话：存什么 + 什么时候该查。可空（前端标黄提醒）。 */
+  description?: string;
+  /** 归到哪一组。服务端总会给（老库迁移成 material）；前端读到缺省时按 material 显示。 */
+  domain?: KnowledgeDomain;
+  /** 谁能查。服务端总会给（老库迁移成 global）；前端读到缺省时按 global 显示。 */
+  scope?: KnowledgeScope;
+  /** scope=group 时：哪几个群（群 id，含群话题）的成员能查。 */
+  groups?: string[];
+  /** scope=restricted 时：白名单助手 id。 */
+  assistants?: string[];
   createdAt: string;
   count: number; // 里面有几条
   indexed?: number; // 二期：索引已建好的条数
   failed?: number; // 二期：建索引失败的条数
   unsupported?: number; // 二期：这类文件还不能建索引的条数（不算进「已建索引 a/b」的 b）
+}
+
+/** 建库、改库时能带的字段（局部更新：没给的就不动）。 */
+export interface KnowledgeCollectionPatch {
+  name?: string;
+  description?: string;
+  domain?: KnowledgeDomain;
+  scope?: KnowledgeScope;
+  groups?: string[];
+  assistants?: string[];
+}
+
+/**
+ * 迁移：老库没有 domain / scope，一律当成 material / global；字段值不合法的也拉回默认值。
+ * changed=true 表示需要写回文件（幂等：已经迁移过的再跑一次就是 false）。
+ */
+export function normalizeCollection<T extends Record<string, unknown>>(raw: T): { value: T & { domain: KnowledgeDomain; scope: KnowledgeScope }; changed: boolean } {
+  let changed = false;
+  const domain = KNOWLEDGE_DOMAINS.includes(raw.domain as KnowledgeDomain) ? raw.domain as KnowledgeDomain : "material";
+  const scope = KNOWLEDGE_SCOPES.includes(raw.scope as KnowledgeScope) ? raw.scope as KnowledgeScope : "global";
+  if (raw.domain !== domain) changed = true;
+  if (raw.scope !== scope) changed = true;
+  const value: Record<string, unknown> = { ...raw, domain, scope };
+  // scope 用不上的名单去掉，省得以后切回来时带着旧 id
+  if (scope === "global" && (raw.groups !== undefined || raw.assistants !== undefined)) { delete value.groups; delete value.assistants; changed = true; }
+  if (scope === "group" && raw.assistants !== undefined) { delete value.assistants; changed = true; }
+  if (scope === "restricted" && raw.groups !== undefined) { delete value.groups; changed = true; }
+  if (typeof raw.description === "string" && !raw.description.trim()) { delete value.description; changed = true; }
+  return { value: value as unknown as T & { domain: KnowledgeDomain; scope: KnowledgeScope }, changed };
+}
+
+/** 库里能被哪些助手查到：scope 的三种情况。老数据缺 scope 按 global。 */
+export interface CollectionAccess {
+  id: string;
+  scope?: KnowledgeScope;
+  groups?: string[];
+  assistants?: string[];
+}
+
+/**
+ * 一个助手实际能查的库：
+ * （所有 global 库 + 它所属群的 group 库 + 白名单含它的 restricted 库）− 它排除的库。
+ */
+export function accessibleCollections<T extends CollectionAccess>(collections: T[], options: { assistantId: string; groups?: string[]; exclude?: string[] }): T[] {
+  const exclude = new Set(options.exclude ?? []);
+  const groups = new Set(options.groups ?? []);
+  return collections.filter((collection) => {
+    if (exclude.has(collection.id)) return false;
+    if (collection.scope === "group") return (collection.groups ?? []).some((id) => groups.has(id));
+    if (collection.scope === "restricted") return (collection.assistants ?? []).includes(options.assistantId);
+    return true;
+  });
+}
+
+/** 提示词里列库的写法：名称（说明）；说明超过 30 字截断。 */
+export function knowledgeLabels(collections: { name: string; description?: string }[]): string[] {
+  return collections.map((collection) => {
+    const text = (collection.description ?? "").replace(/\s+/g, " ").trim();
+    if (!text) return collection.name;
+    const chars = [...text];
+    const short = chars.length > KNOWLEDGE_LABEL_DESCRIPTION_MAX ? `${chars.slice(0, KNOWLEDGE_LABEL_DESCRIPTION_MAX).join("")}…` : text;
+    return `${collection.name}（${short}）`;
+  });
+}
+
+/** 校验建库 / 改库的参数：只收认识的字段，值不合法就整份拒绝（不改任何东西）。 */
+export function parseCollectionPatch(body: unknown): { patch: KnowledgeCollectionPatch } | { error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "知识库参数无效" };
+  const raw = body as Record<string, unknown>;
+  const patch: KnowledgeCollectionPatch = {};
+  if (raw.name !== undefined) {
+    if (typeof raw.name !== "string" || !raw.name.trim()) return { error: "名称不能为空" };
+    patch.name = raw.name.trim();
+  }
+  if (raw.description !== undefined) {
+    if (raw.description !== null && typeof raw.description !== "string") return { error: "说明要是文字" };
+    const description = typeof raw.description === "string" ? raw.description.replace(/\s+/g, " ").trim() : "";
+    if ([...description].length > KNOWLEDGE_DESCRIPTION_MAX) return { error: `说明不能超过 ${KNOWLEDGE_DESCRIPTION_MAX} 字` };
+    patch.description = description;
+  }
+  if (raw.domain !== undefined) {
+    if (!KNOWLEDGE_DOMAINS.includes(raw.domain as KnowledgeDomain)) return { error: `领域要是 ${KNOWLEDGE_DOMAINS.join(" / ")} 之一` };
+    patch.domain = raw.domain as KnowledgeDomain;
+  }
+  if (raw.scope !== undefined) {
+    if (!KNOWLEDGE_SCOPES.includes(raw.scope as KnowledgeScope)) return { error: `范围要是 ${KNOWLEDGE_SCOPES.join(" / ")} 之一` };
+    patch.scope = raw.scope as KnowledgeScope;
+  }
+  for (const key of ["groups", "assistants"] as const) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !item.trim())) return { error: key === "groups" ? "群列表要是群 id 的列表" : "助手白名单要是助手 id 的列表" };
+    patch[key] = [...new Set(value.map((item) => String(item).trim()))];
+  }
+  return { patch };
 }
 
 /** 二期：用户知识库里文件的索引状态。queued/indexing/failed 的文件查不到；unsupported = 这类文件还不能建索引。 */

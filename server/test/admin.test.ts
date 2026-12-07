@@ -461,15 +461,15 @@ describe("update_assistant", () => {
     } finally { hob.close(); }
   });
 
-  it("知识库整体替换；普通助手不能通过工具改能力", async () => {
+  it("知识库排除列表整体替换；普通助手不能通过工具改能力", async () => {
     const { hob } = setup();
     try {
       const collection = await hob.runtime.knowledge.createCollection("产品文档");
-      expect(said(await run(hob, "hob", "update_assistant", { assistantId: "write", knowledge: [collection.id] }))).toBe("已修改助手「写作」：知识库。");
-      expect(hob.runtime.store.assistant("write")).toMatchObject({ knowledge: [collection.id] });
+      expect(said(await run(hob, "hob", "update_assistant", { assistantId: "write", knowledgeExclude: [collection.id] }))).toBe("已修改助手「写作」：知识库。");
+      expect(hob.runtime.store.assistant("write")).toMatchObject({ knowledgeExclude: [collection.id] });
       expect(hob.runtime.store.assistant("write")?.abilities).toBeUndefined();
-      expect(said(await run(hob, "hob", "update_assistant", { assistantId: "write", knowledge: ["kc-nope"] }))).toBe("知识库不存在。");
-      expect(hob.runtime.store.assistant("write")?.knowledge).toEqual([collection.id]);
+      expect(said(await run(hob, "hob", "update_assistant", { assistantId: "write", knowledgeExclude: ["kc-nope"] }))).toBe("知识库不存在。");
+      expect(hob.runtime.store.assistant("write")?.knowledgeExclude).toEqual([collection.id]);
     } finally { hob.close(); }
   });
 

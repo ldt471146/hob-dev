@@ -14,7 +14,11 @@ async function setup() {
   writeFileSync(path, "# 备份\n每日巡检需要检查备份状态。");
   const entry = (await hob.runtime.knowledge.upload({ path, name: "手册.md" }, collection.id))!;
   await hob.runtime.knowledge.whenIndexed();
-  const bind = (ids: string[]) => hob.runtime.store.saveAssistant({ ...hob.runtime.store.assistant("hob")!, knowledge: ids });
+  // 默认全开：要「只查这几个库」就把其余的排除掉（算的时候按当时的库列表算）
+  const bind = (ids: string[]) => {
+    const all = hob.runtime.knowledge.collectionList().map((collection) => collection.id);
+    hob.runtime.store.saveAssistant({ ...hob.runtime.store.assistant("hob")!, knowledgeExclude: all.filter((id) => !ids.includes(id)) });
+  };
   return { hob, collection, entry, bind };
 }
 
@@ -57,10 +61,13 @@ describe("知识库查内容", () => {
     const { hob, collection, bind } = await setup();
     try {
       const state = await hob.runtime.router.ensure("hob");
-      expect(state.session!.getActiveToolNames()).not.toContain("search_knowledge");
+      // 默认全开：库里已经有一个库，一开会话就有 search_knowledge
+      expect(state.session!.getActiveToolNames()).toContain("search_knowledge");
+      bind([]); // 全排除 = 一个库都查不到，工具要摘掉
       hob.faux.setResponses([text("好")]);
       await hob.runtime.router.send("hob", { text: "你好" }); await hob.runtime.router.waitIdle("hob");
       expect(state.session!.systemPrompt).not.toContain("能查的知识库");
+      expect(state.session!.getActiveToolNames()).not.toContain("search_knowledge");
       bind([collection.id]);
       hob.faux.setResponses([call("search_knowledge", { query: "每日巡检" }), text("找到了")]);
       await hob.runtime.router.send("hob", { text: "找资料" }); await hob.runtime.router.waitIdle("hob");

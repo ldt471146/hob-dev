@@ -40,7 +40,7 @@ import { scriptToolList } from "./script-tools.ts";
 import { proxyEnvironment } from "./network-proxy.ts";
 import { buildRouterTools } from "./router-tools.ts";
 import { isInPagesDir, lookupFile } from "./files.ts";
-import { boundKnowledge, formatKnowledge, KNOWLEDGE_INTRO } from "./knowledge-tools.ts";
+import { boundKnowledge, boundKnowledgeLabels, formatKnowledge, KNOWLEDGE_INTRO } from "./knowledge-tools.ts";
 import { MEMORY_TOOL_PATTERNS } from "./memory.ts";
 import { buildSystemPrompt, type PromptModel } from "./prompt.ts";
 import { visibleSkills } from "./skills.ts";
@@ -270,6 +270,7 @@ interface RouterState {
   eventDispatch?: Promise<void>;
   /** 正在判断这一轮停没停下来（abortOrForget）：这期间排着的事件先不送 */
   stopping?: number;
+  /** 这个助手能查的知识库，已按「名称（说明）」写好（见 knowledgeLabels） */
   knowledgeNames?: string[];
   delegationReply?: string[];
   terminatingTools?: Set<string>;
@@ -891,7 +892,7 @@ export class RouterManager {
     const place = state.place;
     const effectiveAssistant = assistantForPlace(this.store, assistant, place, this.runtime.models, this.runtime.settings.settings.models);
     const pick = conversationPick(this.runtime.settings.settings.models, effectiveAssistant);
-    state.knowledgeNames = (await boundKnowledge(this.runtime, assistant.id)).map((collection) => collection.name);
+    state.knowledgeNames = boundKnowledgeLabels(this.runtime, assistant.id);
     const desktop = this.runtime.desktop.view();
     const desktopEnabled = desktop.enabled && !!desktop.url && desktop.tokenConfigured;
     let cliEnvironment: Awaited<ReturnType<DesktopToolSession["preparePlaywrightCli"]>> | undefined;
@@ -1002,7 +1003,7 @@ export class RouterManager {
             });
             for (const tool of livePlugins) reserved.add(tool.name);
             const commandTools = pluginCommandToolsForAssistant(this.runtime.plugins, assistant.id, reserved);
-            return scriptToolList(tools, !!(await boundKnowledge(this.runtime, assistant.id)).length, livePlugins, commandTools);
+            return scriptToolList(tools, boundKnowledge(this.runtime, assistant.id).length > 0, livePlugins, commandTools);
           },
           onCall: (tool) => this.setActivity(state, { state: "tool", label: tool.label }),
         });
@@ -1030,7 +1031,7 @@ export class RouterManager {
   }
 
   private async refreshTools(state: RouterState): Promise<void> {
-    state.knowledgeNames = (await boundKnowledge(this.runtime, state.assistantId)).map((collection) => collection.name);
+    state.knowledgeNames = boundKnowledgeLabels(this.runtime, state.assistantId);
     const primary = this.store.assistant(state.assistantId)?.primary === true;
     const isGroupOwner = this.isGroupOwner(state.place.groupId, state.assistantId);
     const names = state.session!.getActiveToolNames().filter((name) => name !== "search_knowledge" && (!state.place.groupId || name === "tool_search" || state.toolLabels?.has(name) || groupTool(name, primary, isGroupOwner)));
@@ -1039,7 +1040,7 @@ export class RouterManager {
   }
 
   private async automaticKnowledge(state: RouterState, query: string): Promise<string> {
-    const ids = this.store.assistant(state.assistantId)?.knowledge ?? [];
+    const ids = boundKnowledge(this.runtime, state.assistantId).map((collection) => collection.id);
     if ([...query.trim()].length < 4 || !ids.length || this.runtime.settings.settings.knowledge?.embedding.source !== "openai") return "";
     this.setActivity(state, { state: "tool", label: t("正在搜索知识库") });
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2928,6 +2929,7 @@ export class RouterManager {
       rules: this.store.rules(assistantId),
       routines: this.store.routines().filter((routine) => routine.assistantId === assistantId),
       worklog: this.store.worklog(assistantId),
+      knowledgeCollections: boundKnowledge(this.runtime, assistantId),
     };
   }
 

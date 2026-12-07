@@ -2,6 +2,7 @@
 import type { SearchSettings } from "./search.ts";
 import type { Locale } from "./i18n.ts";
 import type { CardRecord } from "./cards.ts";
+import type { KnowledgeCollection } from "./knowledge.ts";
 export type {
   Card,
   CardActionRequest,
@@ -594,7 +595,9 @@ export interface Assistant {
   };
   /** 派出去的活能用的能力；缺省全开（读总是有） */
   abilities?: { exec: boolean; write: boolean; image: boolean };
-  /** 知识库二期：绑定的用户知识库 id。缺省 = 没绑定：不自动查，也没有 search_knowledge */
+  /** 知识库：默认全部可查，这里列出排除的库 id（见 shared/knowledge.ts 的 accessibleCollections） */
+  knowledgeExclude?: string[];
+  /** @deprecated 旧的「勾选库」绑定，已迁成 knowledgeExclude；读到就迁，新代码不再写。 */
   knowledge?: string[];
   /** 可选工作目录（主助手不支持；普通助手仅创建时可绑定，创建后不可修改） */
   cwd?: string;
@@ -1280,6 +1283,8 @@ export interface Profile {
   rules: Rule[];
   routines: Routine[];
   worklog: WorklogEntry[]; // 最近 30 条，新的在前
+  /** 这个助手实际能查的知识库（global / group / restricted − knowledgeExclude，算好的），助手面板直接用 */
+  knowledgeCollections?: KnowledgeCollection[];
 }
 
 export type MemoryProvider = "local" | "lore" | "off";

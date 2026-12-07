@@ -702,7 +702,8 @@ export interface AssistantPatch {
   notify?: unknown;
   models?: unknown;
   abilities?: unknown;
-  knowledge?: unknown;
+  /** 知识库默认全开：这里列出排除的库 id（旧的 knowledge 字段只读，不再接受写入） */
+  knowledgeExclude?: unknown;
   cwd?: unknown;
   /** 只读：图片头像只能走 /api/assistants/:id/avatar，通用 PATCH 收到就报错 */
   avatarImage?: unknown;
@@ -725,10 +726,10 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     return { status: 400, body: { error: assistant.primary ? PRIMARY_CWD_FORBIDDEN : CWD_IMMUTABLE } };
   }
   if (body.instructions !== undefined && typeof body.instructions !== "string") return { status: 400, body: { error: "说明必须是文字。" } };
-  if (body.knowledge !== undefined) {
-    if (!Array.isArray(body.knowledge) || body.knowledge.some((item) => typeof item !== "string")) return { status: 400, body: { error: "知识库绑定无效。" } };
-    const collections = (await runtime.knowledge.list()).collections;
-    if (body.knowledge.some((item) => !collections.some((collection) => collection.id === item))) return { status: 400, body: { error: "知识库不存在。" } };
+  if (body.knowledgeExclude !== undefined) {
+    if (!Array.isArray(body.knowledgeExclude) || body.knowledgeExclude.some((item) => typeof item !== "string" || !item.trim())) return { status: 400, body: { error: "排除的知识库无效。" } };
+    const collections = runtime.knowledge.collectionList();
+    if (body.knowledgeExclude.some((item) => !collections.some((collection) => collection.id === item))) return { status: 400, body: { error: "知识库不存在。" } };
   }
   if (typeof body.sprite === "string" && body.sprite !== assistant.sprite && !parsePetDirect(body.sprite)) {
     return { status: 400, body: { error: "头像无效。" } };
@@ -768,7 +769,7 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     ...(typeof body.notify === "boolean" ? { notify: body.notify } : {}),
     ...(models ? { models } : {}),
     ...(abilities ? { abilities } : {}),
-    ...(Array.isArray(body.knowledge) ? { knowledge: [...new Set(body.knowledge as string[])] } : {}),
+    ...(Array.isArray(body.knowledgeExclude) ? { knowledgeExclude: [...new Set(body.knowledgeExclude as string[])] } : {}),
   };
   // topics 只允许通过 /topic-mode 单向开启，PATCH 忽略该字段以保留原值
   if (typeof body.sprite === "string" && body.sprite !== latest.sprite && "prop" in next) {
