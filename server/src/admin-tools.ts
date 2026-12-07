@@ -28,6 +28,7 @@ import { isValidTopicId } from "./place.ts";
 import type { HobRuntime } from "./runtime.ts";
 import type { Store } from "./store.ts";
 import { clampDuty } from "./text.ts";
+import { WORKING_NOTES_MAX_CHARS, countNotesChars, personaOf } from "../../shared/persona.ts";
 import { monthDayTimeText } from "./time.ts";
 import { CWD_IMMUTABLE, PRIMARY_CWD_FORBIDDEN, isWorkspaceCwdChanged, normalizeWorkspaceCwdInput, validateWorkspaceCwd } from "./workspace.ts";
 
@@ -61,6 +62,21 @@ function filled(value: unknown): string | undefined {
   const text = String(value).trim();
   return text ? text : undefined;
 }
+
+/**
+ * 人格参数：新参数名 persona，旧参数名 instructions 也认（模型有时照旧习惯填）。
+ * 只在创建助手时用；改已有助手时它意味着「要改人格」，一律拒绝。
+ */
+function personaParam(params: Record<string, unknown>): string | undefined {
+  for (const key of ["persona", "instructions"] as const) {
+    const value = params[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+/** 助手自己改人格时的拒绝文案：说清为什么、该怎么办。 */
+const PERSONA_LOCKED_MESSAGE = "人格由用户设定，助手不能改。要改人格，请用户自己在助手的「人格」里改；你自己积累的做法，用 update_working_notes 记进工作笔记。";
 
 /** 内容只留前 200 字。 */
 function cut(text: string, max = 200): string {
@@ -193,7 +209,8 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
       `职责：${target.duty || "没有"}`,
       `详细职责：${target.dutyLong?.trim() || "没有"}`,
       ...(!target.primary ? [`工作目录：${target.cwd ?? "未设置（默认）"}`] : []),
-      ...(target.instructions ? [`补充提示词：\n${target.instructions}`] : []),
+      ...(personaOf(target) ? [`人格（用户设定，助手不能改）：\n${personaOf(target)}`] : []),
+      `工作笔记：${target.workingNotes?.trim() ? `${countNotesChars(target.workingNotes.trim())}/${WORKING_NOTES_MAX_CHARS} 字` : "还没有"}`,
       `对话模型：${pick("conversation")}`,
       `任务模型：${pick("work")}`,
       `能力：${able.length ? able.join("、") : "无"}`,
@@ -396,7 +413,7 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
         name: Type.String({ description: "助手名字，职责加一个亲切的昵称，四五个字，如「写稿搭子」「记账管家」。" }),
         duty: Type.String({ description: "左栏头像下面那行小字，最多 8 个字，如「周报和文章」「账单和预算」。" }),
         dutyLong: Type.String({ description: "助手卡里的职责说明，两三句话，写完整一些" }),
-        instructions: Type.Optional(Type.String({ description: "用户给这个助手写的补充提示词：性格、说话方式、工作方法、格式要求，什么都可以。用户给了原文就原样照抄，不缩写、不改写；用户没给就不填。" })),
+        persona: Type.Optional(Type.String({ description: "这个助手的人格（persona）：用户写的「你是谁、什么语气、什么情况下先停下来问」，性格、说话方式、格式要求都可以写。用户给了原文就原样照抄，不缩写、不改写；用户没给就不填。人格只有用户能改，建好以后助手自己改不了。" })),
         cwd: Type.Optional(Type.String({ description: "可选，助手的工作目录（绝对路径，如 /workspace/app），在和它单聊时生效；在群里用群和话题的目录。创建后不可修改；不填则使用系统默认目录。" })),
         topics: Type.Optional(Type.Boolean({ description: "可选，是否开启多话题模式，默认单会话；主助手不支持多话题，仅普通助手可用；开启后不能改回单会话。" })),
         sprite: Type.String({
@@ -434,7 +451,8 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
           sprite,
           duty: clampDuty(String(params.duty ?? "")),
           dutyLong: String(params.dutyLong),
-          ...(typeof params.instructions === "string" && params.instructions.trim() ? { instructions: params.instructions.trim() } : {}),
+          // 旧参数名 instructions 也认（模型有时照旧习惯填），人格统一存在草稿的 instructions 字段里
+          ...(personaParam(params) ? { instructions: personaParam(params) } : {}),
           ...(cwd ? { cwd } : {}),
           ...(typeof params.topics === "boolean" ? { topics: params.topics } : {}),
           routines: routinesInput,
@@ -461,15 +479,14 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
       name: "update_assistant",
       label: "修改助手",
       description: primary
-        ? "修改一个助手的资料，只改填了的项，修改后立即生效。"
-        : "修改你自己的名字、职责（左栏头像下面那行小字，最多 8 个字）、详细职责或补充提示词，只改填了的项，修改后立即生效。",
+        ? "修改一个助手的资料，只改填了的项，修改后立即生效。人格（persona）由用户设定，助手自己不能改，用户要你改人格时，请他自己在助手的「人格」里改。"
+        : "修改你自己的名字、职责（左栏头像下面那行小字，最多 8 个字）或详细职责，只改填了的项，修改后立即生效。人格由用户设定，你改不了：用户要改人格，请他自己在「人格」里改；你积累的做法用 update_working_notes 记进工作笔记。",
       parameters: primary
         ? Type.Object({
           assistantId: Type.String({ description: "助手 id" }),
           name: Type.Optional(Type.String({ description: "名字" })),
           duty: Type.Optional(Type.String({ description: "左栏头像下面那行小字，最多 8 个字" })),
           dutyLong: Type.Optional(Type.String({ description: "详细职责" })),
-          instructions: Type.Optional(Type.String({ description: "这个助手的补充提示词，整份替换。用户给了原文就原样照抄，不缩写、不改写。" })),
           conversationModel: Type.Optional(Type.String({ description: "对话模型，填模型 ref；填 default 跟随全局设置" })),
           conversationThinking: Type.Optional(Type.String({ description: `对话模型思考档：${THINKING_LEVELS.map((level) => `${level}=${THINKING_TEXT[level]}`).join(" | ")}` })),
           workModel: Type.Optional(Type.String({ description: "任务模型，填模型 ref；填 default 跟随全局设置" })),
@@ -483,9 +500,11 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
           name: Type.Optional(Type.String({ description: "名字" })),
           duty: Type.Optional(Type.String({ description: "左栏头像下面那行小字，最多 8 个字" })),
           dutyLong: Type.Optional(Type.String({ description: "详细职责" })),
-          instructions: Type.Optional(Type.String({ description: "这个助手的补充提示词，整份替换。用户给了原文就原样照抄，不缩写、不改写。" })),
         }),
       execute: async (_id, params: any) => {
+        // 人格锁定：助手自己的工具不能改（用户走界面的「人格」改）
+        const locked = personaParam(params);
+        if (locked !== undefined) return fail(PERSONA_LOCKED_MESSAGE);
         const id = primary ? String(params.assistantId ?? "").trim() : assistantId;
         const target = store.assistant(id);
         if (!target) return fail(`没有这个助手：${id}`);
@@ -501,7 +520,6 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
           if (duty !== undefined && clampDuty(duty) !== target.duty) { patch.duty = clampDuty(duty); changes.push("职责"); }
           const dutyLong = filled(params.dutyLong);
           if (dutyLong !== undefined && dutyLong !== (target.dutyLong ?? "").trim()) { patch.dutyLong = dutyLong; changes.push("详细职责"); }
-          if (typeof params.instructions === "string" && params.instructions.trim() !== (target.instructions ?? "")) { patch.instructions = params.instructions; changes.push("补充提示词"); }
           if (!changes.length) return fail("没有要改的项：至少填一项和现在不一样的。");
           const result = await updateAssistant(runtime, id, patch);
           if (result.status !== 200) return fail((result.body as { error?: string }).error ?? "修改失败");
@@ -516,7 +534,6 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
         if (duty !== undefined && clampDuty(duty) !== target.duty) { patch.duty = clampDuty(duty); changes.push("职责"); }
         const dutyLong = filled(params.dutyLong);
         if (dutyLong !== undefined && dutyLong !== (target.dutyLong ?? "").trim()) { patch.dutyLong = dutyLong; changes.push("详细职责"); }
-        if (typeof params.instructions === "string" && params.instructions.trim() !== (target.instructions ?? "")) { patch.instructions = params.instructions; changes.push("补充提示词"); }
         // 模型与思考档：可单独改模型、单独改思考档，或一起改；model 填 default 表示跟随全局设置
         const modelSettings = runtime.settings.settings.models;
         const nextModels: NonNullable<Assistant["models"]> = { ...(target.models ?? {}) };

@@ -572,7 +572,12 @@ export interface Assistant {
   name: string; // 显示名，如 "写作"
   duty: string; // 一句话职责，左栏大头像下的小字，如 "周报和文章"；主助手为 "主助手"
   dutyLong?: string; // 详细职责
-  instructions?: string; // 用户写的说明
+  /** @deprecated 旧字段：用户写的说明。启动时迁移成 persona，原值保留；读的时候用 personaOf() 回落。 */
+  instructions?: string;
+  /** 人格：用户写的「你是谁、什么语气、什么情况下先停下来问」。锁定，助手自己的工具不能改。 */
+  persona?: string;
+  /** 工作笔记：助手自己积累的做法，最多 2000 字，助手用 update_working_notes 改，每次改动留版本。 */
+  workingNotes?: string;
   /** 备用果冻造型：有 avatarImage 时它是切回内置造型用的那一套，没有图片时就是头像本身 */
   sprite: SpriteId;
   /** 上传的图片头像；有它就先显示图片，读不到时回落 sprite */
@@ -611,6 +616,9 @@ export interface CreateAssistantBody {
   name: string;
   duty?: string;
   dutyLong?: string;
+  /** 人格；新界面用这个字段。 */
+  persona?: string;
+  /** @deprecated 旧界面还传 instructions，等同 persona。 */
   instructions?: string;
   sprite?: string;
   cwd?: string;

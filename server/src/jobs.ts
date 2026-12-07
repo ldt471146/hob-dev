@@ -42,6 +42,7 @@ import { loadedVisibleSkills, skillDirOf, visibleSkills } from "./skills.ts";
 import { combinedSkills, recordSkillUse, usableAssistantSkills } from "./assistant-skills.ts";
 import { jobReopenNote, type EventDetails, type JobReopenKind } from "./router.ts";
 import type { HobRuntime } from "./runtime.ts";
+import { registerWorkingNotesTool } from "./working-notes.ts";
 import { briefModelError, showPath } from "./text.ts";
 import { monthDayTimeText } from "./time.ts";
 import { SEDIMENT_PROMPT_HEAD, STEP_EVENT_LIMIT, JOB_REMINDER_LEAD, JOB_REPLY_TYPE, browserCommandLabel, deriveSteps, reminderStep, textOfContent, toolStep, withOutput } from "./transcript.ts";
@@ -589,6 +590,8 @@ export class JobManager {
       registerAskTool(this.runtime, job.id, sediment),
       findKnowledgeTool(this.runtime),
       saveSkillTool(this.runtime, job.assistantId, placeOf(job), workerCwd, job.id, [workerCwd, ownDir]),
+      // 工作笔记：任务里改的版本记成 job，带上任务 id
+      registerWorkingNotesTool(this.runtime, job.assistantId, job.id),
     ];
     if (knowledge.length) customTools.push(searchKnowledgeTool(this.runtime, job.assistantId));
     if (abilities.image) customTools.push(registerImageTool(this.runtime, job.id));

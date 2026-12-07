@@ -344,23 +344,33 @@ describe("助手说明", () => {
     const prompt = buildSystemPrompt(store, "hob", { timezone: "UTC", aboutYou: { name: "", language: "", notes: "" }, memory: "off" });
     expect(createHash("sha256").update(prompt).digest("hex")).toBe("21604567276e32e874afc596cf280c975ea9f1b8c0d519e2e19bab2504638160");
   });
-  it("创建、查看、替换和清空说明，长文本在重启迁移后保留", async () => {
+  it("创建、查看人格；用户能改能清空，助手自己的工具改不了", async () => {
     const { hob } = setup();
     try {
-      const instructions = `第一行\n${"格式要求与写作方法。".repeat(4000)}\n末行`;
-      await run(hob, "hob", "create_assistant", { name: "插画顾问", duty: "插画", dutyLong: "审阅插画", sprite: "starFlower", instructions: `  ${instructions}  ` });
+      const persona = `第一行\n${"格式要求与写作方法。".repeat(4000)}\n末行`;
+      await run(hob, "hob", "create_assistant", { name: "插画顾问", duty: "插画", dutyLong: "审阅插画", sprite: "starFlower", persona: `  ${persona}  ` });
       const draft = hob.runtime.store.drafts().find((item) => item.name === "插画顾问")!;
       const id = draft.createdAssistantId!;
-      expect(draft.instructions).toBe(instructions);
-      expect(hob.runtime.store.assistant(id)?.instructions).toBe(instructions);
-      hob.runtime.store.migrateInstructions();
-      expect(hob.runtime.store.assistant(id)?.instructions).toBe(instructions);
-      expect(said(await run(hob, "hob", "show_assistant", { assistantId: id }))).toContain(instructions);
-      await run(hob, "hob", "update_assistant", { assistantId: id, instructions: "  一行\n二行  " });
-      expect(hob.runtime.store.assistant(id)?.instructions).toBe("一行\n二行");
-      await run(hob, id, "update_assistant", { instructions: "" });
-      expect(hob.runtime.store.assistant(id)?.instructions).toBeUndefined();
-      expect((await updateAssistant(hob.runtime, id, { instructions: 17 })).status).toBe(400);
+      expect(draft.instructions).toBe(persona);
+      expect(hob.runtime.store.assistant(id)).toMatchObject({ persona, instructions: persona });
+      hob.runtime.store.migrateAssistantPersonas();
+      expect(hob.runtime.store.assistant(id)?.persona).toBe(persona);
+      expect(said(await run(hob, "hob", "show_assistant", { assistantId: id }))).toContain(persona);
+      // 人格锁定：助手自己的工具改不了（主助手也不行）
+      for (const [caller, args] of [["hob", { assistantId: id, persona: "换一份" }], [id, { persona: "换一份" }], [id, { instructions: "换一份" }]] as const) {
+        const denied = await run(hob, caller, "update_assistant", args);
+        expect(denied.isError).toBe(true);
+        expect(said(denied)).toContain("人格由用户设定");
+      }
+      expect(hob.runtime.store.assistant(id)?.persona).toBe(persona);
+      // 用户走界面（updateAssistant）改、清空；旧界面传 instructions 也同步到 persona
+      await updateAssistant(hob.runtime, id, { persona: "  一行\n二行  " });
+      expect(hob.runtime.store.assistant(id)?.persona).toBe("一行\n二行");
+      await updateAssistant(hob.runtime, id, { instructions: "  三行  " });
+      expect(hob.runtime.store.assistant(id)).toMatchObject({ persona: "三行", instructions: "三行" });
+      await updateAssistant(hob.runtime, id, { persona: "" });
+      expect(hob.runtime.store.assistant(id)?.persona).toBeUndefined();
+      expect((await updateAssistant(hob.runtime, id, { persona: 17 })).status).toBe(400);
     } finally { hob.close(); }
   });
 
@@ -372,7 +382,7 @@ describe("助手说明", () => {
       const before = buildSystemPrompt(store, "ops", settings);
       const assistant = store.assistant("ops")!;
       const instructions = "说明第一行\n说明第二行";
-      store.saveAssistant({ ...assistant, instructions });
+      store.saveAssistant({ ...assistant, persona: instructions, instructions });
       const section = `
 
 ${instructions}
@@ -385,12 +395,13 @@ ${instructions}
       const topic = hob.runtime.groups.createTopic(group.id, "资料整理", "user");
       expect(buildSystemPrompt(store, "ops", { ...settings, group: topic })).toContain(section);
       expect(buildSystemPrompt(store, "hob", settings)).not.toContain(instructions);
-      expect(MEMBER_ADMIN_LINE).toContain("你自己的名字、职责、补充提示词和头像，用户要你修改就修改。");
+      expect(MEMBER_ADMIN_LINE).toContain("你自己的名字、职责和头像，用户要你修改就修改；");
+      expect(MEMBER_ADMIN_LINE).toContain("人格（你是谁、什么语气）由用户设定，你改不了");
       store.saveJob({ id: "t-instructions", assistantId: "ops", title: "测试", instruction: "", status: "done", createdAt: "", stats: { reads: 0, commands: 0, edits: 0 }, activity: [] });
       const worker = buildWorkerPrompt(store, "t-instructions", settings);
-      expect(worker).toContain(`## 「服务器」的补充提示词\n用户给「服务器」写了下面这份补充提示词。里面关于怎么做事、做出来的东西什么样的要求，你执行任务时照着做；关于怎么跟用户说话的部分归「服务器」自己，你的结果是交给它的。\n\n${instructions}`);
+      expect(worker).toContain(`## 「服务器」的人格\n用户给「服务器」写了下面这份人格（它是谁、什么语气、什么情况下先停下来问）。里面关于怎么做事、做出来的东西什么样的要求，你执行任务时照着做；关于怎么跟用户说话的部分归「服务器」自己，你的结果是交给它的。\n\n${instructions}`);
       store.saveAssistant(assistant);
-      expect(buildWorkerPrompt(store, "t-instructions", settings)).not.toContain("## 「服务器」的补充提示词");
+      expect(buildWorkerPrompt(store, "t-instructions", settings)).not.toContain("## 「服务器」的人格");
     } finally { hob.close(); }
   });
 });

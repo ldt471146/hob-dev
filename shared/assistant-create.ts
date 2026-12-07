@@ -25,14 +25,16 @@ export function clampDuty(value: string, max = DUTY_LIMIT): string {
 }
 
 export function assistantDetails(body: CreateAssistantBody) {
-  if ([body.duty, body.dutyLong, body.instructions].some(value => value !== undefined && typeof value !== "string")) {
-    throw new Error(t("职责和补充提示词必须是文字。"));
+  if ([body.duty, body.dutyLong, body.instructions, body.persona].some(value => value !== undefined && typeof value !== "string")) {
+    throw new Error(t("职责和人格必须是文字。"));
   }
+  // 新界面传 persona，旧界面还传 instructions：两边都认，存下来的助手两个字段都写
+  const persona = (body.persona ?? body.instructions)?.trim();
   return {
     name: body.name.trim(),
     duty: clampDuty(body.duty ?? ""),
     dutyLong: body.dutyLong?.trim() ?? "",
-    ...(body.instructions?.trim() ? { instructions: body.instructions.trim() } : {}),
+    ...(persona ? { persona, instructions: persona } : {}),
   };
 }
 

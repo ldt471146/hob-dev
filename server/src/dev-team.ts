@@ -99,7 +99,11 @@ export function seedHacker(store: Store, locale: Locale): void {
       duty: t(HACKER.duty, {}, locale),
       dutyLong: t(HACKER.dutyLong, {}, locale),
       sprite: HACKER.sprite,
-      instructions: readFileSync(new URL("../../server/src/hacker-instructions.md", import.meta.url), "utf8").trim(),
+      // 人格：包里的说明原样写进 persona，instructions 一起留着（老导出还读它）
+      ...(() => {
+        const persona = readFileSync(new URL("../../server/src/hacker-instructions.md", import.meta.url), "utf8").trim();
+        return persona ? { persona, instructions: persona } : {};
+      })(),
       primary: false,
       pinned: true,
       hidden: false,
