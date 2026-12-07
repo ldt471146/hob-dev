@@ -150,6 +150,20 @@ describe("建库 / 改库的参数", () => {
     } finally { hob.close(); }
   });
 
+  it("英文界面下新错误也翻过来", async () => {
+    const hob = makeHob({}, { settings: { general: { locale: "en" } } });
+    try {
+      const { app, cookie } = await appWithCookie(hob.runtime, hob.home);
+      const response = await app.request("/api/knowledge/collections", {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ name: "库", scope: "everyone" }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "Scope must be one of global / group / restricted." });
+    } finally { hob.close(); }
+  });
+
   it("接口：助手侧只收 knowledgeExclude，并算进资料里的可查库", async () => {
     const hob = makeHob();
     try {
