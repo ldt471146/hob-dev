@@ -1,6 +1,7 @@
 // 首页各组的数据筛选：手机首页（Mobile）和桌面左栏（Sidebar）共用一份规则，渲染在
 // components/HomeSections.tsx。这里只算数据，不碰界面，好单测。
 import { t } from "../../shared/i18n.ts";
+import { contextLevel } from "./context-usage.ts";
 import type { Approval, AssistantSummary, AssistantTopicSummary, Delegation, GroupSummary, Job, Routine } from "../../shared/types.ts";
 import type { GroupPrefs } from "./store.ts";
 import { topicsOf } from "./topics.ts";
@@ -9,6 +10,11 @@ import { parseCron } from "./util.ts";
 
 /** 最近任务最多列几条，其余去任务记录看。 */
 export const RECENT = 5;
+/**
+ * 首页上下文标记最多盯几个助手：接口是按单个助手取的（没有批量），服务端每取一个都要读整份会话，
+ * 所以只盯最近活跃的这几个，其余的打开对话详情看（那里有完整用量）。
+ */
+export const CONTEXT_WATCH_LIMIT = 6;
 /** 和 bootstrap 给的任务范围一致（最近 24 小时结束的）：更早的任务不混进来。 */
 export const RECENT_MS = 24 * 3600 * 1000;
 
@@ -151,6 +157,26 @@ export function byLast<T extends { at?: string }>(a: T, b: T): number {
 export function byPinOrder<T extends { order?: number; since?: string; id: string }>(a: T, b: T): number {
   const at = (x: T) => x.order ?? Number.MAX_SAFE_INTEGER;
   return at(a) - at(b) || (a.since ?? "").localeCompare(b.since ?? "") || a.id.localeCompare(b.id);
+}
+
+/**
+ * 首页要盯上下文用量的助手：只算看得见的助手行（群不算），最近活跃的在前，最多 limit 个。
+ * 收起的助手不在这里（没展开就看不见标记，也就不必取）。
+ */
+export function contextWatchIds(rows: readonly ConversationEntry[], limit = CONTEXT_WATCH_LIMIT): string[] {
+  return rows
+    .filter((row): row is Extract<ConversationEntry, { kind: "assistant" }> => row.kind === "assistant")
+    .sort(byLast)
+    .slice(0, limit)
+    .map((row) => row.id);
+}
+
+/**
+ * 首页那几行里上下文已经告警（85% 以上）的助手 id：顶上「N 个助手上下文快满了」数的是这些。
+ * 没取到用量的（只盯最近活跃的前几个）不算，群也没有这个说法。
+ */
+export function fullContextIds(rows: readonly ConversationEntry[], percentOf: (assistantId: string) => number | null | undefined): string[] {
+  return rows.flatMap((row) => row.kind === "assistant" && contextLevel(percentOf(row.id)) === "bad" ? [row.id] : []);
 }
 
 /** 顶部那排置顶头像：去掉收起的、按搜索词过一遍，再按排好的先后。左栏和手机首页共用这一份。 */

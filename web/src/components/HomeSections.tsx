@@ -1,12 +1,13 @@
 // 首页各组：等你处理、助手、任务、定时任务。
 // 手机首页（Mobile）和桌面左栏（Sidebar）共用这一份，筛选规则在 ../home.ts，
 // 两边的头部（我的 / 搜索框 / 新建）各自保留。
-import { memo, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
 import type { AssistantSummary, AssistantTopicSummary, GroupSummary, Job } from "../../../shared/types.ts";
 import { plainText } from "../../../shared/plain-text.ts";
-import { homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry, type FoldableSection, type HomeOrder } from "../home.ts";
+import { contextWatchIds, fullContextIds, homeGroups, lastEndedMark, type AssistantRowData, type ConversationEntry, type FoldableSection, type HomeOrder } from "../home.ts";
+import { peekContextUsage } from "../context-usage.ts";
 import { assistantStatus } from "../sidebar-data.ts";
 import { Icon } from "../icons.tsx";
 import { AssistantAvatar, type AvatarMark } from "../sprites.tsx";
@@ -20,6 +21,7 @@ import { Empty } from "./Empty.tsx";
 import { activityParts } from "./Panel.tsx";
 import { GroupRow } from "./Groups.tsx";
 import { NewGroupDialog } from "./GroupCreate.tsx";
+import { ContextBadge, useContextUsageWatch } from "./ContextBadge.tsx";
 
 /** 行里的状态只看这几份数据：切页、打开别的对话都不牵动首页这些行。 */
 type StatusSource = Pick<State, "jobs" | "approvals" | "delegations"> & Partial<Pick<State, "assistantTopics">>;
@@ -134,6 +136,7 @@ export function AssistantRow({
   onClick,
   reorder = false,
   allowPin = true,
+  flash = false,
 }: {
   a: AssistantRowData;
   sel?: boolean;
@@ -141,6 +144,8 @@ export function AssistantRow({
   onClick?: () => void;
   reorder?: boolean;
   allowPin?: boolean;
+  /** 刚点了「上下文快满了」的汇总提示：这一行闪一下 */
+  flash?: boolean;
 }) {
   const rowRef = useRef<HTMLButtonElement>(null);
   const menu = useAssistantMenu(a);
@@ -151,7 +156,7 @@ export function AssistantRow({
   return (
     <button
       ref={rowRef}
-      className={`list-row home-row${sel ? " sel" : ""}${allowPin && !a.pinned ? " can-pin" : ""}${reorder && allowPin && !a.pinned ? " reorderable" : ""}`}
+      className={`list-row home-row${sel ? " sel" : ""}${flash ? " ctx-flash" : ""}${allowPin && !a.pinned ? " can-pin" : ""}${reorder && allowPin && !a.pinned ? " reorderable" : ""}`}
       data-row={allowPin && !a.pinned && !a.hidden ? a.id : undefined}
       {...menu.handlers}
       onPointerDown={(e) => {
@@ -179,6 +184,7 @@ export function AssistantRow({
       <div className="main">
         <div className="l1">
           <span className="nm">{a.name}</span>
+          <ContextBadge assistantId={a.id} />
           <span className="tm">{fmtList(a.last?.at)}</span>
         </div>
         <div className="pv">{a.last ? `${where}${plainText(a.last.text)}` : a.duty}</div>
@@ -285,11 +291,11 @@ function HomeFilters({ filter }: { filter: State["homeFilter"] }) {
   );
 }
 
-function ConversationRows({ rows, size, assistantId, groupId, reorder, allowPin }: { rows: ConversationEntry[]; size: number; assistantId?: string; groupId?: string; reorder: boolean; allowPin: boolean }) {
+function ConversationRows({ rows, size, assistantId, groupId, reorder, allowPin, flash }: { rows: ConversationEntry[]; size: number; assistantId?: string; groupId?: string; reorder: boolean; allowPin: boolean; flash?: readonly string[] }) {
   const animated = useRows(rows, rowId);
   return <>{animated.map(({ item: row, key, state }) => <div key={key} className={`home-row-wrap ${state}`}>
     {row.kind === "assistant"
-      ? <AssistantRow a={row.a} size={size} sel={row.id === assistantId} reorder={reorder} allowPin={allowPin} />
+      ? <AssistantRow a={row.a} size={size} sel={row.id === assistantId} reorder={reorder} allowPin={allowPin} flash={Boolean(flash?.includes(row.id))} />
       : <GroupRow g={row.g} size={size} sel={row.id === groupId} reorder={reorder} allowPin={allowPin} />}
   </div>)}</>;
 }
@@ -383,13 +389,40 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
   // 助手一节收起时不再挂「最近活跃 / 编辑」：行都不在，那几个控件没东西可作用
   const assistantsFolded = !g.searching && Boolean(remembered.assistants);
 
+  // 上下文占用：只盯看得见的助手行（最近活跃的前几个，见 home.ts 的 contextWatchIds），
+  // 群里没有这个说法；取数在 ContextBadge 那边统一排队（60 秒内不重复取）
+  const visibleAssistants = useMemo(() => [...g.attention, ...g.rows], [g]);
+  const watchIds = useMemo(() => contextWatchIds(visibleAssistants), [visibleAssistants]);
+  useContextUsageWatch(watchIds);
+  // 85% 以上的：顶上给一行汇总，点它滚到那几行闪一下
+  const fullIds = fullContextIds(visibleAssistants, (id) => peekContextUsage(id)?.percent);
+  const [flash, setFlash] = useState<readonly string[]>([]);
+  useEffect(() => {
+    if (!flash.length) return;
+    document.querySelector<HTMLElement>(".home-row.ctx-flash")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const timer = window.setTimeout(() => setFlash([]), 1600);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+  const jumpToFull = () => {
+    if (assistantsFolded) setHomeFolded("assistants", false);
+    setFlash(fullIds);
+  };
+
   return (
     <>
       {!g.searching ? <HomeFilters filter={filter} /> : null}
 
+      {/* 上下文快满了：平时不占位置，有一个 85% 以上的才出现；点一下滚到那几行并闪一下 */}
+      {(filter === "all" || filter === "assistants") && fullIds.length ? (
+        <button className="home-ctx-alert" onClick={jumpToFull}>
+          <Icon name="alert" size={14} />
+          <span>{t("{n} 个助手上下文快满了", { n: fullIds.length })}</span>
+        </button>
+      ) : null}
+
       {(filter === "all" || filter === "assistants" || filter === "groups") && g.attention.length ? (
         <Section title={t("等你处理")}>
-          <ConversationRows rows={g.attention} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={false} allowPin={false} />
+          <ConversationRows rows={g.attention} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={false} allowPin={false} flash={flash} />
         </Section>
       ) : null}
 
@@ -399,7 +432,7 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
           more={assistantsFolded ? undefined : orderBar}
           fold={foldOf("assistants", g.rows.length + g.hidden.length)}
         >
-          <ConversationRows rows={g.rows} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin />
+          <ConversationRows rows={g.rows} size={size} assistantId={markSel ? s.sel ?? undefined : undefined} groupId={markSel ? s.gsel ?? undefined : undefined} reorder={order === "custom" && editing} allowPin flash={flash} />
           {g.hidden.length && !g.searching ? (
             <button className="fold" onClick={() => setFolded((v) => !v)}>
               <span>{t("收起的助手")}</span>

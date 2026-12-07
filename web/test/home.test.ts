@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, AssistantSummary, AssistantTopicSummary, GroupSummary, Job, Routine } from "../../shared/types.ts";
-import { conversations, foldedForFilter, homeGroups, pinList, RECENT } from "../src/home.ts";
+import { conversations, contextWatchIds, CONTEXT_WATCH_LIMIT, foldedForFilter, fullContextIds, homeGroups, pinList, RECENT } from "../src/home.ts";
+import { contextLevel } from "../src/context-usage.ts";
 
 const NOW = Date.UTC(2026, 10, 2, 12, 0, 0);
 /** n 分钟前（ISO，和接口给的一致用 Z）。 */
@@ -571,5 +572,51 @@ describe("折叠分组", () => {
     const folded = { jobs: true };
     foldedForFilter(folded, "jobs");
     expect(folded).toEqual({ jobs: true });
+  });
+});
+
+describe("上下文占用标记", () => {
+  it("70% 起提醒，85% 起告警，不知道窗口（null）时不提醒", () => {
+    expect(contextLevel(null)).toBe("");
+    expect(contextLevel(undefined)).toBe("");
+    expect(contextLevel(0)).toBe("");
+    expect(contextLevel(69.9)).toBe("");
+    expect(contextLevel(70)).toBe("warn");
+    expect(contextLevel(84.9)).toBe("warn");
+    expect(contextLevel(85)).toBe("bad");
+    expect(contextLevel(100)).toBe("bad");
+  });
+
+  it(`只盯看得见的助手：最近活跃的在前，群不算，最多 ${CONTEXT_WATCH_LIMIT} 个`, () => {
+    const last = (n: number) => ({ text: "x", at: minsAgo(n) });
+    const list = conversations(
+      [
+        asst("quiet", { last: last(600) }),
+        asst("busy-a", { last: last(1) }),
+        asst("busy-b", { last: last(2) }),
+        asst("never", {}),
+        asst("d", { last: last(3) }),
+        asst("e", { last: last(4) }),
+        asst("f", { last: last(5) }),
+        asst("g", { last: last(6) }),
+      ],
+      [group("grp", { last: last(0) })],
+      {},
+    );
+    expect(contextWatchIds(list)).toEqual(["busy-a", "busy-b", "d", "e", "f", "g"]);
+    expect(contextWatchIds(list, 2)).toEqual(["busy-a", "busy-b"]);
+  });
+
+  it("顶上「N 个助手上下文快满了」只数 85% 以上的助手，群和没取到用量的不算", () => {
+    const list = conversations([asst("full", { last: { text: "x", at: minsAgo(1) } }), asst("warn", { last: { text: "x", at: minsAgo(2) } }), asst("quiet", { last: { text: "x", at: minsAgo(3) } })], [group("grp", { last: { text: "x", at: minsAgo(0) } })], {});
+    const percents: Record<string, number | null> = { full: 85, warn: 84.9, grp: 99 };
+    expect(fullContextIds(list, (id) => percents[id])).toEqual(["full"]);
+    expect(fullContextIds(list, () => null)).toEqual([]);
+    expect(fullContextIds([], () => 99)).toEqual([]);
+  });
+
+  it("群里没有这个说法，一个助手都没有时也不发请求", () => {
+    expect(contextWatchIds(conversations([], [group("grp")], {}))).toEqual([]);
+    expect(contextWatchIds([])).toEqual([]);
   });
 });

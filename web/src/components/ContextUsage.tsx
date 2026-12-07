@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
 import type { ContextUsage as ContextUsageView } from "../../../shared/context.ts";
 import { ApiError, contextApi } from "../api.ts";
+import { contextLevel, rememberContextUsage } from "../context-usage.ts";
 import { fmtTokens, fmtWhen } from "../util.ts";
 import { DialogShell } from "./DialogShell.tsx";
 
@@ -22,12 +23,10 @@ function errorOf(error: unknown, action: "compact" | "reset"): string {
   return errorText(error);
 }
 
-/** 用量条的档位：70% 起提醒，85% 起告警。 */
+/** 用量条的档位：70% 起提醒，85% 起告警（阈值在 ../context-usage.ts，首页那个小标记用的是同一份）。 */
 export function usageLevel(percent: number | null): "" | " warn" | " bad" {
-  if (percent === null) return "";
-  if (percent >= 85) return " bad";
-  if (percent >= 70) return " warn";
-  return "";
+  const level = contextLevel(percent);
+  return level ? ` ${level}` : "";
 }
 
 /** 一行用量：「已用 12k / 200k（6%）」；不知道模型窗口时只说已用多少。 */
@@ -68,7 +67,7 @@ export function ContextUsageCard({ assistantId, topicId, groupId }: { assistantI
     setLoading(true);
     contextApi
       .usage(assistantId, topicId)
-      .then((next) => { if (live) setUsage(next); })
+      .then((next) => { if (live) { setUsage(next); rememberContextUsage(next); } })
       .catch((e: unknown) => { if (live) setError(errorText(e)); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
@@ -82,6 +81,7 @@ export function ContextUsageCard({ assistantId, topicId, groupId }: { assistantI
     try {
       const result = await contextApi.compact(assistantId, topicId);
       setUsage(result.usage);
+      rememberContextUsage(result.usage);
       setNotice(t("已压缩，从 {before} 降到 {after}", { before: fmtTokens(result.tokensBefore), after: fmtTokens(result.estimatedTokensAfter) }));
     } catch (e) {
       setError(errorOf(e, "compact"));
@@ -97,6 +97,7 @@ export function ContextUsageCard({ assistantId, topicId, groupId }: { assistantI
     try {
       const result = await contextApi.reset(assistantId, { keepSummary, ...(topicId ? { topicId } : {}) });
       setUsage(result.usage);
+      rememberContextUsage(result.usage);
       setConfirming(false);
       setConfirmed(false);
       setNotice(result.keptSummary

@@ -15,6 +15,8 @@ vi.mock("./AssistantMenu.tsx", () => ({ useAssistantMenu: () => ({ handlers: {},
 vi.mock("./Panel.tsx", () => ({ activityParts: () => [] }));
 
 import { AssistantRow, Pin } from "./HomeSections.tsx";
+import { invalidateContextUsage, rememberContextUsage } from "../context-usage.ts";
+import type { ContextUsage } from "../../../shared/context.ts";
 
 const assistant = { id: "a", name: "助手", duty: "测试", sprite: "hob", unread: 1, busy: false } as AssistantSummary;
 const render = (a = assistant) => [renderToStaticMarkup(<Pin a={a} />), renderToStaticMarkup(<AssistantRow a={a} />)];
@@ -104,5 +106,56 @@ describe("首页头像状态", () => {
     const busy = { ...assistant, busy: true };
     state.assistants = [busy];
     for (const html of render(busy)) expect(html).toContain('class="av-mark present ask"');
+  });
+});
+
+describe("首页的上下文占用标记", () => {
+  const usage = (percent: number): ContextUsage => ({
+    assistantId: "a",
+    messages: 12,
+    estimatedTokens: 12300,
+    estimated: true,
+    percent,
+    model: { ref: "m", name: "m", contextWindow: 17000 },
+    compactionCount: 0,
+    lastCompactedAt: null,
+    lastCompactedTokens: null,
+    busy: false,
+    compacting: false,
+  });
+  const html = () => renderToStaticMarkup(<AssistantRow a={assistant} />);
+
+  beforeEach(() => { invalidateContextUsage(); });
+
+  it("不到 70% 不显示，行里什么都不多", () => {
+    rememberContextUsage(usage(69.9));
+    expect(html()).not.toContain("ctx-pill");
+  });
+
+  it("70% 起是黄色小胶囊，85% 起变红，悬停提示带用量和窗口", () => {
+    rememberContextUsage(usage(72));
+    const warn = html();
+    expect(warn).toContain("ctx-pill warn");
+    expect(warn).toContain(">72%<");
+    // 和对话详情那张卡一样用 fmtTokens：12300 → 12k（四舍五入到千位，和卡上「已用 12k / 17k」一致）
+    expect(warn).toContain("上下文已用 72% · 12k / 17k · 点开可整理");
+    rememberContextUsage(usage(88.4));
+    const bad = html();
+    expect(bad).toContain("ctx-pill bad");
+    // 显示四舍五入后的整数，档位按真实占比算
+    expect(bad).toContain(">88%<");
+  });
+
+  it("不知道模型窗口（percent 为 null）或者还没取到时都不占位置", () => {
+    rememberContextUsage({ ...usage(0), percent: null, model: null });
+    expect(html()).not.toContain("ctx-pill");
+    invalidateContextUsage();
+    expect(html()).not.toContain("ctx-pill");
+  });
+
+  it("话题的用量不会盖掉主对话那份", () => {
+    rememberContextUsage(usage(90));
+    rememberContextUsage({ ...usage(20), topicId: "tp-abc" });
+    expect(html()).toContain("ctx-pill bad");
   });
 });
