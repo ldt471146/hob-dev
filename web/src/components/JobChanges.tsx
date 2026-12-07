@@ -51,7 +51,7 @@ function revertErrorText(error: unknown, action: "preview" | "revert"): string {
   }
   return action === "preview"
     ? t("无法读取撤销预览：{error}", { error: errorText(error) })
-    : t("撤销失败：{error}", { error: errorText(error) });
+    : t("撤销改动失败：{error}", { error: errorText(error) });
 }
 
 /**

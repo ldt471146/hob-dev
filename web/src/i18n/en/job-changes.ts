@@ -47,7 +47,7 @@ export const jobChangesEn: Record<string, TranslationEntry> = {
   "没有权限撤销这次改动。": "You don't have permission to revert these changes.",
   "撤销没有成功：缺少确认标记。": "The revert didn't go through: the confirmation was missing.",
   "无法读取撤销预览：{error}": "Couldn't read the revert preview: {error}",
-  "撤销失败：{error}": "Couldn't revert: {error}",
+  "撤销改动失败：{error}": "Couldn't revert the changes: {error}",
 
   // 展开的 diff
   "正在读取 diff…": "Loading diff…",
