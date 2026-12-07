@@ -64,8 +64,8 @@ export function routineSummary(routines: Routine[], timezone: string, now = new 
   return `${routines.length} ${t("个")} · ${formatNext(next.at, timezone, now)}`;
 }
 
-export function sidebarInfoValues(skillCount: number, knowledgeNames: string[], ruleCount: number) {
-  return { skills: skillCount ? `${skillCount} ${t("个")}` : t("没有"), knowledge: knowledgeNames.length ? knowledgeNames.join(t("、")) : t("未开启"), rules: ruleCount ? `${ruleCount} ${t("条")}` : t("没有") };
+export function sidebarInfoValues(skillCount: number, knowledge: string, ruleCount: number) {
+  return { skills: skillCount ? `${skillCount} ${t("个")}` : t("没有"), knowledge: knowledge || t("没有"), rules: ruleCount ? `${ruleCount} ${t("条")}` : t("没有") };
 }
 
 export function groupSidebarFiles(entries: KnowledgeEntry[], now = new Date()) {

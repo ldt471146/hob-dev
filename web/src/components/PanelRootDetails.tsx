@@ -9,6 +9,7 @@ import { jobStatusIcon } from "./status-meta.tsx";
 import { DetailRow } from "./DetailRow.tsx";
 import { ContextUsageCard } from "./ContextUsage.tsx";
 import { groupSidebarFiles, routineSummary, sidebarInfoValues } from "../sidebar-data.ts";
+import { candidateCollections, knowledgeSummary } from "../knowledge-collections.ts";
 import { assistantSessionKey, loadAssistantSkills, loadAssistantTopicConfig, loadGroupArtifacts, loadGroupProfile, loadSidebarCollections, loadSidebarFiles, loadSidebarJobs, openArtifact, openFilePreview, openJob, openPlugins, openSidebarPage, setGroupPanelRootTab, shallow, useAppSelect } from "../store.ts";
 import { exportConversationMarkdown } from "../download.ts";
 import { fmtBytes, fmtDuration, fmtElapsed, fmtWhen } from "../util.ts";
@@ -86,9 +87,12 @@ export function PanelRootDetails({ groupId, topicId, part, desktopRow, modelsRow
     observer.observe(element);
     return () => observer.disconnect();
   }, [aid, topicId, tab, page?.hasMore, page?.loading, page?.error, page?.cursor]);
-  const collections = (a?.knowledge ?? []).map((id) => s.knowledge.collections.find((c) => c.id === id)?.name).filter((name): name is string => !!name);
+  // 知识库默认全开，这一行说「全部（N 个）」或「可查 3 / 5 个」，不再列库名
+  const exclude = a?.knowledgeExclude ?? [];
+  const candidates = s.knowledge.collections.length ? candidateCollections(s.knowledge.collections, s.groups, aid) : profile?.knowledgeCollections ?? [];
+  const knowledgeText = s.knowledge.collectionsLoaded || candidates.length ? knowledgeSummary(candidates.length, candidates.filter((collection) => !exclude.includes(collection.id)).length) : "";
   const ruleCount = groupId ? groupProfile?.value?.rules.length ?? 0 : isAssistantTopic ? topicConfig?.value?.rules.length ?? 0 : profile?.rules.length ?? 0;
-  const values = sidebarInfoValues(skills?.skills.length ?? 0, collections, ruleCount);
+  const values = sidebarInfoValues(skills?.skills.length ?? 0, knowledgeText, ruleCount);
   const groups = part === "info" || tab !== "files" ? { week: [], older: [] } : groupSidebarFiles(files);
   const topicLabel = (id?: string) => {
     if (!id || groupId || isAssistantTopic || !a?.topics) return "";

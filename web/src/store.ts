@@ -72,7 +72,8 @@ import type {
   UsageView,
 } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
-import type { KnowledgeCollection, KnowledgeEntry, KnowledgeGroup } from "../../shared/knowledge.ts";
+import type { KnowledgeCollection, KnowledgeCollectionPatch, KnowledgeEntry, KnowledgeGroup } from "../../shared/knowledge.ts";
+import type { PersonaView } from "../../shared/persona.ts";
 import { defaultSearch, type SearchProviderName, type SearchSettings } from "../../shared/search.ts";
 import { avatarRevisionOf } from "../../shared/assistant-avatar.ts";
 import { ApiError, realApi, type HobApi } from "./api.ts";
@@ -91,6 +92,7 @@ import { applyPalette, flashThemeSwitch, readStoredPalette, storePalette, type P
 import { isNarrow, resolveTheme, updateManifest, updateStatusColor } from "./theme.ts";
 import { popPage, pushPage, removeMissingLivePages, replacePage, selectPanelStack, type PanelPage } from "./panel-stack.ts";
 import { FOLDABLE_SECTIONS, foldedForFilter, type FoldableSection, type HomeFolded } from "./home.ts";
+import { COLLECTIONS_VIEW } from "./knowledge-collections.ts";
 export type { FilePreviewState, PanelPage } from "./panel-stack.ts";
 
 export type Theme = "system" | "light" | "dark";
@@ -200,6 +202,8 @@ export interface State {
   assistantTopicConfigs: Record<string, { value?: TopicConfigView; error?: string }>;
   profiles: Record<string, Profile>;
   assistantSkills: Record<string, { skills: AssistantSkill[]; loaded: boolean; loading: boolean; error: string | null }>;
+  /** 助手的人格 / 工作笔记 / 版本（见 shared/persona.ts），按助手 id 存。 */
+  personas: Record<string, { view: PersonaView | null; loading: boolean; error: string | null }>;
   sidebarJobs: Record<string, SidebarPage<Job>>;
   sidebarFiles: Record<string, SidebarPage<KnowledgeEntry>>;
   sel: string | null;
@@ -542,7 +546,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     pluginProviderTick: 0,
     pluginSignIn: {},
     pluginUpdates: [],
-    knowledge: { category: "all", q: "", kind: "", assistantId: "", entries: [], collections: [], collectionsLoaded: false, hasMore: false, loading: false, error: null },
+    knowledge: { category: COLLECTIONS_VIEW, q: "", kind: "", assistantId: "", entries: [], collections: [], collectionsLoaded: false, hasMore: false, loading: false, error: null },
     section: null,
     sub: null,
     items: {},
@@ -553,6 +557,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     groupProfiles: {},
     assistantTopicConfigs: {},
     assistantSkills: {},
+    personas: {},
     sidebarJobs: {},
     sidebarFiles: {},
     sel: null, // 没选中对话就是首页
@@ -3740,6 +3745,53 @@ export async function patchAssistant(id: string, patch: Partial<Assistant>) {
   }
 }
 
+/* ---------------- 人格 / 工作笔记 ---------------- */
+
+/** 读人格、工作笔记和版本列表；已经读过就不重复拉（force 强制重拉）。 */
+export async function loadPersona(assistantId: string, force = false): Promise<void> {
+  const current = state.personas[assistantId];
+  if (current?.loading) return;
+  if (!force && current?.view) return;
+  set((s) => ({ personas: { ...s.personas, [assistantId]: { view: current?.view ?? null, loading: true, error: null } } }));
+  try {
+    const view = await api.persona(assistantId);
+    set((s) => ({ personas: { ...s.personas, [assistantId]: { view, loading: false, error: null } } }));
+  } catch (e) {
+    set((s) => ({ personas: { ...s.personas, [assistantId]: { view: current?.view ?? null, loading: false, error: errText(e) } } }));
+  }
+}
+
+/** 把接口回来的结果并进全局：人格改完，助手列表和打开的档案里的 persona 一起跟上。 */
+function applyPersonaView(assistantId: string, view: PersonaView) {
+  set((s) => ({
+    personas: { ...s.personas, [assistantId]: { view, loading: false, error: null } },
+    assistants: s.assistants.map((a) => (a.id === assistantId ? { ...a, persona: view.persona || undefined, workingNotes: view.workingNotes || undefined } : a)),
+    profiles: s.profiles[assistantId]
+      ? { ...s.profiles, [assistantId]: { ...s.profiles[assistantId], assistant: { ...s.profiles[assistantId].assistant, persona: view.persona || undefined, workingNotes: view.workingNotes || undefined } } }
+      : s.profiles,
+  }));
+}
+
+/** 存人格；成功返回 null，失败返回给用户看的原因。 */
+export async function savePersona(assistantId: string, persona: string): Promise<string | null> {
+  try {
+    applyPersonaView(assistantId, await api.patchPersona(assistantId, persona));
+    return null;
+  } catch (e) {
+    return t("保存失败：{error}", { error: errText(e) });
+  }
+}
+
+/** 工作笔记恢复到某一版；成功返回 null，失败返回给用户看的原因。 */
+export async function restoreWorkingNotes(assistantId: string, at: string): Promise<string | null> {
+  try {
+    applyPersonaView(assistantId, await api.rollbackNotes(assistantId, at));
+    return null;
+  } catch (e) {
+    return t("恢复失败：{error}", { error: errText(e) });
+  }
+}
+
 /* ---------------- 图片头像 ---------------- */
 
 function currentAssistant(id: string): AssistantSummary | undefined {
@@ -4312,6 +4364,16 @@ export async function loadKnowledge(more = false, refresh = false) {
   if (more && (state.knowledge.loading || !state.knowledge.hasMore)) return;
   const k = state.knowledge;
   const request = ++knowledgeRequest;
+  // 「库」视图只列卡片，不列条目：把库列表拉新就够，不白拿一页文件
+  if (k.category === COLLECTIONS_VIEW) {
+    try {
+      const page = await api.knowledge({ limit: 1 });
+      if (request === knowledgeRequest) set({ knowledge: { ...state.knowledge, collections: page.collections, collectionsLoaded: true, loading: false, error: null } });
+    } catch (e) {
+      if (request === knowledgeRequest) set({ knowledge: { ...state.knowledge, loading: false, error: errText(e) } });
+    }
+    return;
+  }
   set({ knowledge: { ...k, loading: more || k.entries.length === 0, error: null } });
   try {
     const page = await api.knowledge({ ...(k.category === "output" || k.category === "chat" ? { origin: k.category } : k.category !== "all" ? { collection: k.category } : {}), q: k.q, kind: k.kind || undefined, assistantId: k.assistantId, before: more ? k.entries.at(-1)?.updatedAt : undefined, limit: refresh ? Math.min(200, Math.max(50, k.entries.length)) : 50 });
@@ -4326,13 +4388,29 @@ export function setKnowledgeFilter(patch: Partial<Pick<State["knowledge"], "cate
   set({ knowledge: { ...state.knowledge, ...patch, hasMore: false } });
   void loadKnowledge();
 }
-export async function createKnowledgeCollection(name: string, select = true) {
+export async function createKnowledgeCollection(body: { name: string } & KnowledgeCollectionPatch, select = true): Promise<{ collection: KnowledgeCollection } | { error: string }> {
   try {
-    const collection = await api.createKnowledgeCollection(name.trim());
+    const collection = await api.createKnowledgeCollection({ ...body, name: body.name.trim() });
     if (select) setKnowledgeFilter({ category: collection.id });
     else await loadKnowledge(false, true);
-    return collection;
-  } catch (e) { set({ notice: t("新建失败：{error}", { error: errText(e) }) }); return null; }
+    return { collection };
+  } catch (e) {
+    const message = t("新建失败：{error}", { error: errText(e) });
+    set({ notice: message });
+    return { error: message };
+  }
+}
+/** 改库（说明 / 领域 / 范围 / 名单）：成功返回 null，失败返回要显示的话。 */
+export async function patchKnowledgeCollection(id: string, patch: KnowledgeCollectionPatch): Promise<string | null> {
+  try {
+    await api.patchKnowledgeCollection(id, patch);
+    await loadKnowledge(false, true);
+    return null;
+  } catch (e) {
+    const message = t("保存失败：{error}", { error: errText(e) });
+    set({ notice: message });
+    return message;
+  }
 }
 export async function renameKnowledgeCollection(id: string, name: string) {
   try { await api.renameKnowledgeCollection(id, name.trim()); await loadKnowledge(false, true); return true; }
@@ -4341,7 +4419,7 @@ export async function renameKnowledgeCollection(id: string, name: string) {
 export async function deleteKnowledgeCollection(id: string) {
   try {
     const { deleted } = await api.deleteKnowledgeCollection(id);
-    if (state.knowledge.category === id) setKnowledgeFilter({ category: "all" });
+    if (state.knowledge.category === id) setKnowledgeFilter({ category: COLLECTIONS_VIEW });
     else await loadKnowledge(false, true);
     set({ notice: deleted ? t("已删除知识库，同时删除 {n} 个文件", { n: deleted }) : t("已删除知识库") });
   } catch (e) { set({ notice: t("删除失败：{error}", { error: errText(e) }) }); }
@@ -4464,7 +4542,8 @@ export function closeCommunityShare() {
 }
 export function closePlugins() { goHome(); }
 export function openKnowledge() {
-  set({ page: "knowledge", panelStack: [], sheet: false, scrollTarget: null });
+  // 每次打开先看库的列表（按领域分组），要看某个库里的文件再点进去
+  set((s) => ({ page: "knowledge", panelStack: [], sheet: false, scrollTarget: null, knowledge: { ...s.knowledge, category: COLLECTIONS_VIEW, q: "", kind: "", assistantId: "" } }));
   void loadKnowledge();
 }
 export function closeKnowledge() { goHome(); }

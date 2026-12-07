@@ -130,14 +130,14 @@ export function SaveKnowledgeDialog({
     let targetId = collectionId;
     let targetName = collections.find((c) => c.id === targetId)?.name ?? "";
     if (creatingNew) {
-      const created = await createKnowledgeCollection(newCollectionName.trim(), false);
-      if (!created) {
-        setError(t("创建知识库失败，请重试"));
+      const created = await createKnowledgeCollection({ name: newCollectionName.trim() }, false);
+      if ("error" in created) {
+        setError(created.error);
         setBusy(false);
         return;
       }
-      targetId = created.id;
-      targetName = created.name;
+      targetId = created.collection.id;
+      targetName = created.collection.name;
     }
     const uploadList: File[] = [...files];
     if (content.trim()) {

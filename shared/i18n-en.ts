@@ -10,7 +10,6 @@ export const EN: Record<string, TranslationEntry> = {
   "头像无效。": "Invalid avatar.",
   "请为助手命名。": "Enter a name for your assistant.",
   "助手名字最多 {n} 个字。": "Use up to {n} characters for the assistant’s name.",
-  "职责和补充提示词必须是文字。": "Responsibilities and additional instructions must be text.",
   "职责和人格必须是文字。": "Responsibilities and persona must be text.",
   "人格必须是文字。": "Persona must be text.",
   "工作笔记最多 {max} 字，这份有 {chars} 字。先把重复的合并、过时的删掉，精简到 {max} 字以内再写。": "Working notes are limited to {max} characters; this draft has {chars}. Merge duplicates and drop what is out of date, then write again within {max} characters.",

@@ -114,7 +114,8 @@ import type {
   UsageView,
 } from "../../shared/types.ts";
 
-import type { KnowledgeCollection, KnowledgeEntry, KnowledgeGroup, KnowledgeOrigin, KnowledgePage, KnowledgeEntryView } from "../../shared/knowledge.ts";
+import type { KnowledgeCollection, KnowledgeCollectionPatch, KnowledgeEntry, KnowledgeGroup, KnowledgeOrigin, KnowledgePage, KnowledgeEntryView } from "../../shared/knowledge.ts";
+import { PERSONA_WRITE_HEADER, PERSONA_WRITE_HEADER_VALUE, type PersonaView } from "../../shared/persona.ts";
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
 import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
@@ -246,7 +247,9 @@ export interface HobApi {
   embeddingKey(): Promise<EmbeddingKeyView>;
   putEmbedding(revision: number, embedding: EmbeddingSettings, apiKey?: string): Promise<EmbeddingSettingsSaved>;
   embeddingTest(body: { embedding?: EmbeddingSettings; apiKey?: string }): Promise<EmbeddingTestResult>;
-  createKnowledgeCollection(name: string): Promise<KnowledgeCollection>;
+  createKnowledgeCollection(body: { name: string } & KnowledgeCollectionPatch): Promise<KnowledgeCollection>;
+  /** 改库：局部更新，没给的字段不动；`description: ""` 表示清空。 */
+  patchKnowledgeCollection(id: string, patch: KnowledgeCollectionPatch): Promise<KnowledgeCollection>;
   renameKnowledgeCollection(id: string, name: string): Promise<KnowledgeCollection>;
   deleteKnowledgeCollection(id: string): Promise<{ deleted: number }>;
   patchKnowledgeEntry(id: string, patch: { name?: string; collections?: string[] }): Promise<KnowledgeEntry>;
@@ -466,6 +469,12 @@ export interface HobApi {
   unsubscribePushDevice(id: string): Promise<PushStatusView>;
   /** 按 id 给一台设备发测试通知。 */
   testPushDevice(id: string): Promise<{ sent: number; removed: number }>;
+  /** 人格 + 工作笔记 + 历史版本（见 shared/persona.ts）。 */
+  persona(assistantId: string): Promise<PersonaView>;
+  /** 改人格（仅用户）；要带 X-Hob-Persona-Request: 1。 */
+  patchPersona(assistantId: string, persona: string): Promise<PersonaView>;
+  /** 把工作笔记恢复到某一版；要带 X-Hob-Persona-Request: 1。 */
+  rollbackNotes(assistantId: string, at: string): Promise<PersonaView>;
   subscribePush(subscription: PushSubscriptionJson, label: string): Promise<PushView>;
   unsubscribePush(endpoint: string): Promise<PushView>;
   visibility(clientId: string, visible: boolean, target: string | null, opts?: { keepalive?: boolean }): Promise<void>;
@@ -486,7 +495,8 @@ export const realApi: HobApi = {
   embeddingKey: () => req<EmbeddingKeyView>("/api/knowledge/embedding"),
   putEmbedding: (revision, embedding, apiKey) => req<EmbeddingSettingsSaved>("/api/knowledge/embedding", json({ revision, embedding, ...(apiKey ? { apiKey } : {}) }, "PUT")),
   embeddingTest: (body) => req<EmbeddingTestResult>("/api/knowledge/embedding/test", json(body)),
-  createKnowledgeCollection: (name) => req<{ collection: KnowledgeCollection }>("/api/knowledge/collections", json({ name })).then((result) => result.collection),
+  createKnowledgeCollection: (body) => req<{ collection: KnowledgeCollection }>("/api/knowledge/collections", json(body)).then((result) => result.collection),
+  patchKnowledgeCollection: (id, patch) => req<{ collection: KnowledgeCollection }>(`/api/knowledge/collections/${encodeURIComponent(id)}`, json(patch, "PATCH")).then((result) => result.collection),
   renameKnowledgeCollection: (id, name) => req<{ collection: KnowledgeCollection }>(`/api/knowledge/collections/${encodeURIComponent(id)}`, json({ name }, "PATCH")).then((result) => result.collection),
   deleteKnowledgeCollection: (id) => req<{ deleted: number }>(`/api/knowledge/collections/${encodeURIComponent(id)}`, { method: "DELETE" }),
   patchKnowledgeEntry: (id, patch) => req<{ entry: KnowledgeEntry }>(`/api/knowledge/entries/${encodeURIComponent(id)}`, json(patch, "PATCH")).then((result) => result.entry),
@@ -830,6 +840,9 @@ export const realApi: HobApi = {
   patchPushConfig: (patch) => req<PushStatusView>("/api/push/config", json(patch, "PATCH", PUSH_WRITE_HEADERS)),
   unsubscribePushDevice: (id) => req<PushStatusView>("/api/push/unsubscribe", json({ id }, "POST", PUSH_WRITE_HEADERS)),
   testPushDevice: (id) => req<{ sent: number; removed: number }>("/api/push/test", json({ id })),
+  persona: (assistantId) => req<PersonaView>(`/api/assistants/${encodeURIComponent(assistantId)}/persona`),
+  patchPersona: (assistantId, persona) => req<PersonaView>(`/api/assistants/${encodeURIComponent(assistantId)}/persona`, json({ persona }, "PATCH", PERSONA_WRITE_HEADERS)),
+  rollbackNotes: (assistantId, at) => req<PersonaView>(`/api/assistants/${encodeURIComponent(assistantId)}/notes/rollback`, json({ at }, "POST", PERSONA_WRITE_HEADERS)),
   // 服务端回 { device, push }：取 push 那份视图
   subscribePush: (subscription, label) =>
     req<{ push: PushView }>("/api/push/subscribe", json({ subscription, label })).then((r) => r.push),
@@ -964,6 +977,9 @@ const PACK_WRITE_HEADERS = { [HOBPACK_WRITE_HEADER]: HOBPACK_WRITE_HEADER_VALUE 
 
 /** 通知的写接口（总开关 / 事件开关 / 按 id 退订）要带 `X-Hob-Push-Request: 1`，服务端拿它挡跨站表单。 */
 const PUSH_WRITE_HEADERS = { [PUSH_WRITE_HEADER]: PUSH_WRITE_HEADER_VALUE };
+
+/** 人格 / 工作笔记的写接口要带 `X-Hob-Persona-Request: 1`（人格锁定，只有用户能改）。 */
+const PERSONA_WRITE_HEADERS = { [PERSONA_WRITE_HEADER]: PERSONA_WRITE_HEADER_VALUE };
 
 export const hobpack = {
   /** 导出预览：返回清单、脱敏检查结果和一次性 exportId（有它才能下载）。 */

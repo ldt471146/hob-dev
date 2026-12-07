@@ -61,8 +61,8 @@ describe("右栏数据", () => {
     expect(sidebarJobs([running, queued], "a").running).toEqual(running);
   });
   it("信息卡的空值和数量", () => {
-    expect(sidebarInfoValues(0, [], 0)).toEqual({ skills: "没有", knowledge: "未开启", rules: "没有" });
-    expect(sidebarInfoValues(2, ["工作资料", "产品文档"], 3)).toEqual({ skills: "2 个", knowledge: "工作资料、产品文档", rules: "3 条" });
+    expect(sidebarInfoValues(0, "", 0)).toEqual({ skills: "没有", knowledge: "没有", rules: "没有" });
+    expect(sidebarInfoValues(2, "全部（3 个）", 3)).toEqual({ skills: "2 个", knowledge: "全部（3 个）", rules: "3 条" });
   });
   it("文件从周一零点分组", () => {
     const now = new Date(2026, 0, 7, 12);

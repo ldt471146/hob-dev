@@ -74,7 +74,8 @@ import zcodeIcon from "./mock-plugins/zcode.svg?url";
 import agyCliIcon from "./mock-plugins/agy-cli.svg?url";
 import emailManifest from "./mock-plugins/email.json";
 import { defaultSearch } from "../../shared/search.ts";
-import { knowledgeGroup, type KnowledgeCollection, type KnowledgeEntry } from "../../shared/knowledge.ts";
+import { accessibleCollections, knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeEntry } from "../../shared/knowledge.ts";
+import { WORKING_NOTES_MAX_CHARS, WORKING_NOTES_WARN_CHARS, countNotesChars, type NotesHistorySummary, type PersonaView } from "../../shared/persona.ts";
 import type { PluginLoginView, PluginUpdate, PluginView } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
 import { ApiError, type HobApi } from "./api.ts";
@@ -3618,7 +3619,11 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     { id: "dev-r3", text: L("新增第三方依赖前先说明原因和替代方案", "Explain the reason and alternatives before adding a new dependency"), changedAt: minsAgo(45) },
   ];
   if (new URLSearchParams(globalThis.location?.search ?? "").has("citation")) (db.items.hob ??= []).push({ kind: "assistant", id: "mock-citation", at: new Date().toISOString(), text: "这里是资料里的结论：[工作记录.md](#k/k-2/0)。" });
-  let collections: KnowledgeCollection[] = [{ id: "kc-1", name: L("工作资料", "Work docs"), createdAt: minsAgo(1000), count: 0 }, { id: "kc-2", name: L("灵感收藏", "Ideas"), createdAt: minsAgo(900), count: 0 }];
+  // 演示数据：一个写了说明的项目库、一个没写说明的个人库（列表上会标黄提醒），范围也各一种
+  let collections: KnowledgeCollection[] = [
+    { id: "kc-1", name: L("工作资料", "Work docs"), description: L("项目的需求、方案和会议记录；问这个项目怎么跑、怎么改的时候查。", "Requirements, plans and meeting notes for the project; look here when asking how it runs or how to change it."), domain: "project", scope: "global", createdAt: minsAgo(1000), count: 0 },
+    { id: "kc-2", name: L("灵感收藏", "Ideas"), domain: "personal", scope: "global", createdAt: minsAgo(900), count: 0 },
+  ];
   let entries: KnowledgeEntry[] = [
     ["项目封面.png", "Project cover.png"],
     ["产品设计页面.html", "Product design page.html"],
@@ -3659,7 +3664,13 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     }));
   }
   const hob = db.assistants.find((a) => a.id === "hob");
-  if (hob) hob.knowledge = ["kc-1"];
+  if (hob) {
+    hob.knowledgeExclude = [];
+    hob.workingNotes = L(
+      "查资料先用 search_knowledge，出处链接要照抄。\n改前端先在测试实例上跑一遍构建，别直接动生产。",
+      "Use search_knowledge first and copy the source links.\nBuild on the test instance before touching production.",
+    );
+  }
   if (scene.startsWith("assistant-topics")) {
     entries.unshift(
       {
@@ -3696,6 +3707,26 @@ export function createMock(scene: SceneId = "s1"): HobApi {
   const listeners = new Set<(ev: HobEvent) => void>();
   const emit = (ev: HobEvent) => listeners.forEach((l) => l(ev));
   const assistant = (id: string) => db.assistants.find((a) => a.id === id);
+  // 人格 / 工作笔记：演示里给 hob 一份样例笔记和一版历史，界面上能看到字数条和回滚
+  const sampleNotes = L(
+    "查资料先用 search_knowledge，出处链接要照抄。\n改前端先在测试实例上跑一遍构建，别直接动生产。",
+    "Use search_knowledge first and copy the source links.\nBuild on the test instance before touching production.",
+  );
+  const notesHistory: Record<string, NotesHistorySummary[]> = {
+    hob: [{ at: minsAgo(180), reason: L("第一次整理做法", "First pass on what works"), source: { kind: "job", id: "t-notes-demo" }, chars: 96 }],
+  };
+  const personaView = (assistantId: string): PersonaView => {
+    const a = assistant(assistantId);
+    if (!a) throw new ApiError(404, "助手不存在");
+    return {
+      persona: a.persona ?? a.instructions ?? "",
+      workingNotes: a.workingNotes ?? "",
+      notesHistory: clone(notesHistory[assistantId] ?? []),
+      maxChars: WORKING_NOTES_MAX_CHARS,
+      warnAt: WORKING_NOTES_WARN_CHARS,
+      locked: true,
+    };
+  };
   /** 模拟模式里的记忆设置：没配 Lore 时缺省本地记忆。 */
   const keys = new Set<string>(["anthropic", "my-proxy"]);
   let desktop = clone(DESKTOP_VIEWS[desktopMockScene()]);
@@ -3964,7 +3995,21 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     embeddingKey: async () => ({ keyConfigured: embeddingKeyConfigured }),
     putEmbedding: async (revision, embedding, apiKey) => { if (revision !== db.settings.revision) throw new ApiError(409, "设置已在别处修改"); db.settings = { revision: revision + 1, settings: { ...db.settings.settings, knowledge: { embedding } } }; if (apiKey) embeddingKeyConfigured = true; return { settings: clone(db.settings), keyConfigured: embeddingKeyConfigured }; },
     embeddingTest: async () => ({ ok: true, dims: 1024 }),
-    createKnowledgeCollection: async (name) => { const c = { id: `kc-${Date.now()}`, name, createdAt: new Date().toISOString(), count: 0 }; collections.push(c); emit({ type: "knowledge" }); return clone(c); },
+    createKnowledgeCollection: async (body) => {
+      const { value } = normalizeCollection({ id: `kc-${Date.now()}`, createdAt: new Date().toISOString(), count: 0, ...body } as Record<string, unknown>);
+      const c = value as unknown as KnowledgeCollection;
+      collections.push(c);
+      emit({ type: "knowledge" });
+      return clone(c);
+    },
+    patchKnowledgeCollection: async (id, patch) => {
+      const index = collections.findIndex((c) => c.id === id);
+      if (index < 0) throw new ApiError(404, "知识库不存在");
+      const { value } = normalizeCollection({ ...collections[index], ...patch } as Record<string, unknown>);
+      collections[index] = value as unknown as KnowledgeCollection;
+      emit({ type: "knowledge" });
+      return clone(collections[index]!);
+    },
     renameKnowledgeCollection: async (id, name) => { const c = collections.find((c) => c.id === id); if (!c) throw new ApiError(404, "知识库不存在"); c.name = name; emit({ type: "knowledge" }); return clone(c); },
     deleteKnowledgeCollection: async (id) => { collections = collections.filter((c) => c.id !== id); const before = entries.length; entries = entries.filter((e) => !(e.origin === "upload" && e.collections.length === 1 && e.collections[0] === id)).map((e) => ({ ...e, collections: e.collections.filter((c) => c !== id) })); emit({ type: "knowledge" }); return { deleted: before - entries.length }; },
     patchKnowledgeEntry: async (id, patch) => { const e = entries.find((e) => e.id === id); if (!e) throw new ApiError(404, "文件不存在"); Object.assign(e, patch); emit({ type: "knowledge" }); return clone(e); },
@@ -4586,8 +4631,32 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         rules: clone(db.rules[assistantId] ?? []),
         routines: clone(db.routines.filter((r) => r.assistantId === assistantId)),
         worklog: clone(db.worklog[assistantId] ?? []),
+        // 演示里也算一份「这个助手能查的库」，规则和服务端一样（默认全开，减掉排除的）
+        knowledgeCollections: clone(accessibleCollections(collections, {
+          assistantId,
+          groups: db.groups.filter((g) => g.members.includes(assistantId)).flatMap((g) => (g.parentId ? [g.id, g.parentId] : [g.id])),
+          exclude: a.knowledgeExclude ?? [],
+        })),
       };
       return p;
+    },
+    persona: async (assistantId) => personaView(assistantId),
+    patchPersona: async (assistantId, persona) => {
+      const a = assistant(assistantId);
+      if (!a) throw new ApiError(404, "助手不存在");
+      a.persona = persona.trim() || undefined;
+      emit({ type: "profile", assistantId });
+      return personaView(assistantId);
+    },
+    rollbackNotes: async (assistantId, at) => {
+      const a = assistant(assistantId);
+      if (!a) throw new ApiError(404, "助手不存在");
+      const target = (notesHistory[assistantId] ?? []).find((entry) => entry.at === at);
+      if (!target) throw new ApiError(404, "没有这个版本");
+      a.workingNotes = sampleNotes;
+      notesHistory[assistantId] = [...(notesHistory[assistantId] ?? []), { at: new Date().toISOString(), reason: t("回滚到 {at} 的版本", { at }), source: { kind: "manual" }, chars: countNotesChars(sampleNotes) }];
+      emit({ type: "profile", assistantId });
+      return personaView(assistantId);
     },
     sendMessage: async (assistantId, body) => {
       // 演示「未送达」：发这句就当网络断了

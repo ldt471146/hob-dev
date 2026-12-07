@@ -50,6 +50,7 @@ import {
   loadAssistantSkills,
   loadAssistantTopicConfig,
   loadGroupProfile,
+  loadPersona,
   openKnowledge,
   openFilePreview,
   archiveAssistant,
@@ -67,6 +68,8 @@ import {
   patchGroupMemberModels,
   resetAssistantTopicRule,
   resetGroupRule,
+  restoreWorkingNotes,
+  savePersona,
   setNotice,
   updateAssistantTopicRule,
   updateRule,
@@ -84,6 +87,8 @@ import {
 import { cronText, fmtElapsed, fmtWhen, parseCron, routineRunUsage, scheduleCron, timePointText, WEEK, type Schedule } from "../util.ts";
 import { CollapsePanelButton, PanelHead } from "./PanelHead.tsx";
 import { Disclosure } from "./Disclosure.tsx";
+import { candidateCollections, collectionDescription, knowledgeSummary } from "../knowledge-collections.ts";
+import { countNotes, historyNewestFirst, notesMeter, notesPlaceholder, notesSourceText } from "../persona.ts";
 import { desktopUserWhere, panelAssistant, panelDesk } from "../panel-stack.ts";
 import { DesktopWakeTracker } from "../desktop-wake.ts";
 import { DELEGATION_STATUS, JOB_STATUS, StatusTag, jobStatusIcon } from "./status-meta.tsx";
@@ -1416,14 +1421,157 @@ function SidebarLoading() {
   return <div className="sidebar-loading" role="status"><DelayedText text={t("正在加载…")} /></div>;
 }
 
+/**
+ * 可查的知识库：默认全开，只让人排除。收起时一行「全部（N 个）」，展开后才是一个个开关。
+ * 候选库按范围算（global / 所属群的 group / 白名单含它的 restricted），再减去 knowledgeExclude——
+ * 所以被排除的库仍在列表里，能再加回来。
+ */
 function AssistantKnowledge({ aid }: { aid: string }) {
   const s = useApp();
   const feedback = useAssistantSave(aid);
+  const [open, setOpen] = useState(false);
   useEffect(() => { void loadKnowledge(); }, []);
-  const ids = (s.profiles[aid]?.assistant.knowledge ?? []).filter((id) => s.knowledge.collections.some((collection) => collection.id === id));
-  return <><PanelSaveStatus message={feedback.message} />
-    {s.knowledge.error ? <div className="badline">{t("加载失败：{error}", { error: s.knowledge.error })} <button onClick={() => void loadKnowledge()}>{t("重试")}</button></div> : null}
-    {!s.knowledge.collectionsLoaded ? s.knowledge.error ? null : <SidebarLoading /> : s.knowledge.collections.length ? <div className="group-card sidebar-card-group card-rows">{s.knowledge.collections.map((collection) => <div className="ctl" key={collection.id}><span>{collection.name}</span><span className="sp" /><button className={`tog${ids.includes(collection.id) ? "" : " off"}`} aria-label={collection.name} aria-pressed={ids.includes(collection.id)} disabled={feedback.busy} onClick={() => void feedback.save({ knowledge: ids.includes(collection.id) ? ids.filter((id) => id !== collection.id) : [...ids, collection.id] })} /></div>)}</div> : <Empty action={{ label: t("去知识库"), onClick: openKnowledge }}>{t("还没有知识库")}</Empty>}
+  const assistant = s.profiles[aid]?.assistant ?? s.assistants.find((item) => item.id === aid);
+  const exclude = assistant?.knowledgeExclude ?? [];
+  const candidates = s.knowledge.collections.length
+    ? candidateCollections(s.knowledge.collections, s.groups, aid)
+    : s.profiles[aid]?.knowledgeCollections ?? [];
+  const reachable = candidates.filter((collection) => !exclude.includes(collection.id));
+  const summary = knowledgeSummary(candidates.length, reachable.length);
+  const toggle = (id: string) => {
+    const next = exclude.includes(id) ? exclude.filter((item) => item !== id) : [...exclude, id];
+    void feedback.save({ knowledgeExclude: next });
+  };
+  const errorLine = s.knowledge.error ? <div className="badline">{t("加载失败：{error}", { error: s.knowledge.error })} <button onClick={() => void loadKnowledge()}>{t("重试")}</button></div> : null;
+  if (!candidates.length) {
+    // 有旧数据就接着显示列表，错误行单独提示，别把整块换掉
+    if (errorLine) return errorLine;
+    if (!s.knowledge.collectionsLoaded) return <SidebarLoading />;
+    return <Empty action={{ label: t("去知识库"), onClick: openKnowledge }}>{t("还没有知识库")}</Empty>;
+  }
+  return <>
+    {errorLine}
+    <PanelSaveStatus message={feedback.message} />
+    <div className="group-card sidebar-card-group aknow-card">
+      <Disclosure label={t("可查的知识库")} count={summary} open={open} onToggle={() => setOpen(!open)}>
+        <div className="aknow-list">
+          {candidates.map((collection) => {
+            const on = !exclude.includes(collection.id);
+            const description = collectionDescription(collection);
+            return (
+              <div className="ctl aknow-row" key={collection.id}>
+                <span className="aknow-text">
+                  <strong>{collection.name}</strong>
+                  <small className={description ? undefined : "aknow-nodesc"}>{description || t("还没写说明")}</small>
+                </span>
+                <span className="sp" />
+                <button className={`tog${on ? "" : " off"}`} aria-label={collection.name} aria-pressed={on} disabled={feedback.busy} onClick={() => toggle(collection.id)} />
+              </div>
+            );
+          })}
+        </div>
+        <div className="note">{t("默认全部可查。关掉哪个，助手就查不到哪个。")}</div>
+      </Disclosure>
+    </div>
+  </>;
+}
+
+/** 人格：用户写的「你是谁、什么语气、什么情况下先停下来问」。锁定，助手自己的工具改不了。 */
+function AssistantPersona({ aid }: { aid: string }) {
+  const s = useApp();
+  const state = s.personas?.[aid];
+  const [message, setMessage] = useSaveMessage();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  useEffect(() => { void loadPersona(aid); }, [aid]);
+  const persona = state?.view?.persona ?? "";
+  useEffect(() => { setText(persona); }, [persona, aid]);
+  const dirty = text !== persona;
+  const save = async () => {
+    // 失焦和点「保存」会连着触发：同一次改动只发一个请求
+    if (saving.current || !dirty) return;
+    saving.current = true;
+    setBusy(true);
+    const error = await savePersona(aid, text);
+    saving.current = false;
+    setBusy(false);
+    setMessage(error ?? t("已保存"));
+  };
+  if (!state?.view) {
+    return state?.error
+      ? <div className="badline">{t("加载失败：{error}", { error: state.error })} <button onClick={() => void loadPersona(aid, true)}>{t("重试")}</button></div>
+      : <SidebarLoading />;
+  }
+  return <>
+    <div className="note">{t("你设定的，助手自己改不了。")}</div>
+    <textarea
+      className="persona-text"
+      rows={7}
+      value={text}
+      aria-label={t("人格")}
+      placeholder={t("你是谁、什么语气、什么情况下先停下来问。会原样接进它的提示词。")}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={() => void save()}
+    />
+    <div className="persona-foot">
+      <button className="hob-btn hob-btn-compact" disabled={busy || !dirty} onClick={() => void save()}>{busy ? t("正在保存…") : t("保存")}</button>
+      <SaveMessage message={message} />
+    </div>
+  </>;
+}
+
+/** 工作笔记：助手自己积累的做法。只读展示 + 字数条 + 历史版本回滚（二次确认）。 */
+function AssistantNotes({ aid }: { aid: string }) {
+  const s = useApp();
+  const state = s.personas?.[aid];
+  const [message, setMessage] = useSaveMessage();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void loadPersona(aid); }, [aid]);
+  const view = state?.view;
+  if (!view) {
+    return state?.error
+      ? <div className="badline">{t("加载失败：{error}", { error: state.error })} <button onClick={() => void loadPersona(aid, true)}>{t("重试")}</button></div>
+      : <SidebarLoading />;
+  }
+  const meter = notesMeter(countNotes(view.workingNotes), view.maxChars, view.warnAt);
+  const history = historyNewestFirst(view.notesHistory);
+  const restore = async (at: string) => {
+    if (busy) return;
+    if (!window.confirm(t("把工作笔记恢复到这一版？现在的内容会作为一条新版本留着，不会丢。"))) return;
+    setBusy(true);
+    const error = await restoreWorkingNotes(aid, at);
+    setBusy(false);
+    setMessage(error ?? t("已恢复"));
+  };
+  return <>
+    <div className={`notes-meter ${meter.tone}`}>
+      <span className="notes-bar"><i style={{ width: `${meter.percent}%` }} /></span>
+      <span className="notes-count">{meter.chars} / {meter.max}</span>
+    </div>
+    {view.workingNotes
+      ? <div className="notes-text">{view.workingNotes}</div>
+      : <div className="note">{notesPlaceholder()}</div>}
+    {meter.tone === "ok" ? null : <div className={`note${meter.tone === "over" ? " badline" : ""}`}>{meter.tone === "over" ? t("超出上限了，助手下次写之前要先合并精简。") : t("快到上限了，助手下次改动前得先合并精简。")}</div>}
+    {history.length ? (
+      <Disclosure className="notes-history" label={t("历史版本")} count={t("{n} 个", { n: history.length })} open={open} onToggle={() => setOpen(!open)}>
+        <div className="notes-hist-list">
+          {history.map((entry) => (
+            <div className="notes-hist" key={entry.at}>
+              <div className="notes-hist-head">
+                <span>{fmtWhen(entry.at)}</span>
+                <span className="notes-hist-source">{notesSourceText(entry.source, s.groups, s.assistantTopics)}</span>
+                <span className="notes-hist-chars">{t("{n} 字", { n: entry.chars })}</span>
+              </div>
+              <div className="notes-hist-reason">{entry.reason || t("没写原因")}</div>
+              <button className="hob-btn hob-btn-compact" disabled={busy} onClick={() => void restore(entry.at)}>{t("恢复到这个版本")}</button>
+            </div>
+          ))}
+        </div>
+      </Disclosure>
+    ) : <div className="note">{t("还没有历史版本。助手每改一次会留一份，可以回来恢复。")}</div>}
+    <SaveMessage message={message} />
   </>;
 }
 
@@ -1764,6 +1912,17 @@ function AssistantSettings() {
         ) : null}
 
         </div>
+      </div>
+
+      <div className="pgroup">
+        <div className="sech">
+          <span>{t("人格")}</span>
+        </div>
+        <div className="group-card sidebar-card-group"><AssistantPersona aid={aid} /></div>
+        <div className="sech">
+          <span>{t("工作笔记")}</span>
+        </div>
+        <div className="group-card sidebar-card-group"><AssistantNotes aid={aid} /></div>
       </div>
 
       {confirmTopics ? (

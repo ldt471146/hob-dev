@@ -4,19 +4,24 @@ import { useEffect, useRef, useState } from "react";
 import { useMenu } from "./use-menu.ts";
 import { createPortal } from "react-dom";
 import { knowledgeGroup, type KnowledgeCollection, type KnowledgeEntry, type KnowledgeGroup } from "../../../shared/knowledge.ts";
-import type { AssistantSummary } from "../../../shared/types.ts";
+import type { AssistantSummary, GroupSummary } from "../../../shared/types.ts";
 import { SetNavHead } from "./SettingsParts.tsx";
 import { Icon } from "../icons.tsx";
 import {
-  closeKnowledge, createKnowledgeCollection, deleteKnowledgeCollection, deleteKnowledgeEntry,
+  closeKnowledge, createKnowledgeCollection, deleteKnowledgeEntry,
   fileUrl, jumpToItem, loadKnowledge, openFilePreview, openJob, patchKnowledgeEntry,
-  photoUrl, renameKnowledgeCollection, setKnowledgeFilter, uploadKnowledge, useApp, type State,
-  patchAssistant, reindexKnowledge, openSettings, setSection, setNotice,
+  photoUrl, setKnowledgeFilter, uploadKnowledge, useApp, type State,
+  reindexKnowledge, openSettings, setSection, setNotice,
 } from "../store.ts";
 import { fmtBytes, fmtWhen } from "../util.ts";
 import { FilePreviewOverlay } from "./FilePreview.tsx";
-import { DialogShell } from "./DialogShell.tsx";
+import { KnowledgeCollectionDialog } from "./KnowledgeCollectionForm.tsx";
 import { t } from "../../../shared/i18n.ts";
+import {
+  COLLECTIONS_VIEW, collectionDescription, collectionUnreachable, domainGroups, scopeBadge, scopeDetail, scopeOf,
+} from "../knowledge-collections.ts";
+
+export { collectionDeleteText } from "../knowledge-collections.ts";
 
 const groupKinds: [KnowledgeGroup | "", string][] = [
   ["", "all"], ["image", "image"], ["document", "document"],
@@ -35,14 +40,14 @@ function knowledgeKindLabel(kind: string): string {
 }
 function categoryLabel(category: string): string {
   switch (category) {
-    case "all": return t("全部");
+    case "all": return t("全部资料");
     case "output": return t("助手产出");
     case "chat": return t("对话上传");
+    case COLLECTIONS_VIEW: return t("所有知识库");
     default: return category;
   }
 }
 type KnowledgeState = State["knowledge"];
-export const collectionDeleteText = (name: string) => t("删除知识库「{name}」？直接上传到这里、又不在别的知识库里的文件会一起删除，其余文件只是移出。", { name });
 
 function NameInput({ initial = "", label, save, cancel }: { initial?: string; label: string; save: (name: string) => Promise<boolean>; cancel: () => void }) {
   const [name, setName] = useState(initial);
@@ -66,90 +71,110 @@ function NameInput({ initial = "", label, save, cancel }: { initial?: string; la
   );
 }
 
-function Categories({ collections, selected, narrow }: { collections: KnowledgeCollection[]; selected: string; narrow: boolean }) {
-  const [creating, setCreating] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<KnowledgeCollection | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const menu = useMenu();
-  const current = collections.find((c) => c.id === menu.menu?.id);
+function Categories({ collections, selected, narrow, onCreate, onEdit }: { collections: KnowledgeCollection[]; selected: string; narrow: boolean; onCreate: () => void; onEdit: (collection: KnowledgeCollection) => void }) {
   const rows = <>
-      {[["all", "all"], ["output", "output"], ["chat", "chat"]].map(([id, key]) => (
+      {[COLLECTIONS_VIEW, "all", "output", "chat"].map((id) => (
         <div key={id}>
           <button className={`navrow${selected === id ? " sel" : ""}`} onClick={() => setKnowledgeFilter({ category: id })}>
-            {categoryLabel(key)}
+            {categoryLabel(id)}
           </button>
         </div>
       ))}
       {!narrow && <div className="knowledge-label">{t("我的知识库")}</div>}
       {collections.map((collection) => (
-        <div
-          className={`knowledge-category${menu.menu?.id === collection.id ? " menu-open" : ""}${selected === collection.id ? " selected" : ""}`}
-          key={collection.id}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            const button = e.currentTarget.querySelector<HTMLButtonElement>(".category-dots");
-            if (button) menu.toggle(collection.id, button);
-          }}
-        >
-          {renaming === collection.id ? (
-            <NameInput initial={collection.name} label={t("知识库名称")} save={(name) => renameKnowledgeCollection(collection.id, name)} cancel={() => setRenaming(null)} />
-          ) : (
-            <button className={`navrow${selected === collection.id ? " sel" : ""}`} onClick={() => setKnowledgeFilter({ category: collection.id })}>
-              <span>{collection.name}</span>
-              <span className="knowledge-count">{collection.count}</span>
-            </button>
-          )}
-          <button className="knowledge-dots category-dots" aria-label={`${collection.name}${t("的操作")}`} onClick={(e) => menu.toggle(collection.id, e.currentTarget)}>
-            <Icon name="more" size={18} />
+        <div className={`knowledge-category${selected === collection.id ? " selected" : ""}`} key={collection.id}>
+          <button className={`navrow${selected === collection.id ? " sel" : ""}`} onClick={() => setKnowledgeFilter({ category: collection.id })} onDoubleClick={() => onEdit(collection)}>
+            <span>{collection.name}</span>
+            <span className="knowledge-count">{collection.count}</span>
           </button>
         </div>
       ))}
       <div>
-        {creating ? (
-          <NameInput label={t("新知识库名称")} save={async (name) => !!await createKnowledgeCollection(name)} cancel={() => setCreating(false)} />
-        ) : (
-          <button className="navrow knowledge-new" onClick={() => setCreating(true)}>＋ {t("新建")}</button>
-        )}
+        <button className="navrow knowledge-new" onClick={onCreate}>＋ {t("新建")}</button>
       </div>
   </>;
   return (
     <nav className={narrow ? "knowledge-categories" : "setnav"} aria-label={t("知识库分类")}>
       {narrow ? rows : <><SetNavHead title={t("知识库")} onBack={closeKnowledge} /><div className="setnav-scroll">{rows}</div></>}
-      {current && createPortal(
-        <div className="amenu knowledge-popup" ref={menu.box}>
-          <button onClick={() => { menu.close(); setRenaming(current.id); }}>{t("改名")}</button>
-          <button onClick={() => {
-            menu.close();
-            setConfirmDelete(current);
-          }}>{t("删除")}</button>
-        </div>, document.body,
-      )}
-      {confirmDelete ? (
-        <DialogShell
-          label={t("删除知识库")}
-          title={t("删除知识库")}
-          onClose={() => { if (!deleting) setConfirmDelete(null); }}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (deleting) return;
-            setDeleting(true);
-            void deleteKnowledgeCollection(confirmDelete.id).finally(() => {
-              setDeleting(false);
-              setConfirmDelete(null);
-            });
-          }}
-          actions={
-            <>
-              <button type="button" className="hob-btn" disabled={deleting} onClick={() => setConfirmDelete(null)} autoFocus>{t("取消")}</button>
-              <button type="submit" className="hob-btn hob-btn-danger" disabled={deleting}>{deleting ? t("正在删除…") : t("确认删除")}</button>
-            </>
-          }
-        >
-          <div>{collectionDeleteText(confirmDelete.name)}</div>
-        </DialogShell>
-      ) : null}
     </nav>
+  );
+}
+
+/** 一张库的卡片：名称、范围徽章、说明（空的标黄提醒）、条目数、谁能查。 */
+export function CollectionCard({ collection, groups, assistants, onOpen, onEdit }: { collection: KnowledgeCollection; groups: GroupSummary[]; assistants: AssistantSummary[]; onOpen: () => void; onEdit: () => void }) {
+  const description = collectionDescription(collection);
+  const unreachable = collectionUnreachable(collection);
+  return (
+    <div className="knowledge-card">
+      <div
+        className="knowledge-card-open"
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(); }
+        }}
+      >
+        <span className="knowledge-card-top">
+          <strong>{collection.name}</strong>
+          <span className={`knowledge-badge ${scopeOf(collection)}`}>{scopeBadge(collection)}</span>
+        </span>
+        {description
+          ? <span className="knowledge-card-desc">{description}</span>
+          : <span className="knowledge-card-warn"><Icon name="alert" size={13} />{t("还没写说明，助手不会知道什么时候该查它")}</span>}
+        <span className="knowledge-card-meta">
+          <span>{t("{n} 条", { n: collection.count })}</span>
+          <span className={unreachable ? "knowledge-card-dead" : undefined}>{scopeDetail(collection, groups, assistants)}</span>
+        </span>
+      </div>
+      <button className="knowledge-card-edit" title={t("编辑这个库")} aria-label={t("编辑「{name}」", { name: collection.name })} onClick={onEdit}>
+        <Icon name="edit" size={15} />
+      </button>
+    </div>
+  );
+}
+
+/** 按领域分三组的卡片墙（项目 / 个人 / 素材）。 */
+export function CollectionBoard({ knowledge, groups, assistants, onCreate, onEdit }: { knowledge: KnowledgeState; groups: GroupSummary[]; assistants: AssistantSummary[]; onCreate: () => void; onEdit: (collection: KnowledgeCollection) => void }) {
+  const sections = domainGroups(knowledge.collections);
+  const missing = knowledge.collections.filter((collection) => !collectionDescription(collection)).length;
+  return (
+    <div className="knowledge-board">
+      <div className="knowledge-board-head">
+        <div>
+          <h2>{t("所有知识库")}</h2>
+          <p>{t("库里的说明决定助手什么时候会来查。没有说明的库，助手只知道名字。")}</p>
+        </div>
+        <button className="hob-btn hob-btn-primary" onClick={onCreate}>＋ {t("新建知识库")}</button>
+      </div>
+      {missing ? <div className="knowledge-board-warn"><Icon name="alert" size={14} />{t("有 {n} 个库还没写说明，助手不会知道什么时候该查它。", { n: missing })}</div> : null}
+      {knowledge.error ? <Empty large action={{ label: t("重试"), onClick: () => void loadKnowledge() }}>{t("加载失败：{error}", { error: knowledge.error })}</Empty> : null}
+      {!knowledge.collections.length && !knowledge.error ? (
+        <Empty large action={{ label: t("新建知识库"), onClick: onCreate }}>{t("还没有知识库。把常用的资料放进来，助手就查得到。")}</Empty>
+      ) : null}
+      {knowledge.collections.length ? sections.map((section) => (
+        <section className={`knowledge-group${section.items.length ? "" : " empty"}`} key={section.domain}>
+          <div className="knowledge-group-head">
+            <span>{section.label}</span>
+            <span className="knowledge-group-count">{section.items.length ? t("{n} 个", { n: section.items.length }) : t("还没有")}</span>
+          </div>
+          {section.items.length ? (
+            <div className="knowledge-cards">
+              {section.items.map((collection) => (
+                <CollectionCard
+                  key={collection.id}
+                  collection={collection}
+                  groups={groups}
+                  assistants={assistants}
+                  onOpen={() => setKnowledgeFilter({ category: collection.id })}
+                  onEdit={() => onEdit(collection)}
+                />
+              ))}
+            </div>
+          ) : <div className="knowledge-group-empty">{t("这一组还没有库。")}</div>}
+        </section>
+      )) : null}
+    </div>
   );
 }
 
@@ -271,8 +296,8 @@ function EntryRow({ entry, collections, assistants, selected, category }: { entr
             <CollectionChoices entry={entry} collections={collections} />
             {creating ? (
               <NameInput label={t("新知识库名称")} save={async (name) => {
-                const c = await createKnowledgeCollection(name, false);
-                return !!c && await patchKnowledgeEntry(entry.id, { collections: [...entry.collections, c.id] });
+                const created = await createKnowledgeCollection({ name }, false);
+                return "collection" in created && await patchKnowledgeEntry(entry.id, { collections: [...entry.collections, created.collection.id] });
               }} cancel={() => setCreating(false)} />
             ) : <button onClick={() => setCreating(true)}>＋ {t("新建知识库")}</button>}
           </> : (
@@ -323,21 +348,20 @@ function EntryList({ knowledge, assistants, previewPath, upload }: { knowledge: 
   );
 }
 
-export function AssistantChoices({ collectionId, collections, assistants, busy, setBusy }: { collectionId: string; collections: KnowledgeCollection[]; assistants: AssistantSummary[]; busy: boolean; setBusy: (busy: boolean) => void }) {
-  return <>{assistants.map((a) => <label key={a.id}><input type="checkbox" checked={a.knowledge?.includes(collectionId) ?? false} disabled={busy} onChange={() => { const ids = (a.knowledge ?? []).filter((id) => collections.some((c) => c.id === id)); setBusy(true); void patchAssistant(a.id, { knowledge: ids.includes(collectionId) ? ids.filter((id) => id !== collectionId) : [...ids, collectionId] }).finally(() => setBusy(false)); }} />{a.name}</label>)}</>;
-}
-
 export function IndexRetry({ id, busy, setBusy }: { id: string; busy: boolean; setBusy: (busy: boolean) => void }) {
   return <button disabled={busy} onClick={() => { setBusy(true); void reindexKnowledge(id).then(() => loadKnowledge(false, true)).catch((e: unknown) => setNotice(t("重试失败：{error}", { error: e instanceof Error ? e.message : String(e) }))).finally(() => setBusy(false)); }}>{t("重试")}</button>;
 }
 
-export function CollectionStatus({ collection, collections, assistants, embedding }: { collection: KnowledgeCollection; collections: KnowledgeCollection[]; assistants: AssistantSummary[]; embedding: boolean }) {
-  const menu = useMenu("left");
-  const bound = assistants.filter((a) => a.knowledge?.includes(collection.id));
+/** 进到某个库里时，顶上那两行：谁能查（可点开编辑）+ 索引状态。 */
+export function CollectionStatus({ collection, groups, assistants, embedding, onEdit }: { collection: KnowledgeCollection; groups: GroupSummary[]; assistants: AssistantSummary[]; embedding: boolean; onEdit?: () => void }) {
   const [busy, setBusy] = useState(false);
+  const unreachable = collectionUnreachable(collection);
   return <div className="knowledge-status">
-    <div>{bound.length ? t("供 {assistants} 使用", { assistants: bound.map((a) => a.name).join(t("、")) }) : <strong>{t("尚未有助手使用此知识库")}</strong>} · <button onClick={(e) => menu.toggle(collection.id, e.currentTarget)}>{bound.length ? t("修改") : t("选择助手")}</button></div>
-    {menu.menu && createPortal(<div className="amenu knowledge-popup" ref={menu.box}><AssistantChoices collectionId={collection.id} collections={collections} assistants={assistants} busy={busy} setBusy={setBusy} /></div>, document.body)}
+    <div className="knowledge-status-scope">
+      <span className={`knowledge-badge ${scopeOf(collection)}`}>{scopeBadge(collection)}</span>
+      <span className={unreachable ? "knowledge-card-dead" : undefined}>{scopeDetail(collection, groups, assistants)}</span>
+      {onEdit ? <button onClick={onEdit}>{t("修改")}</button> : null}
+    </div>
     <div>{t("已建索引 {indexed}/{total}", { indexed: collection.indexed ?? 0, total: collection.count - (collection.unsupported ?? 0) })}{(collection.failed ?? 0) > 0 ? <> · {t("{n} 个失败", { n: collection.failed ?? 0 })} · <IndexRetry id={collection.id} busy={busy} setBusy={setBusy} /></> : null}{!embedding ? <> · {t("仅按关键词搜索")} · <button onClick={() => { openSettings(); setSection("knowledge"); }}>{t("前往设置向量模型")}</button></> : null}</div>
   </div>;
 }
@@ -348,6 +372,7 @@ export function Knowledge({ narrow, leaving }: { narrow: boolean; leaving: boole
   const top = s.panelStack.at(-1);
   const preview = top?.kind === "file" ? top : null;
   const [uploading, setUploading] = useState(false);
+  const [editing, setEditing] = useState<KnowledgeCollection | "new" | null>(null);
   const upload = (files: File[]) => {
     if (!files.length || uploading) return;
     setUploading(true);
@@ -364,6 +389,8 @@ export function Knowledge({ narrow, leaving }: { narrow: boolean; leaving: boole
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [s.page, preview]);
+  const board = knowledge.category === COLLECTIONS_VIEW;
+  const selected = knowledge.collections.find((c) => c.id === knowledge.category);
   return (
     <main className={`setpage knowledge${narrow ? " narrow" : ""}${preview && !narrow ? " has-preview" : ""}${preview?.full && !narrow ? " preview-full" : ""}${leaving ? " leaving" : ""}`}>
       {narrow ? (
@@ -372,13 +399,39 @@ export function Knowledge({ narrow, leaving }: { narrow: boolean; leaving: boole
           <span className="t">{t("知识库")}</span>
         </div>
       ) : null}
-      <Categories collections={knowledge.collections} selected={knowledge.category} narrow={narrow} />
+      <Categories
+        collections={knowledge.collections}
+        selected={knowledge.category}
+        narrow={narrow}
+        onCreate={() => setEditing("new")}
+        onEdit={(collection) => setEditing(collection)}
+      />
       <section className="knowledge-main">
-        <Filters knowledge={knowledge} assistants={s.assistants} uploading={uploading} upload={upload} />
-        {knowledge.collections.find((c) => c.id === knowledge.category) ? <CollectionStatus collection={knowledge.collections.find((c) => c.id === knowledge.category)!} collections={knowledge.collections} assistants={s.assistants} embedding={s.settings.settings.knowledge?.embedding.source === "openai"} /> : null}
-        <EntryList knowledge={knowledge} assistants={s.assistants} previewPath={preview?.path} upload={upload} />
+        {board ? (
+          <CollectionBoard
+            knowledge={knowledge}
+            groups={s.groups}
+            assistants={s.assistants}
+            onCreate={() => setEditing("new")}
+            onEdit={(collection) => setEditing(collection)}
+          />
+        ) : (
+          <>
+            <Filters knowledge={knowledge} assistants={s.assistants} uploading={uploading} upload={upload} />
+            {selected ? <CollectionStatus collection={selected} groups={s.groups} assistants={s.assistants} embedding={s.settings.settings.knowledge?.embedding.source === "openai"} onEdit={() => setEditing(selected)} /> : null}
+            <EntryList knowledge={knowledge} assistants={s.assistants} previewPath={preview?.path} upload={upload} />
+          </>
+        )}
       </section>
       {!narrow && preview ? <aside className="knowledge-preview"><FilePreviewOverlay embedded /></aside> : null}
+      {editing ? (
+        <KnowledgeCollectionDialog
+          collection={editing === "new" ? undefined : editing}
+          groups={s.groups}
+          assistants={s.assistants}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
     </main>
   );
 }

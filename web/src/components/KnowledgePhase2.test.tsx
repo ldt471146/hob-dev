@@ -5,10 +5,10 @@ import { ApiError, realApi } from "../api.ts";
 import { createMock } from "../mock.ts";
 import { renderMarkdown } from "../markdown.ts";
 
-vi.mock("../store.ts", () => ({ patchAssistant: vi.fn().mockResolvedValue(null), reindexKnowledge: vi.fn().mockResolvedValue({ ok: true }), loadKnowledge: vi.fn().mockResolvedValue(undefined), setNotice: vi.fn(), getKnowledgeEntry: vi.fn(), openFilePreview: vi.fn(), openSettings: vi.fn(), setSection: vi.fn() }));
-import { getKnowledgeEntry, openFilePreview, patchAssistant, reindexKnowledge, setNotice } from "../store.ts";
+vi.mock("../store.ts", () => ({ patchAssistant: vi.fn().mockResolvedValue(null), patchKnowledgeCollection: vi.fn().mockResolvedValue(null), reindexKnowledge: vi.fn().mockResolvedValue({ ok: true }), loadKnowledge: vi.fn().mockResolvedValue(undefined), setNotice: vi.fn(), getKnowledgeEntry: vi.fn(), openFilePreview: vi.fn(), openSettings: vi.fn(), setSection: vi.fn(), setKnowledgeFilter: vi.fn(), createKnowledgeCollection: vi.fn(), deleteKnowledgeCollection: vi.fn() }));
+import { getKnowledgeEntry, openFilePreview, reindexKnowledge, setNotice } from "../store.ts";
 import { openKnowledgeCitation } from "./Markdown.tsx";
-import { AssistantChoices, CollectionStatus, IndexRetry } from "./Knowledge.tsx";
+import { CollectionStatus, IndexRetry } from "./Knowledge.tsx";
 
 describe("知识库二期", () => {
   it("保存向量设置时提交密钥", async () => {
@@ -18,37 +18,30 @@ describe("知识库二期", () => {
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ revision: 3, embedding: { source: "openai", baseUrl: "https://example.com/v1", model: "vector" }, apiKey: "secret" });
     vi.unstubAllGlobals();
   });
-  it("未绑定显示引导，索引计数来自库", () => {
-    const html = renderToStaticMarkup(<CollectionStatus collection={{ id: "kc-1", name: "资料", createdAt: "", count: 5, indexed: 3, failed: 1 }} collections={[]} assistants={[]} embedding={false} />);
-    expect(html).toContain("尚未有助手使用此知识库");
-    expect(html).toContain("选择助手");
+  it("范围写在状态行里，索引计数来自库", () => {
+    const html = renderToStaticMarkup(<CollectionStatus collection={{ id: "kc-1", name: "资料", createdAt: "", count: 5, indexed: 3, failed: 1, scope: "global" }} groups={[]} assistants={[]} embedding={false} />);
+    expect(html).toContain("所有人可查");
+    expect(html).toContain("所有助手都能查");
     expect(html).toContain("已建索引 3/5");
     expect(html).toContain("1 个失败");
     expect(html).toContain("重试");
     expect(html).toContain("仅按关键词搜索");
   });
+  it("群范围没选群时提示没有助手能查到", () => {
+    const html = renderToStaticMarkup(<CollectionStatus collection={{ id: "kc-1", name: "资料", createdAt: "", count: 0, scope: "group", groups: [] }} groups={[]} assistants={[]} embedding={true} />);
+    expect(html).toContain("仅某些群");
+    expect(html).toContain("还没选群，暂时没有助手能查到");
+    expect(html).toContain("knowledge-card-dead");
+  });
   it("索引计数不包含不支持的文件，零失败不显示失败和重试", () => {
-    const html = renderToStaticMarkup(<CollectionStatus collection={{ id: "kc-1", name: "资料", createdAt: "", count: 4, indexed: 3, failed: 0, unsupported: 1 }} collections={[]} assistants={[]} embedding={true} />);
+    const html = renderToStaticMarkup(<CollectionStatus collection={{ id: "kc-1", name: "资料", createdAt: "", count: 4, indexed: 3, failed: 0, unsupported: 1 }} groups={[]} assistants={[]} embedding={true} />);
     expect(html).toContain("已建索引 3/3");
     expect(html).not.toContain("失败");
     expect(html).not.toContain("重试");
   });
-  it("勾选助手提交完整绑定，重试调用重建接口", async () => {
-    const assistants = (await createMock().bootstrap()).assistants.filter((a) => a.id === "hob");
-    const choices = AssistantChoices({ collectionId: "kc-2", collections: [{ id: "kc-1", name: "甲", count: 0, createdAt: "" }, { id: "kc-2", name: "乙", count: 0, createdAt: "" }], assistants, busy: false, setBusy: vi.fn() });
-    const labels = choices.props.children as ReactElement<{ children: [ReactElement<{ onChange: () => void }>, string] }>[];
-    labels[0]!.props.children[0].props.onChange();
-    expect(patchAssistant).toHaveBeenCalledWith("hob", { knowledge: ["kc-1", "kc-2"] });
+  it("重试调用重建接口", async () => {
     IndexRetry({ id: "kc-2", busy: false, setBusy: vi.fn() }).props.onClick();
     expect(reindexKnowledge).toHaveBeenCalledWith("kc-2");
-  });
-  it("给助手绑定时丢弃已经删除的库", async () => {
-    const hob = (await createMock().bootstrap()).assistants.find((a) => a.id === "hob")!;
-    hob.knowledge = ["kc-deleted"];
-    const choices = AssistantChoices({ collectionId: "kc-2", collections: [{ id: "kc-2", name: "乙", count: 0, createdAt: "" }], assistants: [hob], busy: false, setBusy: vi.fn() });
-    const labels = choices.props.children as ReactElement<{ children: [ReactElement<{ onChange: () => void }>, string] }>[];
-    labels[0]!.props.children[0].props.onChange();
-    expect(patchAssistant).toHaveBeenLastCalledWith("hob", { knowledge: ["kc-2"] });
   });
   it("出处使用内联标签而非新窗口", () => {
     const html = renderMarkdown("[工作记录.md](#k/k-2/0)");
