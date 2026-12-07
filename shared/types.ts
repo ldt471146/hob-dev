@@ -1506,6 +1506,33 @@ export interface PushSubscriptionJson {
   keys: { p256dh: string; auth: string };
 }
 
+/** push.json 里的通知开关（GET /api/push/status 一并回给设置页）。 */
+export interface PushEvents {
+  jobDone: boolean; // 任务成功完成
+  jobFailed: boolean; // 任务失败、受阻或停止
+  jobWaiting: boolean; // 任务在等你回复（助手没能自己答上来时）
+  approval: boolean; // 助手提问、要你确认（提问卡、审批、交互卡片）
+  routine: boolean; // 定时任务到点跑完（默认关，容易吵）
+}
+
+/** GET /api/push/status：开关 + VAPID 公钥 + 已订阅设备（endpoint 只回 host，完整地址不出服务端）。 */
+export interface PushStatusView {
+  enabled: boolean;
+  vapidPublicKey: string;
+  events: PushEvents;
+  subscriptions: PushSubscriptionView[];
+}
+
+/** 一台已订阅的设备：给界面看的字段（没有 endpoint，也没有密钥）。 */
+export interface PushSubscriptionView {
+  id: string;
+  endpointHost: string; // 推送服务的域名，如 fcm.googleapis.com
+  label: string; // 设备名，如 "iPhone"
+  createdAt: Iso;
+  lastUsedAt?: Iso; // 最近一次推送成功的时间
+  ua?: string; // 订阅时浏览器报的 User-Agent（截断到 200 字）
+}
+
 /** 客户端上报的可见状态：target 为正在查看的会话标识（"assistant:<id>"、"assistant:<id>@<tid>" 或 "group:<id>"），未在看具体对话时为 null。 */
 export interface ClientVisibility {
   clientId: string;

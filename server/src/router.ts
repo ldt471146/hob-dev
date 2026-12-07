@@ -258,6 +258,8 @@ interface RouterState {
   /** 本轮是否可跳过“仍有其他在跑任务/转交”抑制（用户主动、失败/受阻任务回流、定时汇报） */
   turnBypassBusy: boolean;
   turnDelegation: boolean;
+  /** 这一轮是哪个任务的结果/提问带来的（推送要链到任务页、按任务事件开关） */
+  turnJob?: { id: string; round: number; routine?: boolean };
   releaseAfterTurn?: boolean;
   /** 还在跑的记忆写入工具：参数只在 tool_execution_start 里有，按 toolCallId 存着给 note 用 */
   currentDelegationId?: string;
@@ -1155,7 +1157,11 @@ export class RouterManager {
     // 一轮结束：有副作用的调用里没办成、后来也没办成的，各留一行提示（原因是工具报错的原文）
     if (event.type === "agent_end") void this.flushTurnFailures(state).catch((error) => console.error("写失败提示失败：", error));
     // 用户中途插话：从这条起是回用户的话（和刷新后推导的分界一致）
-    if (event.type === "message_start" && event.message.role === "user") state.eventTurn = undefined;
+    if (event.type === "message_start" && event.message.role === "user") {
+      state.eventTurn = undefined;
+      // 回了用户的话就不再是任务结果那一轮：推送链回对话，不链任务页
+      state.turnJob = undefined;
+    }
     if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === EVENT_TYPE) {
       if (!state.place.groupId) state.eventTurn = true;
       const details = event.message.details as EventDetails | undefined;
@@ -1164,6 +1170,8 @@ export class RouterManager {
       state.turnDelegation ||= Boolean(delegationId);
       state.turnWorkDone ||= details?.workDone !== false;
       state.turnRoutine = details?.routineTrigger;
+      // 任务带来的事件：这一轮结束的推送链到那个任务页，并按任务事件开关
+      if (details?.job) state.turnJob = { id: details.job.id, round: details.job.round, ...(details.routine ? { routine: true } : {}) };
       if (delegationId && delegationId !== state.currentDelegationId) {
         state.currentDelegationId = delegationId;
         state.delegationReply = [];
@@ -2278,6 +2286,7 @@ export class RouterManager {
             assistantId: state.assistantId,
             place: state.place,
             ...(error ? { error } : { text: outcome.text }),
+            ...(state.turnJob ? { job: state.turnJob } : {}),
           },
         );
       }
@@ -2291,6 +2300,7 @@ export class RouterManager {
     state.turnUserInitiated = false;
     state.turnBypassBusy = false;
     state.turnDelegation = false;
+    state.turnJob = undefined;
     state.turnFailure = undefined;
     state.turnSilent = undefined;
     state.turnReacted = undefined;

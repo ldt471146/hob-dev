@@ -658,8 +658,9 @@ describe("推送触发全路径回归", () => {
       const stuckJob = await hob.runtime.jobs.start("hob", { title: "发布任务", instruction: "执行发布" });
       await waitFor(() => hob.runtime.store.job(stuckJob.id)?.status === "stuck");
       await waitFor(() => hob.faux.state.callCount >= beforeStuck + 3 && push.mock.calls.length === 1);
+      // 任务回流带来的这一轮：通知链到那个任务页（点开直达）
       expect(push.mock.calls[0]).toEqual([
-        expect.objectContaining({ title: "Hob", body: "发布任务受阻：缺少发布凭据，需要你补充。", url: "/?a=hob" }),
+        expect.objectContaining({ title: "Hob", body: "发布任务受阻：缺少发布凭据，需要你补充。", url: `/#/chat/hob/job/${stuckJob.id}` }),
         "assistant:hob",
       ]);
     } finally {

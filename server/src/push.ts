@@ -2,10 +2,19 @@
 import { t } from "../../shared/i18n.ts";
 import { plainText } from "../../shared/plain-text.ts";
 import { conversationTarget } from "../../shared/push-target.ts";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import type { Approval, Place, PushDevice, PushSubscriptionJson, PushView } from "../../shared/types.ts";
+import type {
+  Approval,
+  Place,
+  PushDevice,
+  PushEvents,
+  PushStatusView,
+  PushSubscriptionJson,
+  PushView,
+} from "../../shared/types.ts";
 import { systemDir } from "./config.ts";
 import { placeOf } from "./place.ts";
 import type { Store } from "./store.ts";
@@ -15,10 +24,26 @@ const webpush = requirePush("web-push") as typeof import("web-push");
 
 const FILE = "push.json";
 
+/** 写操作要带的标记头（和分享包、社区、清理同一套写法）。 */
+export const PUSH_WRITE_HEADER = "X-Hob-Push-Request";
+export const PUSH_WRITE_HEADER_VALUE = "1";
+
+/** 通知开关默认值：定时任务容易吵，默认关；其余默认开。 */
+export const DEFAULT_PUSH_EVENTS: PushEvents = {
+  jobDone: true,
+  jobFailed: true,
+  jobWaiting: true,
+  approval: true,
+  routine: false,
+};
+
 /** 一条订阅在磁盘上的样子（密钥只在这里）。 */
 interface DeviceRecord extends PushDevice {
+  id: string;
   p256dh: string;
   auth: string;
+  lastUsedAt?: string;
+  ua?: string;
 }
 
 interface VapidKeys {
@@ -28,7 +53,12 @@ interface VapidKeys {
 
 interface PushFile {
   vapid: VapidKeys;
+  /** 总开关；没订阅时本来就什么都不发 */
+  enabled?: boolean;
+  events?: Partial<PushEvents>;
   devices: DeviceRecord[];
+  /** 去重记录："job:t-xxxx:done:0" → 首次推送时间 */
+  notified?: Record<string, string>;
 }
 
 /** 发给浏览器的那条通知（sw.js 的 push 事件照这个解）。 */
@@ -102,7 +132,7 @@ export function createWebPushSender(fetchImpl?: typeof fetch): PushSender {
 export interface PushResult {
   sent: number;
   removed: number; // 订阅已失效（404/410、密钥对不上）被删掉的条数
-  skipped?: "visible" | "no-devices"; // 没发的原因
+  skipped?: "visible" | "no-devices" | "disabled" | "duplicate"; // 没发的原因
   error?: string; // 发送失败的原因（几台都失败时取第一台）
 }
 
@@ -132,6 +162,35 @@ function isDevice(value: unknown): value is DeviceRecord {
     typeof device.label === "string" &&
     typeof device.createdAt === "string"
   );
+}
+
+/** 设备 id：endpoint 的短哈希。同一台重新订阅 id 不变，老记录读出来补上。 */
+function deviceId(endpoint: string): string {
+  return `d-${createHash("sha256").update(endpoint).digest("base64url").slice(0, 12)}`;
+}
+
+/** 推送服务域名：界面只看到这个，完整 endpoint（含每台设备独有的地址）不出服务端。 */
+function endpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return "";
+  }
+}
+
+/** 兼容旧文件：缺 id / ua 的记录读出来补上 id，其他字段保持原样。 */
+function normalizeDevice(device: DeviceRecord): DeviceRecord {
+  return {
+    ...device,
+    id: typeof device.id === "string" && device.id ? device.id : deviceId(device.endpoint),
+  };
+}
+
+/** 去重记录只留最近 7 天、最多 500 条，不然 push.json 越长越大。 */
+function pruneNotified(notified: Record<string, string>): Record<string, string> {
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const kept = Object.entries(notified).filter(([, at]) => typeof at === "string" && Date.parse(at) >= cutoff);
+  return Object.fromEntries(kept.slice(-500));
 }
 
 function statusOf(error: unknown): number | undefined {
@@ -192,6 +251,8 @@ export class PushService {
   private readonly clientViews = new Map<string, ClientViewState>();
   /** clientId → 还连着几条 SSE（重连时旧的断开不会把新的状态清掉） */
   private readonly clients = new Map<string, number>();
+  /** 会话目标 → 最近一次真发出去的时间（判断「刚刚已经告诉过用户了」） */
+  private readonly lastSent = new Map<string, number>();
 
   constructor(private readonly options: PushServiceOptions) {
     this.sender = options.sender ?? createWebPushSender();
@@ -213,8 +274,14 @@ export class PushService {
       }
     }
     const vapid = isVapid(stored.vapid) ? stored.vapid : webpush.generateVAPIDKeys();
-    const devices = Array.isArray(stored.devices) ? stored.devices.filter(isDevice) : [];
-    this.data = { vapid, devices };
+    const devices = Array.isArray(stored.devices) ? stored.devices.filter(isDevice).map(normalizeDevice) : [];
+    this.data = {
+      vapid,
+      ...(typeof stored.enabled === "boolean" ? { enabled: stored.enabled } : {}),
+      ...(stored.events && typeof stored.events === "object" ? { events: stored.events } : {}),
+      devices,
+      ...(stored.notified && typeof stored.notified === "object" ? { notified: pruneNotified(stored.notified) } : {}),
+    };
     this.write();
     return this.data;
   }
@@ -242,7 +309,84 @@ export class PushService {
     };
   }
 
-  subscribe(subscription: PushSubscriptionJson, label: string): PushDevice {
+  /** 开关：push.json 里没写就按默认值（总开关默认开，定时任务默认关）。 */
+  events(): PushEvents {
+    const stored = this.load().events ?? {};
+    return {
+      jobDone: typeof stored.jobDone === "boolean" ? stored.jobDone : DEFAULT_PUSH_EVENTS.jobDone,
+      jobFailed: typeof stored.jobFailed === "boolean" ? stored.jobFailed : DEFAULT_PUSH_EVENTS.jobFailed,
+      jobWaiting: typeof stored.jobWaiting === "boolean" ? stored.jobWaiting : DEFAULT_PUSH_EVENTS.jobWaiting,
+      approval: typeof stored.approval === "boolean" ? stored.approval : DEFAULT_PUSH_EVENTS.approval,
+      routine: typeof stored.routine === "boolean" ? stored.routine : DEFAULT_PUSH_EVENTS.routine,
+    };
+  }
+
+  enabled(): boolean {
+    return this.load().enabled !== false;
+  }
+
+  /** GET /api/push/status：开关 + VAPID 公钥 + 订阅（endpoint 只回 host）。 */
+  status(): PushStatusView {
+    const file = this.load();
+    return {
+      enabled: file.enabled !== false,
+      vapidPublicKey: file.vapid.publicKey,
+      events: this.events(),
+      subscriptions: file.devices
+        .map((device) => ({
+          id: device.id,
+          endpointHost: endpointHost(device.endpoint),
+          label: device.label,
+          createdAt: device.createdAt,
+          ...(device.lastUsedAt ? { lastUsedAt: device.lastUsedAt } : {}),
+          ...(device.ua ? { ua: device.ua } : {}),
+        }))
+        .reverse(),
+    };
+  }
+
+  /** 改总开关 / 某类事件要不要推（设置页用）。 */
+  configure(patch: { enabled?: boolean; events?: Partial<PushEvents> }): PushStatusView {
+    const file = this.load();
+    if (typeof patch.enabled === "boolean") file.enabled = patch.enabled;
+    if (patch.events && typeof patch.events === "object") {
+      const next: Partial<PushEvents> = { ...(file.events ?? {}) };
+      for (const key of Object.keys(DEFAULT_PUSH_EVENTS) as (keyof PushEvents)[]) {
+        if (typeof patch.events[key] === "boolean") next[key] = patch.events[key];
+      }
+      file.events = next;
+    }
+    this.write();
+    return this.status();
+  }
+
+  /** 这类事件该不该推：总开关关了一律不推。 */
+  allows(event?: keyof PushEvents): boolean {
+    if (!this.enabled()) return false;
+    if (!event) return true;
+    return this.events()[event];
+  }
+
+  /** 去重：同一个键（如 job:t-xxxx:done:0）只推一次，返回 true 表示可以推。 */
+  claim(key: string): boolean {
+    if (!key) return true;
+    const file = this.load();
+    const notified = file.notified ?? {};
+    if (notified[key]) return false;
+    notified[key] = new Date().toISOString();
+    file.notified = pruneNotified(notified);
+    this.write();
+    return true;
+  }
+
+  /** 这个会话最近 withinMs 内是不是刚推过（避免任务提问和助手的卡片连着响两下）。 */
+  recentlySentTo(target: string | undefined, withinMs: number): boolean {
+    if (!target) return false;
+    const at = this.lastSent.get(target);
+    return at !== undefined && Date.now() - at < withinMs;
+  }
+
+  subscribe(subscription: PushSubscriptionJson, label: string, ua?: string): PushDevice {
     const endpoint = typeof subscription?.endpoint === "string" ? subscription.endpoint.trim() : "";
     const p256dh = typeof subscription?.keys?.p256dh === "string" ? subscription.keys.p256dh : "";
     const auth = typeof subscription?.keys?.auth === "string" ? subscription.keys.auth : "";
@@ -252,11 +396,14 @@ export class PushService {
     const existing = file.devices.find((device) => device.endpoint === endpoint);
     const device: DeviceRecord = {
       endpoint,
+      id: existing?.id ?? deviceId(endpoint),
       p256dh,
       auth,
       label: name,
-      // 同一台重新订阅：保留第一次的时间，只更新名称和密钥
+      // 同一台重新订阅：保留第一次的时间和上次推送时间，只更新名称、密钥和 UA
       createdAt: existing?.createdAt ?? new Date().toISOString(),
+      ...(existing?.lastUsedAt ? { lastUsedAt: existing.lastUsedAt } : {}),
+      ...(ua?.trim() || existing?.ua ? { ua: (ua?.trim() || existing?.ua || "").slice(0, 200) } : {}),
     };
     file.devices = [...file.devices.filter((item) => item.endpoint !== endpoint), device];
     this.write();
@@ -270,6 +417,21 @@ export class PushService {
     if (file.devices.length === before) return false;
     this.write();
     return true;
+  }
+
+  /** 按 id 退订（界面拿不到完整 endpoint）。 */
+  unsubscribeById(id: string): boolean {
+    const file = this.load();
+    const before = file.devices.length;
+    file.devices = file.devices.filter((device) => device.id !== id);
+    if (file.devices.length === before) return false;
+    this.write();
+    return true;
+  }
+
+  /** 按 id 找完整 endpoint（只在服务端用，如按 id 发一条测试）。 */
+  endpointOf(id: string): string | undefined {
+    return this.load().devices.find((device) => device.id === id)?.endpoint;
   }
 
   /** 页面客户端上报可见性与当前查看的会话（只存内存）；不传 target 视为旧版客户端（全局可见）。 */
@@ -328,6 +490,7 @@ export class PushService {
     const vapid = { ...file.vapid, subject: this.subject() };
     const gone: string[] = [];
     const failures: string[] = [];
+    const used: string[] = [];
     let sent = 0;
     await Promise.all(
       devices.map(async (device) => {
@@ -338,6 +501,7 @@ export class PushService {
             vapid,
           );
           sent += 1;
+          used.push(device.endpoint);
         } catch (error) {
           // 订阅没了（卸载了 PWA、清过数据）或密钥对不上：删掉，别一直发空；其他失败如实报出去
           const status = statusOf(error);
@@ -351,8 +515,13 @@ export class PushService {
         }
       }),
     );
-    if (gone.length) {
-      file.devices = file.devices.filter((device) => !gone.includes(device.endpoint));
+    if (gone.length || used.length) {
+      if (gone.length) file.devices = file.devices.filter((device) => !gone.includes(device.endpoint));
+      // 推送成功才记「这台还在用」：推不出去的不算
+      if (used.length) {
+        const at = new Date().toISOString();
+        file.devices = file.devices.map((device) => (used.includes(device.endpoint) ? { ...device, lastUsedAt: at } : device));
+      }
       this.write();
     }
     return { sent, removed: gone.length, ...(failures.length ? { error: failures[0] } : {}) };
@@ -360,10 +529,27 @@ export class PushService {
 
   /** 该推的时候推：目标对话正被某个客户端聚焦查看、或一台设备都没订阅就不发。 */
   async send(payload: PushPayload, target?: string): Promise<PushResult> {
+    if (!this.enabled()) return { sent: 0, removed: 0, skipped: "disabled" };
     if (this.hasVisible(target)) return { sent: 0, removed: 0, skipped: "visible" };
     const devices = this.load().devices;
     if (!devices.length) return { sent: 0, removed: 0, skipped: "no-devices" };
-    return this.deliver(devices, payload);
+    const result = await this.deliver(devices, payload);
+    if (result.sent > 0 && target) this.lastSent.set(target, Date.now());
+    return result;
+  }
+
+  /**
+   * 带事件开关与去重的推送：一类事件关了就什么都不发；同一个 key 只发一次。
+   * 不传 event 的是普通对话回复，只看总开关。
+   */
+  async notify(
+    payload: PushPayload,
+    target?: string,
+    options: { event?: keyof PushEvents; key?: string } = {},
+  ): Promise<PushResult> {
+    if (!this.allows(options.event)) return { sent: 0, removed: 0, skipped: "disabled" };
+    if (options.key && !this.claim(options.key)) return { sent: 0, removed: 0, skipped: "duplicate" };
+    return this.send(payload, target);
   }
 
   /** 设置页的「发一条测试」：不看可见性，只发指定设备（不给就发全部）。 */
@@ -375,14 +561,32 @@ export class PushService {
   }
 }
 
-/** 该推送的子集：只用到这一个方法（测试可以直接给假对象）。 */
+/** 该推送的子集：只用到 send；门控/去重的方法可选（测试可以直接给只有 send 的假对象）。 */
 export interface PushSink {
   send(payload: PushPayload, target?: string): Promise<PushResult>;
+  /** 这类事件该不该推（总开关/分类开关）；没实现就是都推 */
+  allows?(event?: keyof PushEvents): boolean;
+  /** 同一个键只推一次；没实现就是不去重 */
+  claim?(key: string): boolean;
+  /** 这个会话刚推过没有 */
+  recentlySentTo?(target: string | undefined, withinMs: number): boolean;
 }
 
 export interface NotifyDeps {
   push: PushSink;
   store: Store;
+}
+
+/** 推送失败不影响调用方，也不变成未处理的 rejection 把进程带走。 */
+function dispatch(
+  push: PushSink,
+  payload: PushPayload,
+  target: string | undefined,
+  options: { event?: keyof PushEvents; key?: string } = {},
+): void {
+  if (push.allows && !push.allows(options.event)) return;
+  if (options.key && push.claim && !push.claim(options.key)) return;
+  void push.send(payload, target).catch(() => undefined);
 }
 
 /** 一轮结束后通知助手：完成通知和失败通知共用这一条入口。 */
@@ -391,13 +595,25 @@ export interface AssistantTurnEnd {
   place?: Place;
   text?: string;
   error?: string;
+  /** 这一轮是哪个任务的结果/提问带来的（有就把通知链到任务页，并按任务事件去重） */
+  job?: { id: string; round: number; routine?: boolean };
 }
 
-/** 点开推送去哪：群里提的问题、群里开的任务去群聊页，助手话题去对应话题页，其余去这个助手的单聊/主对话。 */
-function openUrl(assistantId: string, place?: Place): string {
-  if (place?.groupId) return `/#/group/${encodeURIComponent(place.groupId)}`;
-  if (place?.topicId) return `/#/chat/${encodeURIComponent(assistantId)}/topic/${encodeURIComponent(place.topicId)}`;
-  return `/?a=${encodeURIComponent(assistantId)}`;
+/**
+ * 点开推送去哪：
+ * - 群 / 群里的任务：#/group/<gid> 或 #/group/<gid>/job/<jobId>
+ * - 助手话题：#/chat/<aid>/topic/<tid>[/job/<jobId>]
+ * - 助手单聊 / 主对话：/?a=<aid>，带任务时 #/chat/<aid>/job/<jobId>
+ */
+function openUrl(assistantId: string, place?: Place, jobId?: string): string {
+  const job = jobId ? `/job/${encodeURIComponent(jobId)}` : "";
+  if (place?.groupId) return `/#/group/${encodeURIComponent(place.groupId)}${job}`;
+  if (place?.topicId) {
+    const topic = `/#/chat/${encodeURIComponent(assistantId)}/topic/${encodeURIComponent(place.topicId)}`;
+    return `${topic}${job}`;
+  }
+  // 主对话没有 hash；带任务时直接落到那个任务页（route.ts 支持根级 #/chat/<aid>/job/<id>）
+  return job ? `/#/chat/${encodeURIComponent(assistantId)}${job}` : `/?a=${encodeURIComponent(assistantId)}`;
 }
 
 /** 规范化会话目标标识，与前端上报的 ClientVisibility.target 共用 shared/push-target.ts。 */
@@ -424,9 +640,21 @@ export function pushAssistantTurnEnd(deps: NotifyDeps, turn: AssistantTurnEnd): 
     : turn.text?.trim()
       ? plainText(turn.text).replace(/\s+/g, " ").slice(0, 160)
       : t("已完成");
-  void deps.push
-    .send({ title, body, url: openUrl(turn.assistantId, turn.place) }, pushTarget(turn.assistantId, turn.place))
-    .catch(() => undefined);
+  // 任务带来的这一轮按任务事件开关；普通对话回复只看总开关
+  const event: keyof PushEvents | undefined = turn.job
+    ? turn.job.routine
+      ? "routine"
+      : turn.error
+        ? "jobFailed"
+        : "jobDone"
+    : undefined;
+  const key = turn.job && event ? `job:${turn.job.id}:${event}:${turn.job.round}` : undefined;
+  dispatch(
+    deps.push,
+    { title, body, url: openUrl(turn.assistantId, turn.place, turn.job?.id) },
+    pushTarget(turn.assistantId, turn.place),
+    { ...(event ? { event } : {}), ...(key ? { key } : {}) },
+  );
 }
 
 /** 交互卡片推送参数。 */
@@ -443,12 +671,12 @@ export function pushInteractiveCard(deps: NotifyDeps, card: InteractiveCardPush)
   const title = card.title?.trim()
     ? plainText(card.title)
     : pushConversationTitle(deps.store, card.assistantId, assistant.name, card.place);
-  void deps.push
-    .send(
-      { title, body: t("{assistant} · 等待你的操作", { assistant: assistant.name }), url: openUrl(card.assistantId, card.place) },
-      pushTarget(card.assistantId, card.place),
-    )
-    .catch(() => undefined);
+  dispatch(
+    deps.push,
+    { title, body: t("{assistant} · 等待你的操作", { assistant: assistant.name }), url: openUrl(card.assistantId, card.place) },
+    pushTarget(card.assistantId, card.place),
+    { event: "approval" },
+  );
 }
 
 /** 出审批：这个助手开了「需要我回答或做完时通知我」才推送。 */
@@ -456,12 +684,63 @@ export function pushApproval(deps: NotifyDeps, approval: Approval): void {
   const assistant = deps.store.assistant(approval.assistantId);
   if (!assistant?.notify) return;
   const place = placeOf(approval);
-  // 推送失败不能影响审批本身（也不能变成未处理的 rejection 把进程带走）
   // 推送的标题是卡片标题（一张卡可能问几个问题），正文写谁在等、等什么
-  void deps.push
-    .send(
-      { title: plainText(approval.title), body: t("{assistant} · 等待你的回答", { assistant: assistant.name }), url: openUrl(approval.assistantId, place) },
-      pushTarget(approval.assistantId, place),
-    )
-    .catch(() => undefined);
+  dispatch(
+    deps.push,
+    { title: plainText(approval.title), body: t("{assistant} · 等待你的回答", { assistant: assistant.name }), url: openUrl(approval.assistantId, place) },
+    pushTarget(approval.assistantId, place),
+    { event: "approval" },
+  );
+}
+
+/** 任务在等用户回复：默认等 3 分钟，任务还卡着才推（助手能自己答上来就不吵）。 */
+export const JOB_WAITING_DELAY_MS = 180_000;
+/** 这个会话刚推过（如助手转成了提问卡）就不再补一条任务等待。 */
+const JOB_WAITING_QUIET_MS = 10 * 60_000;
+
+export interface JobWaitingPush {
+  assistantId: string;
+  place?: Place;
+  jobId: string;
+  /** 任务标题 */
+  title: string;
+  /** 卡在哪（提问/要确认的原话） */
+  question?: string;
+  round: number;
+  /** 到点时再查一次：任务还在等才推 */
+  stillWaiting: () => boolean;
+  delayMs?: number;
+}
+
+/**
+ * 任务卡在「等你回复」：worker 的提问默认只交给助手，助手自己答不上来才会转成卡片。
+ * 等了 delayMs 还没动静、这个会话也没刚推过，才补一条带任务深链的通知。
+ */
+export function pushJobWaiting(deps: NotifyDeps, input: JobWaitingPush): void {
+  const assistant = deps.store.assistant(input.assistantId);
+  if (!assistant?.notify) return;
+  if (deps.push.allows && !deps.push.allows("jobWaiting")) return;
+  const target = pushTarget(input.assistantId, input.place);
+  const key = `job:${input.jobId}:waiting:${input.round}`;
+  const timer = setTimeout(() => {
+    try {
+      if (!input.stillWaiting()) return;
+      if (deps.push.recentlySentTo?.(target, JOB_WAITING_QUIET_MS)) return;
+      const question = input.question?.trim() ? plainText(input.question).replace(/\s+/g, " ").slice(0, 120) : "";
+      dispatch(
+        deps.push,
+        {
+          title: input.title,
+          body: question ? t("{assistant} · 等你回复：{question}", { assistant: assistant.name, question }) : t("{assistant} · 等你回复", { assistant: assistant.name }),
+          url: openUrl(input.assistantId, input.place, input.jobId),
+        },
+        target,
+        { event: "jobWaiting", key },
+      );
+    } catch (error) {
+      console.error("任务等待推送失败：", error);
+    }
+  }, input.delayMs ?? JOB_WAITING_DELAY_MS);
+  // 别为了这条通知把进程钉住（退出、重启都不等它）
+  timer.unref?.();
 }

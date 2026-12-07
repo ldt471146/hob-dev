@@ -23,7 +23,6 @@ import type {
   PluginModelOverridePatch,
   ModelThinkingSaved,
   ModelsView,
-  PushSubscriptionJson,
   RoutineCheck,
   CreateAssistantBody,
   Place,
@@ -89,6 +88,7 @@ import { mountHobpackRoutes } from "./router-hobpack.ts";
 import { mountCommunityRoutes } from "./router-community.ts";
 import { mountAssistantContextRoutes } from "./router-context.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
+import { mountPushRoutes } from "./router-push.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
 
 const COOKIE = "hob";
@@ -1234,34 +1234,8 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     return c.json(runtime.settings.memory());
   });
 
-  // 设置 → 通知：推送公开密钥 + 已订阅设备（VAPID 密钥和订阅在 HOB_HOME/push.json）
-  app.get("/api/push", (c) => c.json(runtime.push.view()));
-
-  app.post("/api/push/subscribe", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { subscription?: PushSubscriptionJson; label?: unknown };
-    try {
-      const device = runtime.push.subscribe(body.subscription as PushSubscriptionJson, typeof body.label === "string" ? body.label : "");
-      return c.json({ device, push: runtime.push.view() });
-    } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
-    }
-  });
-
-  app.delete("/api/push/subscribe", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { endpoint?: unknown };
-    if (typeof body.endpoint !== "string" || !body.endpoint) return c.json({ error: "缺 endpoint" }, 400);
-    runtime.push.unsubscribe(body.endpoint);
-    return c.json(runtime.push.view());
-  });
-
-  app.post("/api/push/test", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { endpoint?: unknown };
-    const endpoint = typeof body.endpoint === "string" && body.endpoint ? body.endpoint : undefined;
-    const result = await runtime.push.test(endpoint);
-    if (endpoint && result.skipped === "no-devices") return c.json({ error: "这台设备尚未订阅推送" }, 404);
-    if (!result.sent && result.error) return c.json({ error: `发送失败：${result.error}` }, 502);
-    return c.json(result);
-  });
+  // 设置 → 通知：推送公开密钥 + 已订阅设备（VAPID 密钥和订阅在 HOB_HOME/system/push.json）
+  mountPushRoutes(app, runtime);
 
   // 页面有没有在前台、正在看哪个对话：只存内存，SSE 断掉就当不可见
   app.post("/api/visibility", async (c) => {

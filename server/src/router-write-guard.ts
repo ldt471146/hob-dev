@@ -16,16 +16,22 @@ export interface WriteGuardOptions {
 export function writeGuard(c: Context, options: WriteGuardOptions): Response | null {
   const reject = (message: string): Response => c.json({ error: message, code: options.code }, 403, { "cache-control": "no-store" });
   if (c.req.header(options.header) !== options.value) return reject(options.missingMessage);
+  return sameOriginGuard(c, options.code, options.originMessage);
+}
+
+/** 只要同源校验（给还在用、又不方便立刻加标记头的旧接口用）。 */
+export function sameOriginGuard(c: Context, code: string, message: string): Response | null {
+  const reject = (): Response => c.json({ error: message, code }, 403, { "cache-control": "no-store" });
   const origin = c.req.header("origin");
   if (origin) {
     const forwarded = (c.req.header("x-forwarded-host") ?? "").split(",")[0]?.trim();
     const hosts = [c.req.header("host"), forwarded].filter((value): value is string => Boolean(value));
     let originHost = "";
     try { originHost = new URL(origin).host; } catch { originHost = ""; }
-    if (!originHost || !hosts.includes(originHost)) return reject(options.originMessage);
+    if (!originHost || !hosts.includes(originHost)) return reject();
     return null;
   }
   const site = c.req.header("sec-fetch-site");
-  if (site && site !== "same-origin" && site !== "none") return reject(options.originMessage);
+  if (site && site !== "same-origin" && site !== "none") return reject();
   return null;
 }
