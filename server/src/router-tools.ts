@@ -53,6 +53,8 @@ import { markdownToCard } from "./card-markdown.ts";
 import { existingTopicCwdImmutable, isWorkspaceCwdChanged, normalizeWorkspaceCwdInput, resolveWorkspaceCwd, topicCwdLockedByAssistant } from "./workspace.ts";
 import { deleteTopicRule, setTopicRule } from "./topic-config.ts";
 import { listGroupArtifacts, readGroupArtifact, writeGroupArtifact } from "./group-artifacts.ts";
+import { workingNotesTool } from "./working-notes.ts";
+import type { NotesSource } from "../../shared/persona.ts";
 
 type Tool = ToolDefinition<any, any>;
 
@@ -1926,7 +1928,11 @@ export function buildRouterTools(
     });
   }
 
-  tools.push(updateTodosTool(runtime, { assistantId, ...(place ? { place } : {}) }), findKnowledgeTool(runtime), searchKnowledgeTool(runtime, assistantId), ...searchTools(runtime.home, () => runtime.settings.settings.search, () => runtime.settings.settings.providers));
+  // 工作笔记的来源：对话里改的记成 chat，带上会话位置（群 / 话题），单聊不带 id
+  const notesSource: NotesSource = place?.groupId
+    ? { kind: "chat", id: `group:${place.groupId}` }
+    : place?.topicId ? { kind: "chat", id: `topic:${place.topicId}` } : { kind: "chat" };
+  tools.push(updateTodosTool(runtime, { assistantId, ...(place ? { place } : {}) }), workingNotesTool(runtime, assistantId, notesSource), findKnowledgeTool(runtime), searchKnowledgeTool(runtime, assistantId), ...searchTools(runtime.home, () => runtime.settings.settings.search, () => runtime.settings.settings.providers));
   return tools;
 }
 

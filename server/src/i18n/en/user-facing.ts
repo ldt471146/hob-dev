@@ -1,4 +1,13 @@
 import type { TranslationEntry } from "../../../../shared/i18n-en.ts";
+export const personaEn: Record<string, TranslationEntry> = {
+  "缺少人格写入标记，请求被拒绝。": "Missing persona write marker; request rejected.",
+  "写入来源不对，请求被拒绝。": "Wrong origin for this write; request rejected.",
+  "工作笔记必须是文字。": "Working notes must be text.",
+  "回滚版本无效。": "Invalid version to roll back to.",
+  "没有 {at} 这个版本，可能已经超出最近 30 份。": "There is no version {at}; it may have fallen outside the latest 30.",
+  "助手不存在": "Assistant not found.",
+};
+
 export const jobActionsEn: Record<string, TranslationEntry> = {
   "请先处理前置任务：{ids}": "Resolve these upstream jobs first: {ids}",
   "只有失败、受阻或已停止的任务可以恢复。": "Only failed, stuck, or stopped jobs can be resumed.",
@@ -181,6 +190,7 @@ const contextEn: Record<string, TranslationEntry> = {
 /** English translations for server text shown to users. */
 export const userFacingEn: Record<string, TranslationEntry> = {
   ...jobActionsEn,
+  ...personaEn,
   ...hobpackEn,
   ...communityEn,
   ...contextEn,

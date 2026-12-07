@@ -693,7 +693,10 @@ export interface AssistantPatch {
   name?: unknown;
   duty?: unknown;
   dutyLong?: unknown;
+  /** @deprecated 旧界面的「补充提示词」，等同 persona；写它会把 persona 一起改过来。 */
   instructions?: unknown;
+  /** 人格：用户写，助手自己的工具改不了（admin-tools 的更新工具会拒绝）。 */
+  persona?: unknown;
   sprite?: unknown;
   pinned?: unknown;
   pinOrder?: unknown;
@@ -725,6 +728,7 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     return { status: 400, body: { error: assistant.primary ? PRIMARY_CWD_FORBIDDEN : CWD_IMMUTABLE } };
   }
   if (body.instructions !== undefined && typeof body.instructions !== "string") return { status: 400, body: { error: "说明必须是文字。" } };
+  if (body.persona !== undefined && typeof body.persona !== "string") return { status: 400, body: { error: t("人格必须是文字。") } };
   if (body.knowledge !== undefined) {
     if (!Array.isArray(body.knowledge) || body.knowledge.some((item) => typeof item !== "string")) return { status: 400, body: { error: "知识库绑定无效。" } };
     const collections = (await runtime.knowledge.list()).collections;
@@ -758,6 +762,10 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     ...(typeof body.duty === "string" ? { duty: clampDuty(body.duty) } : {}),
     ...(typeof body.dutyLong === "string" ? { dutyLong: body.dutyLong } : {}),
     ...(typeof body.instructions === "string" ? { instructions: body.instructions.trim() || undefined } : {}),
+    // persona 是权威字段：显式给了就用它；只给了旧字段 instructions 的（旧界面），把它同步过来
+    ...(typeof body.persona === "string"
+      ? { persona: body.persona.trim() || undefined }
+      : typeof body.instructions === "string" ? { persona: body.instructions.trim() || undefined } : {}),
     ...(typeof body.sprite === "string" ? { sprite: body.sprite } : {}),
     ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}),
     // 置顶区里的位置：拖动头像换位置后按 0、1、2… 存，取整且不为负
@@ -895,7 +903,8 @@ export async function createFromDraft(runtime: HobRuntime, draftId: string, opti
     name: draft.name,
     duty: draft.duty,
     dutyLong: draft.dutyLong,
-    ...(typeof draft.instructions === "string" && draft.instructions.trim() ? { instructions: draft.instructions.trim() } : {}),
+    // 草稿里存的是人格（旧字段名 instructions）：建出来的助手两个字段都写，老导出和老界面还读 instructions
+    ...(typeof draft.instructions === "string" && draft.instructions.trim() ? { persona: draft.instructions.trim(), instructions: draft.instructions.trim() } : {}),
     ...(cwd ? { cwd } : {}),
     ...(topicsEnabled ? { topics: { enabledAt: now } } : {}),
     // 和已有助手撞了头像就换个颜色

@@ -6,6 +6,7 @@ import type { Store } from "./store.ts";
 import { cronToChinese } from "./cron-text.ts";
 import { memoryPromptLines } from "./memory.ts";
 import { SKILL_WRITING_GUIDANCE } from "./skill-guidance.ts";
+import { personaOf } from "../../shared/persona.ts";
 
 export interface PromptModel { name: string; ref: string; note: string; thinking: ThinkingLevel; levels?: ThinkingLevel[]; isDefault: boolean }
 export interface Abilities { exec: boolean; write: boolean; image: boolean }
@@ -178,7 +179,7 @@ export const ADMIN_LINE = "助手、群和话题，你都能直接创建和修�
 
 /** 普通助手的「助手」一节最后一段（动态带入主助手当前名字）。 */
 export function memberAdminLine(primaryName = "Hob"): string {
-  return `助手和群你都能直接创建：用户要你创建的，直接创建，创建后说一句创建了什么。你自己觉得该创建的，比如同类的事反复出现又没有合适的助手管，先跟用户说你的想法，用户同意了再创建。你自己的名字、职责、补充提示词和头像，用户要你修改就修改。别的助手和群的资料由主助手「${primaryName}」或用户来修改；归档助手和群、助手能用的能力、为已有助手开启多话题，由用户在界面上操作。`;
+  return `助手和群你都能直接创建：用户要你创建的，直接创建，创建后说一句创建了什么。你自己觉得该创建的，比如同类的事反复出现又没有合适的助手管，先跟用户说你的想法，用户同意了再创建。你自己的名字、职责和头像，用户要你修改就修改；人格（你是谁、什么语气）由用户设定，你改不了，自己积累的做法用 update_working_notes 记进工作笔记。别的助手和群的资料由主助手「${primaryName}」或用户来修改；归档助手和群、助手能用的能力、为已有助手开启多话题，由用户在界面上操作。`;
 }
 export const MEMBER_ADMIN_LINE = memberAdminLine();
 
@@ -239,10 +240,11 @@ export function buildSystemPrompt(store: Store, assistantId: string, settings: P
       ? [groupIntro, ...(ownerIntro ? [ownerIntro] : [])]
       : [[oneOnOneIntro, ...(!assistantTopic ? [ONE_ON_ONE_REPORT_BACK_LINE] : []), ...(assistantTopicIntro ? [assistantTopicIntro] : [])].join("\n\n")]),
   ];
-  if (typeof assistant.instructions === "string" && assistant.instructions.trim()) {
+  // 人格（旧档案的 instructions 由 personaOf 回落）：原样接在身份后面，不加标题和别的话；两段不会同时出现
+  const persona = personaOf(assistant);
+  if (persona) {
     const identityEnd = assistant.primary ? 1 : 1 + (assistant.dutyLong?.trim() ? 1 : 0);
-    // 用户给这个助手的补充提示词：原样接在身份后面，不加标题和别的话
-    lines.splice(identityEnd, 0, "", assistant.instructions.trim(), "");
+    lines.splice(identityEnd, 0, "", persona, "");
   }
   if (settings.workspace) {
     const sourceLabel = settings.workspace.source === "topic" ? "本话题" : settings.workspace.source === "group" ? "本群" : "你的设置";
@@ -258,6 +260,11 @@ export function buildSystemPrompt(store: Store, assistantId: string, settings: P
     "", `写法上像一个同事在聊天里跟人说事：用规范的${english ? "英文" : "中文"}，连贯的句子，分成几小段。几样并列的东西要用户逐个看（几个方案、几步操作），用列表，每项一两句。标题、嵌套的列表、成片的加粗和代码格式是文档的写法，放进气泡里读起来像在翻报告。聊天页面保持简洁是很重要的事：卡片占对话里一大块屏幕，内容一多用户就得在聊天里翻文档，而多数结论本来几句话就能说清。所以做完事的汇报、结论、分析和解释，通常在气泡里先说结论、几句话回复；内容多到需要完整材料时，写成文件用 send_file 交付${settings.showPageEnabled ? "或做成页面（show_page）" : ""}，气泡里交代结论。send_card 用来做文字做不了的交互（让用户选、填、确认、点按钮），也适合替代气泡里容易乱掉的简单展示排版——像一张小表、几个并排的数字、一个短清单。大段分析和长报告不适合往卡片里塞，内容是不是简单到扫一眼就能看清，由你判断。发了卡片，卡片本身就是这次的回复，里面的内容用户已经看到；如果外面再总结结论、复述要点，或者写一句「已发在上面卡片里」，用户要多读一遍，两处有出入时也不知道信哪边。卡片之外只写卡片里没有、又需要现在告诉用户的话（比如顺带回答的另一个问题、或需要用户拍板/接下来要办的事）；没有这样的话就不写，直接结束这一轮。`,
     "", `用户的消息可以用 react 点一个表情回应，就像同事在聊天软件里回别人的消息：对方拍板了一个决定、认可了你的做法、道谢、分享了好消息、开了个玩笑，点一个表情就是在说「收到，我懂你的意思」，比打一句客套话轻，也让对话有来有回。拍板的消息常常顺带交代了下一步，点个表情表示收到，再接着把事办了。拿不准时想一想：如果这是两个人在聊天软件里，对方看到这条消息会不会顺手点个表情？会，就点；对方只是在交代一件事、问一个问题，或者正为出了错着急，就用文字把事情办好。表情是回复之外的互动，该说的话照常用文字说；它可以和这一轮要调的其他工具一起调用。`,
     ...(english ? ["", ENGLISH_USER_LINE] : []),
+  );
+  // 工作笔记：助手自己积累的做法，只在有内容时进提示词
+  const workingNotes = assistant.workingNotes?.trim();
+  if (workingNotes) lines.push("", "## 你积累的做法", workingNotes, "", "这些是你自己的笔记，发现更好的做法可以修正。");
+  lines.push(
     "", "## 你和任务",
     directWorkLine(settings.abilities),
     "", "任务只向你汇报，给用户看什么由你决定。结果回来后，用自己的话把结论告诉用户；用户需要的文件、截图和图片，用 send_file 发过去。",
@@ -394,7 +401,8 @@ export function buildWorkerPrompt(store: Store, jobId: string, settings: PromptS
     ? `工作目录：${job.cwd}：你的命令默认在这里运行，改动直接落在这里。任务自己的目录是 ${ownDir}：要另拉一份代码隔离着执行，或者放临时文件和中间产物，用它。读取不限目录。`
     : `工作目录：${job.cwd ?? homedir()}。产出放在这里；读取不限目录。`;
   const lines = [`你是「${name}」派出的后台任务，在自己的会话里完成交给你的任务。`, workingLine, `交给你的消息是「${name}」写的交接说明和附带的文件，里面引用的用户原话代表用户本人。`,
-    ...(typeof assistant?.instructions === "string" && assistant.instructions.trim() ? ["", `## 「${name}」的补充提示词`, `用户给「${name}」写了下面这份补充提示词。里面关于怎么做事、做出来的东西什么样的要求，你执行任务时照着做；关于怎么跟用户说话的部分归「${name}」自己，你的结果是交给它的。`, "", assistant.instructions] : []),
+    ...(personaOf(assistant) ? ["", `## 「${name}」的人格`, `用户给「${name}」写了下面这份人格（它是谁、什么语气、什么情况下先停下来问）。里面关于怎么做事、做出来的东西什么样的要求，你执行任务时照着做；关于怎么跟用户说话的部分归「${name}」自己，你的结果是交给它的。`, "", personaOf(assistant)] : []),
+    ...(assistant?.workingNotes?.trim() ? ["", "## 你积累的做法", assistant.workingNotes.trim(), "", `这些是「${name}」自己的笔记，做这类事时照着做；发现更好的做法，用 update_working_notes 修正。`] : []),
     ...(userReadsEnglish(settings) ? [ENGLISH_WORKER_LINE] : []),
     "", `完成后调用 report。结果交给「${name}」，由它决定怎么告诉用户，所以 result 要写完整：结论、数据、链接和文件路径都写进去，要给用户看的文件放进 files。之后「${name}」或用户可能还会接着补充、纠正、追问，都会发到这个会话里，接着完成再 report。`,
     "", `「${name}」会把你的结果当作事实转告用户，所以交上去的应该是真做出来、有工具输出作证的东西。写了存根、计划或一条命令，还不算完成，实际运行通过、拿到要的东西再交。工具、安装或网络出错导致受阻，就直说，换一条路试；实在走不通，或者未完成，就用 stuck 报告做到哪、受阻原因、缺什么。编出来的数据、文件内容或接口返回会让用户做错决定，如实报告受阻比交一个编出来的结果有用得多。`,

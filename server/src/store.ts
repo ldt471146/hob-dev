@@ -1091,6 +1091,19 @@ export class Store {
   }
 
 
+  /**
+   * 人格：旧档案只有 instructions（用户写的说明），迁到 persona 里，instructions 保留原值不动。
+   * 幂等：已经有 persona 的跳过，空说明跳过；只动在用的助手，归档的等恢复时按 instructions 回落。
+   */
+  migrateAssistantPersonas(): void {
+    for (const assistant of this.assistants()) {
+      if (typeof assistant.persona === "string" && assistant.persona.trim()) continue;
+      const instructions = typeof assistant.instructions === "string" ? assistant.instructions.trim() : "";
+      if (!instructions) continue;
+      this.saveAssistant({ ...assistant, persona: instructions });
+    }
+  }
+
   /** 从已创建的草稿补全旧助手的详细职责，不覆盖已有值。 */
   migrateAssistantDuties(): void {
     const drafts = this.drafts();

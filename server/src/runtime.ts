@@ -122,6 +122,7 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
   store.validate();
   store.ensurePrimary();
   store.migrateInstructions();
+  store.migrateAssistantPersonas();
   store.migrateTopicOverrides();
   store.migrateAssistantDuties();
   migrateProductOwnerDuty(store);
