@@ -665,5 +665,4 @@ export const conversationEn: Record<string, TranslationEntry> = {
   "确认强制清理": "Confirm force cleanup",
   "正在清理…": "Cleaning up…",
   "清理工作树": "Clean up worktree",
-  "查看变更摘要": "View diff summary",
 };

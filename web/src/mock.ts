@@ -80,6 +80,7 @@ import type { PluginLoginView, PluginUpdate, PluginView } from "../../shared/typ
 import type { AssistantSkill } from "../../shared/skills.ts";
 import { knowledgeStatsView, skillStatsView, type KnowledgeStatsFile, type KnowledgeStatsView, type SkillRef, type SkillStatsFile, type SkillStatsView } from "../../shared/stats.ts";
 import { ApiError, type HobApi } from "./api.ts";
+import type { DiffFile } from "./job-changes.ts";
 import { jobActionsEn } from "../../server/src/i18n/en/user-facing.ts";
 import { addEnglish, currentLocale, t } from "../../shared/i18n.ts";
 import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, assistantSlugBase, manualAssistantSprite } from "../../shared/assistant-create.ts";
@@ -92,7 +93,7 @@ import { DOC_REPORT_CARD, GALLERY, galleryRecords } from "./mock-cards-gallery.t
 
 const mockUpdate: UpdateCheck = { status: "available", latest: "1.21.0" };
 
-export type SceneId = "cards-demo" | "cards-gallery" | "cards-gallery-dark" | "cards-doc" | "cards-doc-dark" | "ask-cards-single" | "ask-cards-multi" | "ask-cards-multi-answered" | "ask-cards-job" | "ask-cards-mobile" | "ask-cards-dark" | "login-cards" | "plugin-demo" | "tool-login-signed-out" | "tool-login-device" | "tool-login-signed-in" | "tool-login-optional" | "provider-demo" | "provider-install-progress" | "provider-install-done" | "provider-errors" | "provider-login-device" | "provider-login-web" | "provider-login-paste" | "provider-login-apikey" | "provider-login-cli" | "provider-update-confirm" | "vault" | "vault-empty" | "g-owns" | "g-owns-dark" | "topic-panel" | "readme-chat" | "readme-cards" | "readme-interactive-cards" | "readme-plugins" | "readme-desktop" | "readme-knowledge" | "readme-profile" | "readme-group-now" | "readme-mobile-list" | "readme-mobile-chat" | "readme-mobile-todos" | "image" | "act-demo" | "act-think" | "act-tool" | "act-dark" | "act-home" | "boot" | "bubbles" | "bubbles-dark" | "code-highlight" | "code-highlight-dark" | "card-130" | "card-130-dark" | "job-after" | "job-after-dark" | "routine-check-dark" | "routine-once" | "routine-once-dark" | "routine-once-list" | "ask-rounds" | "ask-rounds-answered" | "ask-rounds-group" | "ask-rounds-dark" | "ask-rounds-mobile" | "s1" | "home-attention" | "s2" | "s3" | "s4" | "s6" | "mlist" | "mchat" | "d-running" | "d-waiting" | "d-done" | "d-dark" | "d-source" | "d-mobile" | "h-hob" | "h-dark" | "h-source" | "h-settings" | "h-mobile" | "g-chat" | "g-mention" | "g-mobile" | "g-dark" | "g-team" | "todo-chat" | "todo-topic" | "todo-job" | "topics" | "topics-plain" | "read-receipt" | "read-receipt-hub" | "read-receipt-chat" | "workspace-cwd" | "workspace-cwd-dark" | "group-reply-all" | "group-reply-all-dark" | "assistant-topics" | "assistant-topics-dark" | "assistant-topics-main" | "assistant-topics-new" | "assistant-topics-closed" | "assistant-topics-home" | "assistant-topics-rules" | "assistant-topics-models" | "assistant-topics-settings" | "assistant-topics-single-settings" | "assistant-topics-draft";
+export type SceneId = "cards-demo" | "cards-gallery" | "cards-gallery-dark" | "cards-doc" | "cards-doc-dark" | "ask-cards-single" | "ask-cards-multi" | "ask-cards-multi-answered" | "ask-cards-job" | "ask-cards-mobile" | "ask-cards-dark" | "login-cards" | "plugin-demo" | "tool-login-signed-out" | "tool-login-device" | "tool-login-signed-in" | "tool-login-optional" | "provider-demo" | "provider-install-progress" | "provider-install-done" | "provider-errors" | "provider-login-device" | "provider-login-web" | "provider-login-paste" | "provider-login-apikey" | "provider-login-cli" | "provider-update-confirm" | "vault" | "vault-empty" | "g-owns" | "g-owns-dark" | "topic-panel" | "readme-chat" | "readme-cards" | "readme-interactive-cards" | "readme-plugins" | "readme-desktop" | "readme-knowledge" | "readme-profile" | "readme-group-now" | "readme-mobile-list" | "readme-mobile-chat" | "readme-mobile-todos" | "image" | "act-demo" | "act-think" | "act-tool" | "act-dark" | "act-home" | "boot" | "bubbles" | "bubbles-dark" | "code-highlight" | "code-highlight-dark" | "card-130" | "card-130-dark" | "job-after" | "job-after-dark" | "job-diff" | "job-diff-dark" | "routine-check-dark" | "routine-once" | "routine-once-dark" | "routine-once-list" | "ask-rounds" | "ask-rounds-answered" | "ask-rounds-group" | "ask-rounds-dark" | "ask-rounds-mobile" | "s1" | "home-attention" | "s2" | "s3" | "s4" | "s6" | "mlist" | "mchat" | "d-running" | "d-waiting" | "d-done" | "d-dark" | "d-source" | "d-mobile" | "h-hob" | "h-dark" | "h-source" | "h-settings" | "h-mobile" | "g-chat" | "g-mention" | "g-mobile" | "g-dark" | "g-team" | "todo-chat" | "todo-topic" | "todo-job" | "topics" | "topics-plain" | "read-receipt" | "read-receipt-hub" | "read-receipt-chat" | "workspace-cwd" | "workspace-cwd-dark" | "group-reply-all" | "group-reply-all-dark" | "assistant-topics" | "assistant-topics-dark" | "assistant-topics-main" | "assistant-topics-new" | "assistant-topics-closed" | "assistant-topics-home" | "assistant-topics-rules" | "assistant-topics-models" | "assistant-topics-settings" | "assistant-topics-single-settings" | "assistant-topics-draft";
 
 /** 每个截图场景对应的界面状态（选中哪个助手或群、右栏开什么）。 */
 export const SCENE_UI: Record<
@@ -154,6 +155,8 @@ export const SCENE_UI: Record<
   "card-130-dark": { sel: "hob", panel: "now", collapsed: false, dark: true, mobile: "chat" },
   "job-after": { sel: "hob", panel: "now", collapsed: false, dark: false, mobile: "chat" },
   "job-after-dark": { sel: "hob", panel: "now", collapsed: false, dark: true, mobile: "chat" },
+  "job-diff": { sel: "hob", panel: "now", collapsed: false, dark: false, mobile: "chat" },
+  "job-diff-dark": { sel: "hob", panel: "now", collapsed: false, dark: true, mobile: "chat" },
   "routine-check-dark": { sel: "hob", panel: "routine:r-pr-watch", collapsed: false, dark: true, mobile: "chat" },
   "routine-once": { sel: "hob", panel: "routine:r-pay-rent", collapsed: false, dark: false, mobile: "chat" },
   "routine-once-dark": { sel: "hob", panel: "routine:r-watch-files", collapsed: false, dark: true, mobile: "chat" },
@@ -1238,6 +1241,30 @@ cp now.txt "$seen"`,
       { kind: "job", id: "after-card-a", at: minsAgo(5), jobId: first.id },
       { kind: "job", id: "after-card-b", at: minsAgo(4), jobId: second.id },
       { kind: "job", id: "after-card-c", at: minsAgo(3), jobId: third.id },
+    ];
+  }
+
+  if (scene === "job-diff" || scene === "job-diff-dark") {
+    // 任务变更视图：一个改过文件的、一个没改动的、一个还在跑的（演示数据在 mockJobDiff 里）
+    const tree = (path: string, changedFiles: number): Job["worktree"] => ({ repoRoot: "/srv/app", branch: "hob/remember-me", path, base: "6d66091", changedFiles });
+    const done: Job = {
+      id: "t-diff-done", assistantId: "hob",
+      title: L("实现「记住我」", "Build \"Remember me\""),
+      instruction: L("登录页加一个「记住我」，下周发版前要上。", "Add \"Remember me\" to the login page; it ships next week."),
+      status: "done", createdAt: minsAgo(24), startedAt: minsAgo(24), endedAt: minsAgo(4), durationMs: 1_200_000,
+      stats: { reads: 8, commands: 5, edits: 7 },
+      summary: L("登录页加了「记住我」，只记账号不记密码。", "Added \"Remember me\" to the login page: it stores the account, never the password."),
+      worktree: tree("/srv/app-worktrees/t-diff-done", 7),
+      activity: [],
+    };
+    const empty: Job = { ...done, id: "t-diff-empty", title: L("检查登录页文案", "Check the login page copy"), summary: L("文案没有要改的。", "No copy needed changing."), worktree: tree("/srv/app-worktrees/t-diff-empty", 0) };
+    const running: Job = { ...done, id: "t-diff-running", title: L("给登录页补测试", "Add tests for the login page"), status: "running", createdAt: minsAgo(2), startedAt: minsAgo(2), endedAt: undefined, durationMs: undefined, summary: undefined, worktree: tree("/srv/app-worktrees/t-diff-running", 2) };
+    for (const job of [done, empty, running]) jobs[job.id] = job;
+    items.hob = [
+      { kind: "user", id: "diff-user", at: minsAgo(25), text: L("登录页加一个「记住我」，改完把改动给我看看。", "Add \"Remember me\" to the login page and show me what changed.") },
+      { kind: "job", id: "diff-card-done", at: minsAgo(24), jobId: done.id },
+      { kind: "job", id: "diff-card-empty", at: minsAgo(12), jobId: empty.id },
+      { kind: "job", id: "diff-card-running", at: minsAgo(2), jobId: running.id },
     ];
   }
 
@@ -2703,6 +2730,147 @@ export function mockJobActions(jobs: Record<string, Job>, emit: (event: HobEvent
       if (["queued", "running", "waiting"].includes(job.status) || job.sediment?.status === "running") throw new ApiError(400, t("任务仍在使用工作树，请等本轮结束后再清理。"));
       if (!force && job.worktree.changedFiles) throw new ApiError(409, t("工作树有未提交的改动或本地文件（含 Git 忽略的文件）。强制清理会删除这些内容，并保留未合并的分支。"));
       return publish({ ...job, worktree: { ...job.worktree, cleanedUp: true } });
+    },
+  };
+}
+
+/* ---------------- 任务变更（GET /api/jobs/:id/diff） ---------------- */
+
+interface DemoDiff {
+  files: DiffFile[];
+  patches: Record<string, { text: string; truncated?: boolean }>;
+  truncated?: true;
+}
+
+/** 演示用的一份 patch：文件头 + hunk。改名时写 rename from/to。 */
+function demoPatch(path: string, hunks: string, oldPath?: string): string {
+  const head = oldPath
+    ? `diff --git a/${oldPath} b/${path}\nsimilarity index 88%\nrename from ${oldPath}\nrename to ${path}\n--- a/${oldPath}\n+++ b/${path}\n`
+    : `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n`;
+  return `${head}${hunks}`;
+}
+
+let demoDiffCache: Record<string, DemoDiff> | null = null;
+
+/**
+ * 变更视图的演示数据：新增 / 修改 / 删除 / 重命名、二进制、两千多行的长 diff、被服务端截断的各一个。
+ * 只在演示模式用，不参与真实任务。
+ */
+function demoDiffs(): Record<string, DemoDiff> {
+  if (demoDiffCache) return demoDiffCache;
+  const login = demoPatch("web/src/components/Login.tsx", [
+    "@@ -12,6 +12,9 @@ export function Login({ onDone }: { onDone: () => void }) {",
+    "   const [user, setUser] = useState(\"\");",
+    "   const [password, setPassword] = useState(\"\");",
+    "+  const [remember, setRemember] = useState(false);",
+    "   const submit = async () => {",
+    "-    await api.login(user, password);",
+    "+    await api.login(user, password, remember);",
+    "     onDone();",
+    "   };",
+    "+  // 记住我：下次打开直接填上账号",
+    "+  useEffect(() => { setRemember(readRemember()); }, []);",
+    "",
+  ].join("\n"));
+  const remember = demoPatch("web/src/remember.ts", [
+    "@@ -0,0 +1,6 @@",
+    "+// 记住我：勾上以后把账号记在本机，密码永远不记。",
+    "+const KEY = \"hob.login.remember\";",
+    "+",
+    "+export function readRemember(): boolean {",
+    "+  return localStorage.getItem(KEY) === \"1\";",
+    "+}",
+    "",
+  ].join("\n"));
+  const legacy = demoPatch("web/src/legacy-session.ts", [
+    "@@ -1,5 +0,0 @@",
+    "-// 老的会话缓存：改用 session-store 之后不再需要",
+    "-export const LEGACY_KEY = \"hob.session\";",
+    "-",
+    "-export function readLegacySession() {",
+    "-  return localStorage.getItem(LEGACY_KEY);",
+    "",
+  ].join("\n"));
+  const rename = demoPatch("web/src/session-store.ts", [
+    "@@ -3,3 +3,3 @@",
+    "-export function readSession(): string | null {",
+    "+export function readSession(remember = readRemember()): string | null {",
+    "   return remember ? localStorage.getItem(REMEMBER_KEY) : sessionStorage.getItem(SESSION_KEY);",
+    " }",
+    "",
+  ].join("\n"), "web/src/session.ts");
+  const binary = demoPatch("assets/remember-icon.png", "new file mode 100644\nindex 0000000..a261492\nBinary files /dev/null and b/assets/remember-icon.png differ\n");
+  const icons = demoPatch("web/src/generated/icons.ts", `@@ -0,0 +1,2500 @@\n${Array.from({ length: 2500 }, (_, index) => `+export const icon${index} = "icon-${index}";`).join("\n")}\n`);
+  const manifest = demoPatch("package.json", [
+    "@@ -18,3 +18,5 @@",
+    "   \"scripts\": {",
+    "-    \"build\": \"vite build\",",
+    "+    \"build\": \"vite build && tsc -p tsconfig.json --noEmit\",",
+    "+    \"lint\": \"eslint web/src\",",
+    "+    \"test\": \"vitest run\",",
+    "     \"start\": \"tsx server/src/boot.ts\",",
+    "",
+  ].join("\n"));
+  const file = (path: string, status: DiffFile["status"], additions: number, deletions: number, extra: Partial<DiffFile> = {}): DiffFile => ({ path, status, additions, deletions, binary: false, ...extra });
+  demoDiffCache = {
+    "t-diff-done": {
+      files: [
+        file("web/src/components/Login.tsx", "M", 4, 1),
+        file("web/src/remember.ts", "A", 6, 0),
+        file("web/src/legacy-session.ts", "D", 0, 5),
+        file("web/src/session-store.ts", "R", 1, 1, { oldPath: "web/src/session.ts" }),
+        file("assets/remember-icon.png", "A", 0, 0, { binary: true }),
+        file("web/src/generated/icons.ts", "A", 2500, 0),
+        file("package.json", "M", 3, 1),
+      ],
+      patches: {
+        "web/src/components/Login.tsx": { text: login },
+        "web/src/remember.ts": { text: remember },
+        "web/src/legacy-session.ts": { text: legacy },
+        "web/src/session-store.ts": { text: rename },
+        "assets/remember-icon.png": { text: binary },
+        "web/src/generated/icons.ts": { text: icons },
+        // 服务端只给了前一部分（真接口带 X-Hob-Diff-Truncated: 1）
+        "package.json": { text: manifest, truncated: true },
+      },
+    },
+    "t-diff-empty": { files: [], patches: {} },
+  };
+  return demoDiffCache;
+}
+
+/** 演示模式的任务变更：形状和真接口一致，没有工作树的照样 409。 */
+export function mockJobDiff(jobs: Record<string, Job>): Pick<HobApi, "jobDiff" | "jobDiffFile" | "jobDiffPatch"> {
+  function read(id: string): { job: Job; view: DemoDiff } {
+    if (!Object.hasOwn(jobs, id)) throw new ApiError(404, t("任务不存在"), "JOB_NOT_FOUND");
+    const job = jobs[id];
+    if (!job.worktree || job.worktree.cleanedUp) throw new ApiError(409, t("这个任务没有可用的工作树（只读任务，或者工作树已经清理了），看不到改动。"), "JOB_NO_WORKTREE");
+    return { job, view: demoDiffs()[id] ?? { files: [], patches: {} } };
+  }
+  return {
+    jobDiff: async (id) => {
+      const { job, view } = read(id);
+      return {
+        jobId: id,
+        base: (job.worktree?.base ?? "6d66091").slice(0, 7),
+        stat: {
+          files: view.files.length,
+          additions: view.files.reduce((sum, item) => sum + item.additions, 0),
+          deletions: view.files.reduce((sum, item) => sum + item.deletions, 0),
+        },
+        files: view.files,
+        ...(view.truncated ? { truncated: true as const } : {}),
+      };
+    },
+    jobDiffFile: async (id, path) => {
+      const { view } = read(id);
+      const patch = view.patches[path];
+      if (!patch) throw new ApiError(404, t("这个文件没有改动：{path}", { path }), "JOB_DIFF_NO_FILE");
+      return { text: patch.text, truncated: Boolean(patch.truncated) };
+    },
+    jobDiffPatch: async (id) => {
+      const { view } = read(id);
+      return { text: view.files.map((item) => view.patches[item.path]?.text ?? "").join(""), truncated: false };
     },
   };
 }
@@ -5869,6 +6037,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       emit({ type: "job", job: clone(job) });
     },
     ...mockJobActions(db.jobs, emit),
+    ...mockJobDiff(db.jobs),
     upload: async (file) => {
       // 和真服务器一样存成 u-xxxxxx-原名；图片在浏览器里直接用本地地址显示
       await new Promise((resolve) => setTimeout(resolve, 1200)); // 像真的上传一样要等一会儿

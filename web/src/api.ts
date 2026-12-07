@@ -118,6 +118,7 @@ import type {
 
 import type { KnowledgeCollection, KnowledgeCollectionPatch, KnowledgeEntry, KnowledgeGroup, KnowledgeOrigin, KnowledgePage, KnowledgeEntryView } from "../../shared/knowledge.ts";
 import { PERSONA_WRITE_HEADER, PERSONA_WRITE_HEADER_VALUE, type PersonaView } from "../../shared/persona.ts";
+import type { JobDiff, JobDiffText } from "./job-changes.ts";
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
 import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
@@ -140,6 +141,22 @@ export class ApiError extends Error {
   }
 }
 
+/** 非 2xx：把服务端给的 {error, code, issues} 转成 ApiError（req / reqBytes / reqPatch 共用）。 */
+async function failed(res: Response): Promise<ApiError> {
+  let message = `${res.status} ${res.statusText}`;
+  let code: string | undefined;
+  let issues: HobpackIssue[] | undefined;
+  try {
+    const body = (await res.json()) as { error?: string; code?: string; issues?: unknown };
+    if (body?.error) message = body.error;
+    if (typeof body?.code === "string") code = body.code;
+    if (Array.isArray(body.issues)) issues = body.issues as HobpackIssue[];
+  } catch {
+    /* 非 JSON 错误体，保留状态码 */
+  }
+  return new ApiError(res.status, message, code, issues);
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
@@ -147,20 +164,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new ApiError(0, t("无法连接 Hob：{error}", { error: e instanceof Error ? e.message : String(e) }));
   }
-  if (!res.ok) {
-    let message = `${res.status} ${res.statusText}`;
-    let code: string | undefined;
-    let issues: HobpackIssue[] | undefined;
-    try {
-      const body = (await res.json()) as { error?: string; code?: string; issues?: unknown };
-      if (body?.error) message = body.error;
-      if (typeof body?.code === "string") code = body.code;
-      if (Array.isArray(body.issues)) issues = body.issues as HobpackIssue[];
-    } catch {
-      /* 非 JSON 错误体，保留状态码 */
-    }
-    throw new ApiError(res.status, message, code, issues);
-  }
+  if (!res.ok) throw await failed(res);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
@@ -174,19 +178,23 @@ async function reqBytes(path: string): Promise<ArrayBuffer> {
   } catch (e) {
     throw new ApiError(0, t("无法连接 Hob：{error}", { error: e instanceof Error ? e.message : String(e) }));
   }
-  if (!res.ok) {
-    let message = `${res.status} ${res.statusText}`;
-    let code: string | undefined;
-    try {
-      const body = (await res.json()) as { error?: string; code?: string };
-      if (body?.error) message = body.error;
-      if (typeof body?.code === "string") code = body.code;
-    } catch {
-      /* 非 JSON 错误体，保留状态码 */
-    }
-    throw new ApiError(res.status, message, code);
-  }
+  if (!res.ok) throw await failed(res);
   return res.arrayBuffer();
+}
+
+/** 服务端截断了响应（任务改动的 patch 超过上限）：见 server/src/router-job-diff.ts。 */
+const DIFF_TRUNCATED_HEADER = "x-hob-diff-truncated";
+
+/** 要文本的接口（patch）：错误体和 req() 一样解析成 ApiError，同时带回有没有被截断。 */
+async function reqPatch(path: string): Promise<JobDiffText> {
+  let res: Response;
+  try {
+    res = await fetch(path, { credentials: "same-origin" });
+  } catch (e) {
+    throw new ApiError(0, t("无法连接 Hob：{error}", { error: e instanceof Error ? e.message : String(e) }));
+  }
+  if (!res.ok) throw await failed(res);
+  return { text: await res.text(), truncated: res.headers.get(DIFF_TRUNCATED_HEADER) === "1" };
 }
 
 function json(body: unknown, method = "POST", headers?: Record<string, string>): RequestInit {
@@ -469,6 +477,12 @@ export interface HobApi {
   fileUrl(path: string, opts?: { inline?: boolean; truncate?: boolean; thumb?: boolean }): string;
   fileMeta(path: string): Promise<FileMeta>;
   jobFiles(jobId: string, path?: string): Promise<JobFilesView>;
+  /** 任务改动：文件清单 + 汇总（只读，任务结束后才有）。 */
+  jobDiff(jobId: string): Promise<JobDiff>;
+  /** 单个文件的 unified patch；truncated 表示服务端只给了前一部分。 */
+  jobDiffFile(jobId: string, path: string): Promise<JobDiffText>;
+  /** 整份 patch：复制和下载都用它。 */
+  jobDiffPatch(jobId: string): Promise<JobDiffText>;
   push(): Promise<PushView>;
   /** 设置 → 通知：总开关、事件开关、已订阅设备（endpoint 只有 host）。 */
   pushStatus(): Promise<PushStatusView>;
@@ -846,6 +860,9 @@ export const realApi: HobApi = {
     `/api/files?path=${encodeURIComponent(path)}${opts?.inline ? "&inline=1" : ""}${opts?.truncate ? "&truncate=1" : ""}${opts?.thumb ? "&thumb=1" : ""}`,
   fileMeta: (path) => req<FileMeta>(`/api/files/meta?path=${encodeURIComponent(path)}`),
   jobFiles: (jobId, path) => req<JobFilesView>(`/api/jobs/${encodeURIComponent(jobId)}/files${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+  jobDiff: (jobId) => req<JobDiff>(`/api/jobs/${encodeURIComponent(jobId)}/diff`),
+  jobDiffFile: (jobId, path) => reqPatch(`/api/jobs/${encodeURIComponent(jobId)}/diff?path=${encodeURIComponent(path)}`),
+  jobDiffPatch: (jobId) => reqPatch(`/api/jobs/${encodeURIComponent(jobId)}/diff.patch`),
   push: () => req<PushView>("/api/push"),
   pushStatus: () => req<PushStatusView>("/api/push/status"),
   patchPushConfig: (patch) => req<PushStatusView>("/api/push/config", json(patch, "PATCH", PUSH_WRITE_HEADERS)),

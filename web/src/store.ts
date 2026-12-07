@@ -6,6 +6,7 @@ import { clampSideWidth, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from "./sidebar-resize
 import { useRef, useSyncExternalStore } from "react";
 import { currentLocale, localeFromBrowser, setLocale as setSharedLocale, t, type Locale } from "../../shared/i18n.ts";
 import { conversationTarget } from "../../shared/push-target.ts";
+import type { JobDiff, JobDiffText } from "./job-changes.ts";
 import type {
   PluginModelOverridePatch,
   StarredMessage,
@@ -4754,6 +4755,23 @@ export function fetchFileMeta(path: string): Promise<FileMeta> {
 /** 读取工作目录的一层；错误交给目录视图就地显示。 */
 export function loadJobFiles(jobId: string, path?: string): Promise<JobFilesView> {
   return api.jobFiles(jobId, path);
+}
+
+/* ---------------- 任务变更（只读，任务结束后才有） ---------------- */
+
+/** 任务改了哪些文件、一共加删多少行；没有工作树时抛 code=JOB_NO_WORKTREE。 */
+export function loadJobDiff(jobId: string): Promise<JobDiff> {
+  return api.jobDiff(jobId);
+}
+
+/** 单个文件的 unified patch（展开那一行时才拉）。 */
+export function loadJobDiffFile(jobId: string, path: string): Promise<JobDiffText> {
+  return api.jobDiffFile(jobId, path);
+}
+
+/** 整份 patch：复制、下载都用它。 */
+export function loadJobDiffPatch(jobId: string): Promise<JobDiffText> {
+  return api.jobDiffPatch(jobId);
 }
 
 /** 打开文件预览（盖在最上层；点 esc 或背景关闭）。 */

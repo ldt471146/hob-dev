@@ -31,6 +31,7 @@ import {
 } from "../store.ts";
 import { fmtBytes, fmtDuration, fmtElapsed, fmtTokens, fmtWhen } from "../util.ts";
 import { Markdown } from "./Markdown.tsx";
+import { JobChanges } from "./JobChanges.tsx";
 import { PanelHead } from "./PanelHead.tsx";
 import { Brief } from "./Brief.tsx";
 import { Disclosure } from "./Disclosure.tsx";
@@ -106,7 +107,6 @@ function JobDetail({ id, round, jumpApprovalId }: { id: string; round?: number; 
   const [resuming, setResuming] = useState(false);
   const [cleaningWorktree, setCleaningWorktree] = useState(false);
   const [cleanupWarning, setCleanupWarning] = useState<{ id: string; message: string } | null>(null);
-  const [diffOpen, setDiffOpen] = useState(false);
   // 查看桌面看的是这个任务所属助手的那块屏幕，不是默认的主助手
   const desktop = useDesktopScreens();
   // 续做过的任务：看第几轮。没点过就跟着最新一轮；从对话里的卡点进来，就是那张卡那一轮
@@ -267,15 +267,7 @@ function JobDetail({ id, round, jumpApprovalId }: { id: string; round?: number; 
                 </div>
               ) : null}
             </div>
-            {job.worktree.diffStat ? (
-              <Disclosure
-                label={t("查看变更摘要")}
-                open={diffOpen}
-                onToggle={() => setDiffOpen((v) => !v)}
-              >
-                <pre className="mono" style={{ fontSize: 11.5, margin: "6px 0 0", whiteSpace: "pre-wrap", overflowX: "auto" }}>{job.worktree.diffStat}</pre>
-              </Disclosure>
-            ) : null}
+            <JobChanges job={job} />
           </div>
         ) : null}
         {job.after?.length ? <AfterList ids={job.after} /> : null}

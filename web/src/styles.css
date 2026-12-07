@@ -7447,12 +7447,62 @@ button.screen,
 .jd-diff .add .sg {
   color: var(--ok);
 }
+/* 任务详情的「变更」区：汇总行 + 文件列表 + 按行渲染的 unified diff（长 diff 横向滑，不折行）。 */
+.jc { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.jc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.jc-head .sp { flex: 1; }
+.jc-title { font-size: 12.5px; }
+.jc-count { color: var(--text2); }
+.jc-add, .jc-del, .jc-num { font-variant-numeric: tabular-nums; }
+.jc-add, .jc-num.add { color: var(--ok); }
+.jc-del, .jc-num.del { color: var(--danger); }
+.jc-note, .jc-error { font-size: 11.5px; color: var(--text3); margin-top: 6px; line-height: 1.5; }
+.jc-error { color: var(--danger); }
+.jc-files { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.jc-file { border-bottom: 1px solid var(--line); }
+.jc-file:last-child { border-bottom: 0; }
+.jc-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; font-size: 12.5px; text-align: left; }
+@media (hover: hover) {
+  button.jc-row:hover { background: var(--hover); }
+}
+.jc-badge { flex: none; width: 18px; height: 18px; border-radius: 5px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; font-family: "JetBrains Mono", monospace; }
+.jc-badge.s-A { color: var(--ok); background: rgba(34, 160, 101, 0.14); }
+.jc-badge.s-M { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.jc-badge.s-D { color: var(--danger); background: rgba(229, 72, 77, 0.12); }
+.jc-badge.s-R { color: var(--text2); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.jc-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+.jc-num { flex: none; font-size: 11.5px; }
+.jc-arrow { flex: none; color: var(--text3); transition: transform var(--t-fast) var(--ease-soft); }
+.jc-file.open .jc-arrow { transform: rotate(180deg); }
+.jc-bin { padding: 0 10px 8px 36px; font-size: 11.5px; color: var(--text3); }
+.jc-patch { border-top: 1px solid var(--line); background: var(--field); overflow-x: auto; }
+.jc-lines { width: max-content; min-width: 100%; padding: 4px 0; }
+.jc-line { display: flex; min-width: 100%; font-family: "JetBrains Mono", monospace; font-size: 11.5px; line-height: 1.55; }
+.jc-no { flex: none; width: 34px; padding-right: 6px; text-align: right; color: var(--text3); opacity: 0.7; user-select: none; }
+.jc-code { white-space: pre; padding-right: 10px; }
+.jc-sign { display: inline-block; width: 12px; color: var(--text3); }
+.jc-line.ctx { color: var(--text2); }
+.jc-line.add { background: rgba(34, 160, 101, 0.14); }
+.jc-line.add .jc-sign { color: var(--ok); }
+.jc-line.del { background: rgba(229, 72, 77, 0.12); }
+.jc-line.del .jc-sign { color: #c33236; }
+.jc-line.hunk { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text2); }
+.jc-hunk { padding: 0 10px; white-space: pre; }
+.jc-more { display: block; width: 100%; padding: 6px 10px; font-size: 11.5px; color: var(--text2); text-align: left; }
+@media (hover: hover) {
+  .jc-more:hover { color: var(--text); }
+}
+@media (max-width: 767px) {
+  .jc-head { gap: 6px; }
+  .jc-row { gap: 6px; padding: 8px; }
+  .jc-no { width: 26px; }
+  .jc-bin { padding-left: 32px; }
+}
 .jd-more {
   font-size: 12.5px;
   color: var(--text2);
   padding: 3px 0 0;
-}
-@media (hover: hover) {
+}@media (hover: hover) {
   .jd-more:hover {
     color: var(--text);
   }
