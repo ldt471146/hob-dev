@@ -13421,3 +13421,52 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   font-size: 12px;
   color: var(--danger);
 }
+/* 节标题右边的「＋分类」：和折叠按钮分开的小按钮，紧挨着原来的排序条（编辑 / 最近活跃） */
+.gt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  /* 折叠按钮的负外边距会把它的可点区域往右多伸 6px：留出 12px，按不误触 */
+  margin-left: 12px;
+}
+.gt-newcat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  margin: -4px 0;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .gt-newcat:hover {
+    background: var(--sel);
+    color: var(--text);
+  }
+}
+/* 标题长的时候先截断标题（省略号），右边的按钮不被挤掉 */
+.gt-fold {
+  min-width: 0;
+}
+.gt-fold > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gt-fold .gt-count,
+.gt-fold .gt-arrow {
+  flex: none;
+}
+@media (max-width: 767px) {
+  /* 手机上标题行窄：「＋分类」只留图标（aria-label 仍然说清建的是哪种），点按区撑到 30px */
+  .gt-newcat-text {
+    display: none;
+  }
+  .mlist .gt-newcat {
+    min-width: 30px;
+    min-height: 30px;
+    justify-content: center;
+  }
+}

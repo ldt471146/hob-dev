@@ -6,6 +6,7 @@ export const categoriesEn = {
   "分类名称最多 {n} 个字": "Category names can be at most {n} characters",
   "分类名称不能包含换行或控制字符": "Category names can't contain line breaks or control characters",
   "新建分类": "New category",
+  "新建{kind}": "New {kind}",
   "新建分类…": "New category…",
   "＋新建分类…": "+ New category…",
   "例如「开发」「生活」": "For example, “Work” or “Life”",

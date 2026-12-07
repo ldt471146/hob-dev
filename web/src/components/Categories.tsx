@@ -10,8 +10,8 @@ import { DialogShell } from "./DialogShell.tsx";
 import { Select } from "./Select.tsx";
 import { useContextBox } from "./hold-menu.ts";
 
-/** 分类的界面叫法：建的是助手分类还是群分类。 */
-function kindLabel(kind: CategoryKind): string {
+/** 分类的界面叫法：建的是助手分类还是群分类。节标题上那个「＋分类」按钮的说明也用它。 */
+export function categoryKindLabel(kind: CategoryKind): string {
   return kind === "assistant" ? t("助手分类") : t("群分类");
 }
 
@@ -85,7 +85,7 @@ export function NewCategoryDialog({ kind, onClose, onCreated }: { kind: Category
           }}
         />
       </label>
-      <div className="gcreate-note">{t("这是{kind}。分类只影响首页怎么分组显示，不影响助手和群本身。", { kind: kindLabel(kind) })}</div>
+      <div className="gcreate-note">{t("这是{kind}。分类只影响首页怎么分组显示，不影响助手和群本身。", { kind: categoryKindLabel(kind) })}</div>
       {dialogHint ? <div className="gcreate-error" role="alert">{dialogHint}</div> : null}
     </DialogShell>
   );
