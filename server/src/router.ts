@@ -2963,7 +2963,8 @@ export class RouterManager {
   summary(assistant: Assistant): AssistantSummary {
     const last = this.last(assistant.id);
     return {
-      ...assistant,
+      // 指向不存在的分类按未分类返回（档案里的字段不动）
+      ...this.runtime.categories.normalize(assistant, "assistant"),
       ...(last ? { last } : {}),
       unread: this.unread(assistant.id),
       ...(this.store.state(assistant.id).readAt ? { readAt: this.store.state(assistant.id).readAt } : {}),

@@ -89,6 +89,8 @@ import { mountHobpackRoutes } from "./router-hobpack.ts";
 import { mountCommunityRoutes } from "./router-community.ts";
 import { mountAssistantContextRoutes } from "./router-context.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
+import { mountCategoryRoutes } from "./router-categories.ts";
+import { CategoryError } from "./categories.ts";
 import { mountStatsRoutes } from "./router-stats.ts";
 import { mountJobDiffRoutes } from "./router-job-diff.ts";
 import { mountJobRevertRoutes } from "./router-job-revert.ts";
@@ -1449,6 +1451,8 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 数据目录清理：看策略 / 改策略 / dry-run 或真删（见 router-cleanup.ts）
   mountCleanupRoutes(app, runtime);
+  // 助手与群的分类（文件夹）：列表 / 新建 / 改名挪位 / 删除（见 router-categories.ts）
+  mountCategoryRoutes(app, runtime);
 
   // 使用统计：知识库命中 / 读取、技能加载，以及清零重新统计（见 router-stats.ts）
   mountStatsRoutes(app, runtime);
@@ -1813,7 +1817,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
       work: groupDefaultModelPick(parent, overrides, runtime.models, settings, "work"),
     };
     return c.json({
-      group: selected,
+      group: runtime.categories.normalize(selected, "group"),
       rules: store.groupRules(selected.id),
       hiddenRules,
       replyMode,
@@ -1893,11 +1897,12 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
       if (body.models !== undefined) {
         const { models, ...rest } = body;
         await runtime.groups.updateModels(id, models);
-        if (Object.keys(rest).length) return c.json(runtime.groups.update(id, rest));
-        return c.json(store.group(id));
+        if (Object.keys(rest).length) return c.json(runtime.categories.normalize(runtime.groups.update(id, rest), "group"));
+        return c.json(runtime.categories.normalize(store.group(id)!, "group"));
       }
-      return c.json(runtime.groups.update(id, body));
+      return c.json(runtime.categories.normalize(runtime.groups.update(id, body), "group"));
     } catch (error) {
+      if (error instanceof CategoryError) return c.json({ error: error.message, code: error.code }, error.status as 400);
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
   });

@@ -12,6 +12,7 @@ import { DesktopControl } from "./desktop-control.ts";
 import { DesktopEvents } from "./desktop-events.ts";
 import { DelegationManager } from "./delegations.ts";
 import type { GroupManager } from "./groups.ts";
+import type { CategoryManagerImpl as CategoryManager } from "./categories.ts";
 import type { AssistantTopicManager } from "./assistant-topics.ts";
 import type { HobConfig } from "./config.ts";
 import { memoryDir } from "./config.ts";
@@ -29,6 +30,7 @@ import type { UsageService } from "./usage.ts";
 import { Bus as BusImpl } from "./bus.ts";
 import { seedDevTeam, seedHacker, migrateProductOwnerDuty } from "./dev-team.ts";
 import { GroupManager as GroupManagerImpl } from "./groups.ts";
+import { CategoryManagerImpl } from "./categories.ts";
 import { AssistantTopicManager as AssistantTopicManagerImpl } from "./assistant-topics.ts";
 import { JobManager as JobManagerImpl } from "./jobs.ts";
 import { PushService as PushServiceImpl } from "./push.ts";
@@ -58,6 +60,8 @@ export interface HobRuntime {
   config: HobConfig;
   store: Store;
   bus: Bus;
+  /** 助手与群的分类（文件夹）：HOB_HOME/system/categories.json，见 categories.ts */
+  categories: CategoryManager;
   knowledge: KnowledgeStore;
   /** 使用统计：知识库条目命中 / 读取、技能加载（HOB_HOME/system/*-stats.json） */
   stats: StatsStore;
@@ -176,6 +180,7 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
     config: options.config,
     store,
     bus,
+    categories: new CategoryManagerImpl({ home: options.home, store, bus }),
     knowledge: new KnowledgeStore(options.home, bus, store, undefined, () => settings.settings.knowledge?.embedding ?? { source: "off" }, stats),
     stats,
     pi: options.pi,

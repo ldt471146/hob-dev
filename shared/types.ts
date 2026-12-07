@@ -592,6 +592,8 @@ export interface Assistant {
   notify: boolean; // 需要回答或做完时通知我
   /** 首页助手/群列表的固定顺序：小的在前；没排过的排在后面。 */
   listOrder?: number;
+  /** 首页分类（文件夹）的 id；没有或指向不存在的分类 = 未分类（见 shared/categories.ts）。 */
+  category?: string;
   /** 这个助手用哪些模型；缺省全部跟随设置 → 模型 */
   models?: {
     conversation?: ModelPick; // 不填 = 跟随全局的对话模型
@@ -624,6 +626,8 @@ export interface CreateAssistantBody {
   cwd?: string;
   topics?: boolean;
   abilities?: Partial<NonNullable<Assistant["abilities"]>>;
+  /** 建好就放进这个分类（分类 id）；不填或 null = 未分类 */
+  category?: string | null;
 }
 
 /** POST /api/assistants/:id/avatar 的响应：保存并启用图片一次完成。 */
@@ -699,6 +703,8 @@ export interface Group {
   overrides?: TopicOverrides; // 只有群话题有：话题自己改过的配置
   /** 首页助手/群列表的固定顺序：小的在前；没排过的按最近活跃排。 */
   listOrder?: number;
+  /** 首页分类（文件夹）的 id；只有群有，话题不分类。没有或指向不存在的分类 = 未分类。 */
+  category?: string;
   /** 可选工作目录（创建时绑定，不可修改；群绑定时其下所有话题沿用） */
   cwd?: string;
   createdAt: Iso;
@@ -1659,6 +1665,7 @@ export type HobEvent =
   | { type: "routine"; routine: Routine }
   | { type: "routine_removed"; id: string }
   | { type: "profile"; assistantId: string } // rules/memories/worklog 变了，前端重拉 profile
+  | { type: "categories" } // 分类有增删改（含删除后成员回到未分类），前端重拉 /api/categories 和助手/群列表
   | { type: "knowledge" } // 知识库有变化，打开着的知识库页面重拉
   | { type: "skills"; assistantId: string } // 这个助手的技能有变化，打开着的技能列表重拉
   | { type: "update"; update: UpdateCheck } // 版本检查结果变化

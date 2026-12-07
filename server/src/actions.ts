@@ -4,6 +4,7 @@ import { distinctPetSprite, parsePetDirect } from "../../shared/pet.ts";
 import { allowAlwaysRuleText, askFirstRuleText, matchesRememberRule } from "../../shared/rules.ts";
 import type { AnswerApprovalBody, Approval, ApprovalAnswer, ApprovalQuestion, Assistant, CardActionRequest, CardActionResult, CardElement, CardRecord, CreateAssistantBody, Draft, LoginEntryApproval } from "../../shared/types.ts";
 import { newId, slugify } from "./ids.ts";
+import { CategoryError } from "./categories.ts";
 import { placeOf } from "./place.ts";
 import { checkAssistantModels } from "./models.ts";
 import type { HobRuntime } from "./runtime.ts";
@@ -709,6 +710,8 @@ export interface AssistantPatch {
   /** 知识库默认全开：这里列出排除的库 id（旧的 knowledge 字段只读，不再接受写入） */
   knowledgeExclude?: unknown;
   cwd?: unknown;
+  /** 分类（文件夹）id；null 表示移出分类。指向不存在的分类返回 404。 */
+  category?: unknown;
   /** 只读：图片头像只能走 /api/assistants/:id/avatar，通用 PATCH 收到就报错 */
   avatarImage?: unknown;
   avatarRevision?: unknown;
@@ -736,6 +739,14 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     if (body.knowledgeExclude.some((item) => !collections.some((collection) => collection.id === item))) return { status: 400, body: { error: "知识库不存在。" } };
   }
   if (body.persona !== undefined && typeof body.persona !== "string") return { status: 400, body: { error: t("人格必须是文字。") } };
+  // 分类只能指向现在存在的助手分类；null 表示移出分类，undefined 表示不改
+  let category: string | null | undefined;
+  try {
+    category = runtime.categories.memberCategory("assistant", body.category);
+  } catch (error) {
+    if (error instanceof CategoryError) return { status: error.status, body: { error: error.message, code: error.code } };
+    throw error;
+  }
   if (typeof body.sprite === "string" && body.sprite !== assistant.sprite && !parsePetDirect(body.sprite)) {
     return { status: 400, body: { error: "头像无效。" } };
   }
@@ -775,6 +786,8 @@ export async function updateAssistant(runtime: HobRuntime, id: string, body: Ass
     ...(typeof body.pinOrder === "number" && Number.isFinite(body.pinOrder) ? { pinOrder: Math.max(0, Math.round(body.pinOrder)) } : {}),
     // 首页列表里的固定顺序：拖动助手行后按 0、1、2… 存，取整且不为负
     ...(typeof body.listOrder === "number" && Number.isFinite(body.listOrder) ? { listOrder: Math.max(0, Math.round(body.listOrder)) } : {}),
+    // 移出分类写回 undefined：JSON.stringify 会把这个键整个省掉
+    ...(category !== undefined ? { category: category ?? undefined } : {}),
     ...(typeof body.hidden === "boolean" ? { hidden: body.hidden } : {}),
     ...(typeof body.notify === "boolean" ? { notify: body.notify } : {}),
     ...(models ? { models } : {}),
@@ -828,6 +841,13 @@ export async function createAssistant(runtime: HobRuntime, body: CreateAssistant
   }
   const nameError = assistantNameError(body.name);
   if (nameError) return { status: 400, body: { error: nameError } };
+  let category: string | null | undefined;
+  try {
+    category = runtime.categories.memberCategory("assistant", body.category);
+  } catch (error) {
+    if (error instanceof CategoryError) return { status: error.status, body: { error: error.message, code: error.code } };
+    throw error;
+  }
   const name = body.name.trim();
   const id = slugify(name);
   const existing = store.assistants();
@@ -846,6 +866,7 @@ export async function createAssistant(runtime: HobRuntime, body: CreateAssistant
       duty: details.duty || t("专属助手"),
       sprite: manualAssistantSprite(body.sprite, existing.map(({ sprite }) => sprite)),
       ...(cwd ? { cwd: validateWorkspaceCwd(cwd, runtime.home) } : {}),
+      ...(category ? { category } : {}),
       ...(body.topics ? { topics: { enabledAt: now } } : {}),
       primary: false,
       pinned: false,

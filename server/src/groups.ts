@@ -14,6 +14,8 @@ import type {
   SendMessageBody,
 } from "../../shared/types.ts";
 import { newId } from "./ids.ts";
+import { CATEGORY_ERROR_CODES } from "../../shared/categories.ts";
+import { CategoryError } from "./categories.ts";
 import { filterSafeFiles } from "./files.ts";
 import { reactionsList } from "./store.ts";
 import { patchOverrides } from "./topic-config.ts";
@@ -152,6 +154,8 @@ export interface CreateGroupInput {
   parentId?: unknown;
   cwd?: unknown;
   replyMode?: unknown;
+  /** 建好就放进这个群分类（分类 id）；不填或 null = 未分类 */
+  category?: unknown;
 }
 
 export interface UpdateGroupInput {
@@ -163,6 +167,8 @@ export interface UpdateGroupInput {
   cwd?: unknown;
   replyMode?: unknown;
   pinned?: unknown;
+  /** 群分类（文件夹）id；null 表示移出分类。话题不分类，传了报错。 */
+  category?: unknown;
 }
 
 export class GroupManager {
@@ -216,7 +222,8 @@ export class GroupManager {
       if (item.kind === "assistant" || item.kind === "user" || item.kind === "note") last = { at: item.at, speaker: item.speaker, text: item.text };
     }
     return {
-      ...group,
+      // 指向不存在的分类按未分类返回（档案里的字段不动）
+      ...this.runtime.categories.normalize(group, "group"),
       ...(last ? { last } : {}),
       unread: this.unread(group.id, items),
       busy: this.busyOf(group.id),
@@ -311,6 +318,7 @@ export class GroupManager {
     // 话题是挂在群下面的群，但得先有群：建群的接口不建话题
     if (input.parentId !== undefined) throw new Error("创建群不接受 parentId：话题在群里创建（POST /api/groups/:gid/topics）。");
     const members = this.membersOf(input.members, "群里至少要有一个助手");
+    const category = this.runtime.categories.memberCategory("group", input.category);
     const normalizedCwd = normalizeWorkspaceCwdInput(input.cwd);
     const cwd = normalizedCwd ? validateWorkspaceCwd(normalizedCwd, this.runtime.home) : undefined;
     const replyMode = this.replyModeOf(input.replyMode);
@@ -322,6 +330,7 @@ export class GroupManager {
       members,
       ...(replyMode ? { replyMode } : {}),
       ...(cwd ? { cwd } : {}),
+      ...(category ? { category } : {}),
       createdAt: new Date().toISOString(),
     };
     this.store.saveGroup(group);
@@ -557,10 +566,13 @@ export class GroupManager {
     const ownerId = patch.ownerId === undefined ? group.ownerId : this.ownerOf(patch.ownerId, members);
     if (!members.includes(ownerId)) throw new Error("群主必须是成员之一");
     const replyMode = this.replyModeOf(patch.replyMode);
+    const category = this.runtime.categories.memberCategory("group", patch.category);
     const next: Group = {
       ...group,
       members,
       ownerId,
+      // 移出分类写回 undefined：JSON.stringify 会把这个键整个省掉
+      ...(category !== undefined ? { category: category ?? undefined } : {}),
       ...(patch.name !== undefined ? { name: this.text(patch.name, "群名", 40) } : {}),
       ...(patch.purpose !== undefined ? { purpose: this.text(patch.purpose, "职责", 200) } : {}),
       ...(replyMode !== undefined ? { replyMode } : {}),
@@ -686,6 +698,7 @@ export class GroupManager {
     if (patch.members !== undefined || patch.ownerId !== undefined || patch.purpose !== undefined) {
       throw new Error("话题的成员、群主与职责随所属的群，请在群设置中修改。");
     }
+    if (patch.category !== undefined) throw new CategoryError(400, CATEGORY_ERROR_CODES.badRequest, t("话题不分类，请给所属的群设置分类。"));
     if (patch.pinned !== undefined && typeof patch.pinned !== "boolean") {
       throw new Error("置顶状态无效");
     }
