@@ -22,7 +22,6 @@ import { AssistantSidebar, GroupSidebar, MobileAssistantTopics, MobileTopics } f
 import { Home } from "./components/Home.tsx";
 import { assistantSidebarFor, groupSidebarFor } from "./topics.ts";
 import { useLeave } from "./motion.ts";
-import { applyUpdate } from "./pwa.ts";
 import { gonePages, layerList, pageKey, panelAssistant, panelDesk, type GonePage } from "./panel-stack.ts";
 import { backPanel, answer, clearNotice, closeLoginDesktop, closePanelPages, collapsePanel, getState, goHome, leaveChat, leaveTopicList, loadDesktopWidth, loadPanelWidth, loadSideWidth, openAssistant, openAssistantMain, openDesktopTarget, openGroup, openSettings, reconnectOnResume, saveDesktopWidth, savePanelWidth, saveSideWidth, setAssistantCreateOpen, setSection, shallow, start, tick, togglePanel, toggleSideCollapsed, useAppSelect, type PanelPage, type State } from "./store.ts";
 import { conversations, pinList } from "./home.ts";
@@ -162,7 +161,7 @@ const pickShell = (s: State) => ({
   assistants: s.assistants, assistantTopics: s.assistantTopics, groups: s.groups,
   groupPrefs: s.groupPrefs, approvals: s.approvals, jobs: s.jobs, sharedInbox: s.sharedInbox,
   assistantCreateOpen: s.assistantCreateOpen, locale: s.locale, theme: s.theme,
-  error: s.error, notice: s.notice, offline: s.offline, updateReady: s.updateReady,
+  error: s.error, notice: s.notice, offline: s.offline,
 });
 
 export function App() {
@@ -454,10 +453,6 @@ export function App() {
 
   const toast = s.notice ? (
     <div className="toast">{s.notice}</div>
-  ) : s.updateReady ? (
-    <button className="upd" onClick={() => void applyUpdate()}>
-      {t("有新版本，点击更新")}
-    </button>
   ) : null;
 
   const offline = s.offline ? (

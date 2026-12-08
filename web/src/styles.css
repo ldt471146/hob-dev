@@ -5124,23 +5124,6 @@ html:lang(en) .screen .v {
   .push-prompt-actions { width: 100%; }
   .push-prompt-actions .hob-btn { flex: 1; }
 }
-/* 新版本提示：放顶部，避开输入框，好点 */
-.upd {
-  position: fixed;
-  top: calc(58px + env(safe-area-inset-top, 0px));
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--user);
-  color: var(--utext);
-  font-size: 13px;
-  line-height: 1.5;
-  border-radius: 999px;
-  padding: 8px 16px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
-  z-index: 60;
-  white-space: nowrap;
-}
-
 /* 拖文件进窗口：整页压一层提示，松手就把文件加进输入框。
    只做提示、不挡事件（pointer-events: none）：拖动事件照样落在下面的元素上，由 window 上的监听接住。 */
 .dropmask {
@@ -5684,7 +5667,6 @@ button:not(:disabled):active {
 :is(.home-row, .navrow, .setitem, .sidebar-info > button, .sidebar-row, .gm-row, .gm-open, .rt, .run, .opt, .disclosure-row, .todobar, .history-row, .amenu button, .tzlist button, .plus-menu button, .mention-pop .mp-row, .hc-option-row, .jd-think > button, .plugin-list-row, .plugin-model, .gt-fold):not(:disabled):active {
   transform: scale(0.988);
 }
-.upd:not(:disabled):active { transform: translateX(-50%) scale(0.97); }
 
 /* 手机：列表 → 对话推入、返回滑出，列表轻微左移变暗；全屏页从下方上滑 */
 /* 两页提前各占一层，切换开始时不再临时建层（iOS 上会闪）；整页加 filter 也会闪，不用 */
@@ -8142,7 +8124,6 @@ button.screen,
   }
   .av-mark, .sidebar-identity em, .now-log { transition: none !important; }
   button:not(:disabled):active, .b.jobcard:active { transform: none; }
-  .upd:not(:disabled):active { transform: translateX(-50%); }
   .mpane.chat:not(.out), .setpage:not(.leaving), .mfull:not(.leaving),
   .jd-overlay:not(.leaving) .jd, .jd-embedded, .fp-embedded, .fpwrap:not(.leaving) .fp, .tools.menu,
   .amenu, .tzlist, .toast, .rsheet, .hov.enter, .hov.enter-right, .b.enter, .att.enter, .imgcard.enter {

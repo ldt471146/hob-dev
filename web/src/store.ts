@@ -257,7 +257,6 @@ export interface State {
   communityShare: { kind: "assistant" | "group"; id: string } | "pick" | null;
   tick: number; // 定时刷新“进行中 · N 分钟”
   update: UpdateCheck | null; // 服务端 npm 版本检查结果
-  updateReady: boolean; // 新版本装好了，等用户点「刷新」
   updateMuted: boolean; // 关闭新版本红点与横幅提示
   loggingIn: boolean;
   desktopLogin: { approvalId: string; assistantId: string } | null;
@@ -606,7 +605,6 @@ function initial(ui?: MockSceneUi, restore = true): State {
     communityShare: null,
     tick: 0,
     update: null,
-    updateReady: false,
     updateMuted: localStorage.getItem(UPDATE_MUTED_KEY) === "1",
     loggingIn: false,
     desktopLogin: null,
@@ -4787,11 +4785,6 @@ export function clearError() {
 /** 一次性提示（操作失败的原因等），由底部浮层显示。 */
 export function setNotice(text: string) {
   set({ notice: text });
-}
-
-/** 新版本已就绪：只提示，等用户点更新。 */
-export function markUpdateReady() {
-  set({ updateReady: true });
 }
 
 export function tick() {

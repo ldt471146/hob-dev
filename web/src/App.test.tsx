@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   phase: "ready", page: "main", mobile: "chat", sel: "hob" as string | null, sheet: false,
   assistants: [], panelStack: [] as Array<{ kind: string; id?: string; path?: string; full?: boolean }>,
   livePages: {}, collapsed: true, nowWide: false,
-  notice: null, updateReady: false, offline: null,
+  notice: null, offline: null,
   knowledge: { category: "all", q: "", kind: "", assistantId: "", entries: [{ id: "k-1", name: "测试文档.md", kind: "markdown", path: "/mock/test.md", size: 100, updatedAt: "2026-01-01T00:00:00Z", collections: [] }], collections: [], loading: false, hasMore: false, error: null },
 }));
 vi.mock("./store.ts", () => ({
@@ -34,7 +34,6 @@ vi.mock("./components/Login.tsx", () => ({ Login: () => null }));
 vi.mock("./components/Mobile.tsx", () => ({ MobileList: () => null, Sheet: () => null }));
 vi.mock("./components/Settings.tsx", () => ({ SettingsPage: () => null }));
 vi.mock("./components/Markdown.tsx", () => ({ Markdown: () => null }));
-vi.mock("./pwa.ts", () => ({ applyUpdate: vi.fn() }));
 vi.mock("./theme.ts", () => ({ updateStatusColor: vi.fn(), updateManifest: vi.fn(), isNarrow: () => window.innerWidth < 768 }));
 
 import { App, watchVisibleTicks } from "./App.tsx";
