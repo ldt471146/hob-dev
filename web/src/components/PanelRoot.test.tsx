@@ -16,7 +16,7 @@ const data = vi.hoisted(() => ({
     screens: [{ id: "screen-a", running: true, browserRunning: true, viewers: 0, lastActiveAt: null }] as any[],
     users: { "screen-a": [{ assistantId: "hob", place: {} }] } as Record<string, any[]>,
   },
-  settings: { settings: { general: { timezone: "UTC" }, models: { conversation: { ref: "p/m", thinking: "low" }, work: { ref: "p/m", thinking: "low" }, roster: [] }, image: { source: "off" }, providers: [] } },
+  settings: { settings: { general: { timezone: "UTC" }, models: { conversation: { ref: "p/m", thinking: "low" }, work: { ref: "p/m", thinking: "low" }, roster: [] }, image: { source: "off" }, providers: [], desktop: null as null | { url: string; enabled: boolean } } },
 }));
 vi.mock("../store.ts", () => ({ useApp: () => data,
   useAppSelect: (pick: (s: typeof data) => unknown) => pick(data), shallow: Object.is, composerDraft: () => ({ text: "", quote: null, attachments: [] }), openAssistantPanel: vi.fn(), openGroupSettings: vi.fn(), openMemberPanel: vi.fn(), archiveGroup: vi.fn(), archiveAssistant: vi.fn(), patchGroup: vi.fn(), patchAssistant: vi.fn(), patchGroupMemberModels: vi.fn(), loadModels: vi.fn(async () => ({ models: [], updatedAt: null, error: null })), loadPlugins: vi.fn(async () => undefined), loadGroupProfile: vi.fn(async () => undefined), loadAssistantSkills: vi.fn(async () => undefined), loadKnowledge: vi.fn(async () => undefined), collapsePanel: vi.fn(), openNewRoutine: vi.fn(), openJob: vi.fn(), openJobs: vi.fn(), openSidebarPage: vi.fn(), openFilePreview: vi.fn(), openKnowledge: vi.fn(), jumpToDelegation: vi.fn(), setNotice: vi.fn(), updateRule: vi.fn(), runRoutine: vi.fn(), saveRoutine: vi.fn(), showNowWide: vi.fn(), setNowWide: vi.fn(), toggleNowWide: vi.fn(), closeTopic: vi.fn(async () => null), reopenTopic: vi.fn(async () => null) }));
@@ -44,6 +44,7 @@ beforeEach(() => {
     screens: [{ id: "screen-a", running: true, browserRunning: true, viewers: 0, lastActiveAt: null }],
     users: { "screen-a": [{ assistantId: "hob", place: {} }] },
   };
+  data.settings.settings.desktop = null;
 });
 it("助手自己工作时显示执行中但不显示命令行", () => { data.profiles.hob.assistant.busy = true; const html = renderToStaticMarkup(<Panel page={null} />); expect(html).toContain("执行中"); expect(html).not.toContain('class="screen '); });
 it("等待确认和排队不显示命令行", () => { data.jobs = { j: job("queued") }; data.approvals = { p: { assistantId: "hob", status: "pending" } }; const waiting = renderToStaticMarkup(<Panel page={null} />); expect(waiting).toContain("等你确认"); expect(waiting).not.toContain('class="screen '); data.approvals = {}; const queued = renderToStaticMarkup(<Panel page={null} />); expect(queued).toContain("排队中"); expect(queued).not.toContain('class="screen '); });
@@ -228,6 +229,20 @@ it("云桌面在单聊和群话题下按占用者呈现：本会话在用内嵌�
   const topicIdle = renderToStaticMarkup(<Panel page={null} />);
   expect(topicIdle).not.toContain('class="now-desk"');
   expect(topicIdle).toContain("<span>云桌面</span><small>空闲</small>");
+});
+
+it("云桌面启用后屏幕没启动也常驻一行入口，标「未启动」", () => {
+  data.settings.settings.desktop = { url: "http://desktop", enabled: true };
+  data.desktop = { profiles: {}, screens: [], users: {} };
+  const html = renderToStaticMarkup(<Panel page={null} />);
+  expect(html).toContain("<span>云桌面</span><small>未启动</small>");
+});
+
+it("云桌面没启用时不显示入口", () => {
+  data.settings.settings.desktop = { url: "", enabled: false };
+  data.desktop = { profiles: {}, screens: [], users: {} };
+  const html = renderToStaticMarkup(<Panel page={null} />);
+  expect(html).not.toContain("云桌面");
 });
 
 it("群成员详情页只读显示对话模型与来源并提示在群设置里改，仅留默认任务模型下拉", () => {

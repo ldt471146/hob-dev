@@ -491,7 +491,7 @@ function PanelPet({ aid, assistant, thinking, busy, hasPendingAsk, finished }: {
     focusLook={typing ? PANEL_TYPING_LOOK : undefined} action={finished.justFinished ? "bounce" : undefined} actionSeq={finished.seq} />;
 }
 
-/** children 拿到云桌面行（空闲或别处正在用时才有），放进下面定时任务那组；打开全屏仍由这里管。 */
+/** children 拿到云桌面行（云桌面启用后常驻，本会话正在用时换成内嵌小屏），放进下面定时任务那组；打开全屏仍由这里管。 */
 function PanelNow({ mobile, focus, deskOnly = false, topic, children }: { mobile: boolean; focus: boolean; deskOnly?: boolean; topic?: AssistantTopicSummary; children?: (desktopRow: ReactNode) => ReactNode }) {
   const s = useAppSelect(s => ({ ...pickPanel(s), jobs: s.jobs, approvals: s.approvals, delegations: s.delegations,
     settings: s.settings, page: s.page, collapsed: s.collapsed, tick: s.tick }), shallow);
@@ -532,15 +532,15 @@ function PanelNow({ mobile, focus, deskOnly = false, topic, children }: { mobile
     return found ? t("「{name}」", { name: found.name }) : "";
   };
 
-  // 只有当前会话正在用且屏幕运行时显示小屏，别处在用或空闲时显示一行入口。
-  const screenId = deskOf.screenId;
+  // 云桌面启用了就常驻一行入口：屏幕没启动（off）也让人找得到；本会话正在用（active）时上面已是内嵌小屏，不再占一行。
+  const desktopOn = s.settings.settings.desktop?.enabled === true || desktop.screens.length > 0;
+  // 快照还没回来（或没连上）时按助手 id 兜底，点入口也能打开桌面
+  const screenId = deskOf.screenId ?? deskOf.aid;
   const desk = deskOf.running;
   const usedWhere = deskOf.status === "elsewhere" && deskOf.usedBy ? desktopUserWhere(deskOf.usedBy, s.groups, s.assistants, s.gsel, s.assistantTopics) : undefined;
-  const desktopRow = deskOf.status === "elsewhere" && usedWhere ? (
-    <button onClick={() => setScreen("view")}><Icon name="monitor" size={15} /><span>{t("云桌面")}</span><small>{t("「{where}」正在用", { where: usedWhere })}</small><b>›</b></button>
-  ) : deskOf.status === "idle" ? (
-    <button onClick={() => setScreen("view")}><Icon name="monitor" size={15} /><span>{t("云桌面")}</span><small>{t("空闲")}</small><b>›</b></button>
-  ) : null;
+  const desktopRow = !desktopOn || deskOf.status === "active" ? null : (
+    <button onClick={() => setScreen("view")}><Icon name="monitor" size={15} /><span>{t("云桌面")}</span><small>{deskOf.status === "elsewhere" && usedWhere ? t("「{where}」正在用", { where: usedWhere }) : deskOf.status === "idle" ? t("空闲") : t("未启动")}</small><b>›</b></button>
+  );
   const currentPanel = s.panelStack.at(-1);
   const wakeEligible = !mobile && s.page === "main" && Boolean(s.sel ?? s.gsel) && (!currentPanel || currentPanel.kind === "member");
   const sessionKey = s.gsel ? `g:${s.gsel}` : `a:${s.sel ?? ""}${topic ? `@${topic.id}` : ""}`;
