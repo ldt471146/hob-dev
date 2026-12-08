@@ -19,8 +19,11 @@ export interface HoldMenuHandlers {
 /**
  * 挂在列表行或头像上：桌面右键或触屏长按触发菜单。
  * 长按弹出后还会跟一次 click，takeHeld 让那个 click 不算数（不然会顺手打开对话）。
+ *
+ * 给了 onHold 时长按走 onHold（手机上的底部操作面板），右键照旧走 onOpen（指针处的浮层）；
+ * 没给就两边都走 onOpen。
  */
-export function useHoldMenu(onOpen: (x: number, y: number) => void, enabled = true): {
+export function useHoldMenu(onOpen: (x: number, y: number) => void, enabled = true, onHold?: () => void): {
   handlers: HoldMenuHandlers;
   takeHeld: () => boolean;
 } {
@@ -29,6 +32,8 @@ export function useHoldMenu(onOpen: (x: number, y: number) => void, enabled = tr
   const heldUntil = useRef(0);
   const openRef = useRef(onOpen);
   openRef.current = onOpen;
+  const holdRef = useRef(onHold);
+  holdRef.current = onHold;
 
   const stop = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -58,7 +63,8 @@ export function useHoldMenu(onOpen: (x: number, y: number) => void, enabled = tr
         const p = from.current;
         if (!p) return;
         heldUntil.current = performance.now() + 1000;
-        openRef.current(p.x, p.y);
+        if (holdRef.current) holdRef.current();
+        else openRef.current(p.x, p.y);
       }, HOLD_MS);
     },
     onPointerMove(e) {

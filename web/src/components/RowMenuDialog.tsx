@@ -25,17 +25,17 @@ export function RowMenuDialog() {
 /**
  * 删除确认：说清楚删的是哪个、删完会怎样。
  * 助手：从列表和所在的群里移除，定时任务停掉；对话、技能、规则移进归档，历史任务保留。
- * 群：从列表移除，定时任务停掉；话题和时间线移进归档，历史任务保留。
+ * 群：解散（从列表移除），定时任务停掉；话题和时间线移进归档，历史任务保留。
  */
 export function deleteRowText(kind: RowKind, name: string): string {
   return kind === "assistant"
     ? t("删除「{name}」？它会从列表和所在的群里移除，定时任务一并停止；对话、技能和规则移进归档，历史任务保留，不会转交给其他助手。", { name })
-    : t("删除「{name}」？它会从列表里移除，定时任务一并停止；话题和时间线移进归档，历史任务保留，不会转交给其他助手。", { name });
+    : t("解散「{name}」？它会从列表里移除，定时任务一并停止；话题和时间线移进归档，历史任务保留，不会转交给其他助手。", { name });
 }
 
 function DeleteRowDialog({ kind, id, name }: { kind: RowKind; id: string; name: string }) {
   const [busy, setBusy] = useState(false);
-  const title = kind === "assistant" ? t("删除助手") : t("删除群");
+  const title = kind === "assistant" ? t("删除助手") : t("解散群");
   const close = () => { if (!busy) closeRowDialog(); };
   const confirm = async () => {
     setBusy(true);

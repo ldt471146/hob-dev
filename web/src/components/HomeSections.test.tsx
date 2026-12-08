@@ -4,7 +4,7 @@ import type { AssistantSummary, JobStatus } from "../../../shared/types.ts";
 
 const state = vi.hoisted(() => ({
   query: "",
-  menu: null,
+  menu: null as null | { id: string; x: number; y: number; sheet?: boolean },
   assistants: [] as AssistantSummary[],
   jobs: {} as Record<string, { assistantId: string; status: JobStatus; endedAt?: string }>,
   approvals: {} as Record<string, { assistantId: string; status: string }>,
@@ -106,6 +106,35 @@ describe("首页头像状态", () => {
     const busy = { ...assistant, busy: true };
     state.assistants = [busy];
     for (const html of render(busy)) expect(html).toContain('class="av-mark present ask"');
+  });
+});
+
+describe("长按选中态", () => {
+  it("长按弹出底部面板时，这一行和这一格都加 picked（整行高亮）", () => {
+    state.assistants = [assistant];
+    state.menu = { id: "a", x: 0, y: 0, sheet: true };
+    const [pin, row] = render();
+    expect(pin).toContain("pin picked");
+    expect(row).toContain("home-row picked");
+    state.menu = null;
+  });
+
+  it("桌面右键的浮层不算选中，行上不加 picked", () => {
+    state.assistants = [assistant];
+    state.menu = { id: "a", x: 10, y: 10 };
+    const [pin, row] = render();
+    expect(pin).not.toContain("picked");
+    expect(row).not.toContain("picked");
+    state.menu = null;
+  });
+
+  it("面板开在别的行上时，这一行不亮", () => {
+    state.assistants = [assistant];
+    state.menu = { id: "other", x: 0, y: 0, sheet: true };
+    const [pin, row] = render();
+    expect(pin).not.toContain("picked");
+    expect(row).not.toContain("picked");
+    state.menu = null;
   });
 });
 

@@ -110,6 +110,7 @@ import { PageHead, Group, PalettePicker, Seg, LinkRow, SetNavHead, UpdateDot, us
 import { PairSection } from "./PairPhone.tsx";
 import { UsageSection } from "./Usage.tsx";
 import { MemoryInspector } from "./MemoryInspector.tsx";
+import { AccountSection } from "./AccountSection.tsx";
 import { ModelConfigDialog } from "./providers/ModelConfigDialog.tsx";
 import { ModelServicesWorkbench, type DefaultModelsRenderProps } from "./providers/ProvidersWorkbench.tsx";
 
@@ -631,7 +632,7 @@ function GeneralSection() {
 
   return (
     <>
-      <PageHead title={t("通用设置")} desc={t("主题、时区、网络代理、个人信息、登录密码。")} />
+      <PageHead title={t("通用设置")} desc={t("主题、时区、网络代理、个人信息、登录密码和账号。")} />
       <Group>
         <div className="lbl">{t("主题")}</div>
         <Seg items={themes} value={s.theme} disabled={themeFeedback.busy} onChange={(theme) => void themeFeedback.save({ general: { theme } })} />
@@ -718,6 +719,11 @@ function GeneralSection() {
           <PasswordSection onDone={setNotice} />
           {notice ? <div className="note">{notice}</div> : null}
         </div>
+      </Group>
+
+      <Group>
+        <div className="lbl">{t("账号")}</div>
+        <AccountSection />
       </Group>
     </>
   );

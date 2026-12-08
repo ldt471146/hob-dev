@@ -247,7 +247,8 @@ export interface State {
   nonce: number; // 让输入框重新聚焦／重新量高度
   mobile: MobilePage;
   sheet: boolean; // 手机上右栏内容的全屏页
-  menu: { id: string; x: number; y: number } | null; // 助手右键 / 长按菜单（视口坐标）
+  /** 助手 / 群的操作菜单。桌面右键在指针处弹出浮层（x、y 是视口坐标）；手机长按从底部滑出操作面板（sheet: true，不用坐标）。 */
+  menu: { id: string; x: number; y: number; sheet?: boolean } | null;
   /** 行菜单里的「重命名」「删除」弹窗：非 null 时显示对应的对话框。 */
   rowDialog: { mode: "rename" | "delete"; kind: "assistant" | "group"; id: string } | null;
   /** 要导出成 .hobpack 的对象；非 null 时显示导出预览弹窗。 */
@@ -4440,9 +4441,17 @@ export async function loadSidebarCollections(): Promise<void> {
   if (session === sessionGeneration && !state.knowledge.collectionsLoaded) await loadSidebarCollections();
 }
 
-/** 助手头像 / 助手行上的右键（桌面）或长按（手机）菜单。 */
+/** 桌面：右键助手头像 / 助手行，在指针处弹出菜单。 */
 export function openAssistantMenu(id: string, x: number, y: number) {
   set({ menu: { id, x, y } });
+}
+
+/**
+ * 手机：长按助手头像 / 助手行，底部滑出操作面板，这一行同时进入选中态。
+ * 和右键菜单共用一份菜单项（见 AssistantMenu），只是换一种呈现。
+ */
+export function openAssistantSheet(id: string) {
+  set({ menu: { id, x: 0, y: 0, sheet: true } });
 }
 
 export function closeAssistantMenu() {

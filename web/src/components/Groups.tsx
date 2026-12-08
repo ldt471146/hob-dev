@@ -11,6 +11,7 @@ import { openGroup, shallow, useAppSelect, type State } from "../store.ts";
 import type { GroupRowData } from "../home.ts";
 import { useAssistantMenu } from "./AssistantMenu.tsx";
 import { useRowToPin, type PinDragTarget } from "./PinDrag.ts";
+import { useRowPicked } from "./row-picked.ts";
 import { t } from "../../../shared/i18n.ts";
 
 const pickAssistants = (s: State) => ({ assistants: s.assistants });
@@ -74,9 +75,11 @@ function groupMark(g: GroupRowData | GroupSummary): "busy" | "ask" | "done" | un
 export function GroupPin({ g, sel, size = 52, drag }: { g: GroupRowData; sel?: boolean; size?: number; drag?: Pick<PinDragTarget, "handlers" | "takeMoved"> }) {
   const s = useAppSelect(pickAssistants, shallow);
   const menu = useAssistantMenu(g);
+  // 长按弹出的底部面板开着时，这一格是选中的
+  const picked = useRowPicked(g.id);
   return (
     <button
-      className={`pin${sel ? " sel" : ""}`}
+      className={`pin${sel ? " sel" : ""}${picked ? " picked" : ""}`}
       onPointerDown={(e) => {
         menu.handlers.onPointerDown(e);
         drag?.handlers.onPointerDown(e);
@@ -105,10 +108,11 @@ export function GroupRow({ g, size = 42, sel, reorder = false, allowPin = true }
   const s = useAppSelect(pickGroupRow, shallow);
   const prefs = s.groupPrefs[g.id];
   const menu = useAssistantMenu(g);
+  const picked = useRowPicked(g.id);
   const toPin = useRowToPin({ id: g.id, pinned: Boolean(prefs?.pinned), hidden: false }, reorder);
   return (
     <>
-      <div className={`list-row home-row group-row${sel ? " sel" : ""}${allowPin && !prefs?.pinned ? " can-pin" : ""}`} data-row={allowPin && !prefs?.pinned ? g.id : undefined}>
+      <div className={`list-row home-row group-row${sel ? " sel" : ""}${picked ? " picked" : ""}${allowPin && !prefs?.pinned ? " can-pin" : ""}`} data-row={allowPin && !prefs?.pinned ? g.id : undefined}>
         <button
           className={`gline${reorder && allowPin && !prefs?.pinned ? " reorderable" : ""}`}
           {...menu.handlers}

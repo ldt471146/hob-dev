@@ -57,13 +57,13 @@ describe("首页行菜单", () => {
     expect(html.slice(html.indexOf('class="danger"'))).not.toContain("<button");
   });
 
-  it("群行：打开 / 置顶 / 导出群 / 重命名 / 删除群", () => {
+  it("群行：打开 / 置顶 / 导出群 / 重命名 / 解散群", () => {
     state.assistants = [];
     state.groups = [group];
     state.menu = { id: "g", x: 10, y: 10 };
     const html = renderToStaticMarkup(<AssistantMenu />);
     order(html, ["打开", "放在顶部", "导出群", "重命名", 'class="danger"']);
-    expect(html).toContain('<button class="danger">删除群</button>');
+    expect(html).toContain('<button class="danger">解散群</button>');
   });
 
   it("主助手不能归档：不给删除，重命名还在", () => {
@@ -86,7 +86,7 @@ describe("首页行菜单", () => {
 
   it("删除确认写清删的是哪个群、会怎样", () => {
     const text = deleteRowText("group", "家里");
-    expect(text).toContain("删除「家里」？");
+    expect(text).toContain("解散「家里」？");
     expect(text).toContain("话题和时间线移进归档");
     expect(text).toContain("不会转交给其他助手");
   });

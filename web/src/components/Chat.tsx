@@ -1277,13 +1277,13 @@ export const ChatPage = memo(function ChatPage() {
         <button className="chead-btn left" title={t("返回")} onClick={leaveChat}>
           <Icon name="left" size={22} />
         </button>
-        <ChatHead g={g} a={a} topic={topic} isNewTopic={isNewTopic} parent={parent} mobile hasRightBtn />
-        <div className="chead-right">
-          {topic && !topic.closedAt ? <TopicClose topic={topic} variant="header" mobile /> : null}
-          <button className="chead-btn right" title={g ? t("群信息") : t("助手信息")} onClick={openSheet}>
-            <Icon name="more" size={20} />
-          </button>
-        </div>
+        {/* 标题胶囊本身就是右栏 / 群信息、助手信息的入口：右上角不再另放一颗「…」，手机上顶部就剩返回 + 胶囊 */}
+        <ChatHead g={g} a={a} topic={topic} isNewTopic={isNewTopic} parent={parent} mobile hasRightBtn={Boolean(topic && !topic.closedAt)} />
+        {topic && !topic.closedAt ? (
+          <div className="chead-right">
+            <TopicClose topic={topic} variant="header" mobile />
+          </div>
+        ) : null}
       </div>
       <ConversationBody className="mmsgs" scrollRef={scrollRef} onScroll={onScroll} state={{ g, a, topic, isNewTopic, items, loaded, busy, empty, thinking }} scrollId={scrollId} think={think} stick={stick} mobile />
       {g?.closedAt || topic?.closedAt ? <ClosedTopic g={(g ?? topic)!} /> : <Composer variant="mobile" todos={g ? g.todos : isNewTopic ? undefined : topic ? topic.todos : a?.todos} jobs={isNewTopic ? [] : runningJobs(s, items)} />}

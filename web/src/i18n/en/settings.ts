@@ -492,4 +492,8 @@ export const settingsEn: Record<string, TranslationEntry> = {
   "在资源管理器中显示": "Show in File Explorer",
   "全局唤起快捷键": "Global quick-open shortcut",
   "不启用": "Off",
+  "退出登录？": "Sign out?",
+  "正在退出…": "Signing out…",
+  "退出后这台设备需要重新输入密码才能进来，正在进行的任务不受影响。":
+    "This device will ask for the password again next time. Running jobs are not affected.",
 };

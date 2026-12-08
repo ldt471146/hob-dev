@@ -1959,7 +1959,7 @@ svg.i {
       0 8px 24px var(--composer-shadow);
   }
 }
-/* 手机：返回和「…」退到两边各一颗圆钮，胶囊居中；刘海下面让出安全区 */
+/* 手机：返回退到左上角一颗圆钮，标题胶囊居中（它本身就是信息面板的入口，右上角不再放「…」）；刘海下面让出安全区 */
 .mpane.chat {
   --head-h: calc(112px + env(safe-area-inset-top, 0px));
 }
@@ -1984,16 +1984,27 @@ svg.i {
 }
 .chead.mobile .chead-doc {
   top: calc(28px + env(safe-area-inset-top, 0px));
-  right: calc(58px + env(safe-area-inset-right, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
   height: 36px;
   padding: 0 9px;
   gap: 4px;
 }
+/* 话题页右上角还有「关闭话题」，文档入口让出它的位置 */
+.chead.mobile:has(.chead-right) .chead-doc {
+  right: calc(58px + env(safe-area-inset-right, 0px));
+}
+/* 胶囊宽度按右边实际有几颗钮算：只有返回、带文档、带关闭话题三种情况 */
 .chead.mobile .ccap {
-  max-width: min(13em, 100% - 156px);
+  max-width: min(13em, 100% - 120px);
+}
+.chead.mobile:has(.chead-right) .ccap {
+  max-width: min(13em, 100% - 160px);
 }
 .chead.mobile:has(.chead-doc) .ccap {
-  max-width: min(11em, 100% - 216px);
+  max-width: min(12em, 100% - 140px);
+}
+.chead.mobile:has(.chead-doc):has(.chead-right) .ccap {
+  max-width: min(11em, 100% - 190px);
 }
 .msgs .col {
   margin-top: auto;
@@ -8134,7 +8145,7 @@ button.screen,
   .upd:not(:disabled):active { transform: translateX(-50%); }
   .mpane.chat:not(.out), .setpage:not(.leaving), .mfull:not(.leaving),
   .jd-overlay:not(.leaving) .jd, .jd-embedded, .fp-embedded, .fpwrap:not(.leaving) .fp, .tools.menu,
-  .amenu, .tzlist, .toast, .hov.enter, .hov.enter-right, .b.enter, .att.enter, .imgcard.enter {
+  .amenu, .tzlist, .toast, .rsheet, .hov.enter, .hov.enter-right, .b.enter, .att.enter, .imgcard.enter {
     animation: enter-fade var(--t-fast) linear !important;
   }
   /* 转圈是状态，不是装饰：减少动态效果时也要转，不然看着像卡住了 */
@@ -13469,4 +13480,210 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
     min-height: 30px;
     justify-content: center;
   }
+}
+
+/* 13. 手机长按列表行：这一行先进入选中态，再从底部滑上操作面板（RowActionSheet） */
+/* 选中态：整行提亮 + 一圈强调色描边 + 轻微缩进，隔着遮罩也看得出「选中的是这一行」 */
+.home-row,
+.pin {
+  transition:
+    background-color var(--t-fast) var(--ease-soft),
+    box-shadow var(--t-fast) var(--ease-soft),
+    transform var(--t-mid) var(--ease-spring);
+}
+.home-row.picked {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+  transform: scale(0.985);
+}
+.pin.picked {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+  transform: scale(0.97);
+}
+/* 面板：半透明遮罩 + 底部圆角，宽度封顶（平板上不铺满整屏），底部让出安全区 */
+.rsheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgb(0 0 0 / 0.3);
+  touch-action: none;
+  animation: enter-fade var(--t-fast) var(--ease-in);
+}
+.rsheet-scrim.leaving {
+  pointer-events: none;
+  /* 退场比菜单多留的 165ms 短一点：动画播完才卸载，不会被截掉 */
+  animation: fade-out 155ms var(--ease-out) forwards;
+}
+.rsheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  width: min(100%, 520px);
+  margin-inline: auto;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  border-radius: 22px 22px 0 0;
+  background: var(--panel);
+  box-shadow: 0 -14px 48px rgb(0 0 0 / 0.24), inset 0 0.5px 0 var(--surface-sheen);
+  animation: rsheet-in var(--t-slow) var(--ease-out);
+  /* 往下拖不够远松手：带一点回弹回到原位 */
+  transition: transform var(--t-mid) var(--ease-out);
+  touch-action: pan-y;
+}
+.rsheet.leaving {
+  pointer-events: none;
+  animation: rsheet-out 155ms var(--ease-in) forwards;
+}
+.rsheet.dragging {
+  animation: none;
+  transition: none;
+}
+@keyframes rsheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes rsheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+.rsheet-grab {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 9px 0 3px;
+  touch-action: none;
+  cursor: grab;
+}
+.rsheet-grab-bar {
+  width: 38px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text3) 45%, transparent);
+}
+.rsheet-head {
+  flex: none;
+  padding: 2px 22px 10px;
+  text-align: center;
+}
+.rsheet-title {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rsheet-sub {
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rsheet-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px;
+}
+.rsheet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 15.5px;
+  text-align: left;
+  transition: background-color var(--t-fast) var(--ease-soft);
+}
+.rsheet-row + .rsheet-row,
+.rsheet-row + .cat-new {
+  border-top: 0.5px solid var(--line);
+}
+.rsheet-row:not(:disabled):active {
+  background: var(--hover-strong);
+}
+.rsheet-row.danger {
+  color: var(--danger);
+}
+.rsheet-row:disabled {
+  opacity: 0.45;
+}
+.rsheet-row.checked .rsheet-label {
+  font-weight: 600;
+}
+.rsheet-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rsheet-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rsheet-detail {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text3);
+  white-space: normal;
+}
+.rsheet-count {
+  margin-left: auto;
+  color: var(--text3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.rsheet-check {
+  flex: none;
+  color: var(--accent);
+}
+.rsheet-chev {
+  flex: none;
+  margin-left: auto;
+  color: var(--text3);
+}
+.rsheet-row.back {
+  color: var(--text2);
+}
+.rsheet-back-ic {
+  flex: none;
+  color: var(--text3);
+}
+/* 面板里新建分类：和浮层里同一个表单，四周留出面板的内边距 */
+.rsheet .cat-new {
+  padding: 10px 14px 6px;
+}
+.rsheet .cat-error {
+  padding: 0 14px 8px;
+}
+.rsheet-cancel {
+  flex: none;
+  min-height: 48px;
+  margin: 8px 8px 0;
+  border-radius: 14px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+  color: var(--text);
+  font-size: 15.5px;
+  font-weight: 600;
+  transition: background-color var(--t-fast) var(--ease-soft);
+}
+.rsheet-cancel:active {
+  background: var(--hover-strong);
 }

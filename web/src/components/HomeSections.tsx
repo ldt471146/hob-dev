@@ -17,6 +17,7 @@ import { assistantSessionKey, closePanelPages, getState, openAssistant, openAssi
 import { cronText, fmtElapsed, fmtList } from "../util.ts";
 import { useAssistantMenu } from "./AssistantMenu.tsx";
 import { useRowToPin, type PinDragTarget } from "./PinDrag.ts";
+import { useRowPicked } from "./row-picked.ts";
 import { JOB_STATUS, StatusTag, jobStatusMeta } from "./status-meta.tsx";
 import { Empty } from "./Empty.tsx";
 import { activityParts } from "./Panel.tsx";
@@ -89,10 +90,12 @@ export function Pin({
 }) {
   const menu = useAssistantMenu(a);
   const { busy, mark } = useRowStatus(a);
+  // 长按弹出的底部面板开着时，这一格是选中的：描一圈、略微缩一点
+  const picked = useRowPicked(a.id);
   // 长按弹菜单和拖动换位置都要 pointerdown：两个都调，别用一个把另一个盖掉
   return (
     <button
-      className={`pin${sel ? " sel" : ""}`}
+      className={`pin${sel ? " sel" : ""}${picked ? " picked" : ""}`}
       onPointerDown={(e) => {
         menu.handlers.onPointerDown(e);
         drag?.handlers.onPointerDown(e);
@@ -153,13 +156,15 @@ export function AssistantRow({
   const rowRef = useRef<HTMLButtonElement>(null);
   const menu = useAssistantMenu(a);
   const { busy, mark } = useRowStatus(a);
+  // 长按弹出的底部面板开着时，这一行是选中的：整行提亮、描边、轻微缩进
+  const picked = useRowPicked(a.id);
   // 没置顶的才能往上拖进置顶区（收起的助手也算日常这一组）
   const toPin = useRowToPin(a, reorder);
   const where = "lastTopic" in a && a.lastTopic ? t("「{topic}」", { topic: a.lastTopic }) : "";
   return (
     <button
       ref={rowRef}
-      className={`list-row home-row${sel ? " sel" : ""}${flash ? " ctx-flash" : ""}${allowPin && !a.pinned ? " can-pin" : ""}${reorder && allowPin && !a.pinned ? " reorderable" : ""}`}
+      className={`list-row home-row${sel ? " sel" : ""}${picked ? " picked" : ""}${flash ? " ctx-flash" : ""}${allowPin && !a.pinned ? " can-pin" : ""}${reorder && allowPin && !a.pinned ? " reorderable" : ""}`}
       data-row={allowPin && !a.pinned && !a.hidden ? a.id : undefined}
       {...menu.handlers}
       onPointerDown={(e) => {
