@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   section: "about" as string | null,
   sub: null,
   update: null as UpdateCheck | null,
+  // 新默认：提示上游新版本的事默认静音
+  updateMuted: true,
   pluginUpdates: [] as PluginUpdate[],
   settings: {
     revision: 1,
@@ -72,6 +74,21 @@ describe("新版本小箭头提示", () => {
     state.update = null;
     state.pluginUpdates = [];
     state.section = "about";
+    state.updateMuted = true; // 默认静音；要出现红点的用例自己把开关打开（updateMuted = false）
+  });
+
+  it("默认静音：上游有新版本也不在左栏、设置页、手机首页提示，打开「显示更新提示」后才出现", () => {
+    state.update = { status: "available", latest: "1.15.0" };
+    expect(renderToStaticMarkup(<Sidebar />)).not.toContain("update-dot");
+    expect(renderToStaticMarkup(<Sidebar />)).not.toContain("有新版本");
+    expect(renderToStaticMarkup(<SettingsPage narrow={false} leaving={false} />)).not.toContain("update-dot");
+    expect(renderToStaticMarkup(<MobileList />)).not.toContain("has-update");
+    expect(renderToStaticMarkup(<MobileList />)).not.toContain("update-dot");
+
+    state.updateMuted = false;
+    expect(renderToStaticMarkup(<Sidebar />)).toContain('class="update-dot"');
+    expect(renderToStaticMarkup(<SettingsPage narrow={false} leaving={false} />)).toContain("update-dot");
+    expect(renderToStaticMarkup(<MobileList />)).toContain('class="me has-update"');
   });
 
   it("左栏底部「设置」有新版本时带强调色小箭头和读屏说明，没有时不显示", () => {
@@ -81,6 +98,7 @@ describe("新版本小箭头提示", () => {
     expect(plain).not.toContain("有新版本");
 
     state.update = { status: "up-to-date", latest: "1.14.0" };
+    state.updateMuted = false; // 用户打开过「显示更新提示」
     expect(renderToStaticMarkup(<Sidebar />)).not.toContain("update-dot");
 
     state.update = { status: "error", error: "请求超时" };
@@ -102,6 +120,7 @@ describe("新版本小箭头提示", () => {
     expect(mobilePlain).not.toContain("update-dot");
 
     state.update = { status: "available", latest: "1.15.0" };
+    state.updateMuted = false; // 用户打开过「显示更新提示」
     state.section = "about";
     const desktopUpdate = renderToStaticMarkup(<SettingsPage narrow={false} leaving={false} />);
     expect(desktopUpdate).toMatch(/关于<span class="update-dot" title="有新版本 1\.15\.0" role="img" aria-label="有新版本 1\.15\.0">/);
@@ -118,6 +137,7 @@ describe("新版本小箭头提示", () => {
     expect(plain).not.toContain("update-dot");
 
     state.update = { status: "available", latest: "1.15.0" };
+    state.updateMuted = false; // 用户打开过「显示更新提示」
     const withUpdate = renderToStaticMarkup(<MobileList />);
     expect(withUpdate).toContain('class="me has-update"');
     expect(withUpdate).toContain('class="update-dot"');

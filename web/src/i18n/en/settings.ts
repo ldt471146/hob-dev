@@ -185,7 +185,7 @@ export const settingsEn: Record<string, TranslationEntry> = {
   "清除搜索": "Clear search",
   "没有匹配的设置项": "No matching settings",
   "你的个人 AI 助手工作台": "Your personal AI assistant workspace",
-  "显示更新提示": "Show update notifications",
+  "显示更新提示（默认关闭）": "Show update notifications (off by default)",
   "模型服务": "Model Services",
   "助手每轮做完后，用推荐提问模型在输入框上方推荐你接下来可能说的话；任务分派未指定模型时使用任务执行模型。": "After each turn, assistants use the follow-up model to suggest next replies; unassigned jobs fall back to the job execution model.",
   "已启用模型与分派权重 ({n})": "Enabled models & routing weights ({n})",

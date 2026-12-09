@@ -2865,10 +2865,11 @@ const UPSTREAM_REPO_URL = "https://github.com/FFatTiger/hob";
 /** 关于页：版本、更新状态、数据目录，以及仓库入口。 */
 export function AboutView({
   about,
-  updateMuted = false,
+  updateMuted = true,
   onToggleUpdateMuted,
 }: {
   about: AboutInfo | null;
+  /** 关掉上游新版本提示；二开分支跟上游版本走会被覆盖，所以默认关（store 里也默认静音）。 */
   updateMuted?: boolean;
   onToggleUpdateMuted?: (muted: boolean) => void;
 }) {
@@ -2919,11 +2920,11 @@ export function AboutView({
         ) : null}
         {onToggleUpdateMuted ? (
           <div className="kvrow">
-            <span className="k">{t("显示更新提示")}</span>
+            <span className="k">{t("显示更新提示（默认关闭）")}</span>
             <button
               type="button"
               className={`tog${updateMuted ? " off" : ""}`}
-              aria-label={t("显示更新提示")}
+              aria-label={t("显示更新提示（默认关闭）")}
               aria-pressed={!updateMuted}
               onClick={() => onToggleUpdateMuted(!updateMuted)}
             />

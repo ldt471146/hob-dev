@@ -605,7 +605,9 @@ function initial(ui?: MockSceneUi, restore = true): State {
     communityShare: null,
     tick: 0,
     update: null,
-    updateMuted: localStorage.getItem(UPDATE_MUTED_KEY) === "1",
+    // 提示的是上游 npm 包 hob-bot 的版本，二开分支升上去会把我们的改动盖掉，所以默认静音：
+    // 没存过值当已静音，只有用户显式打开过提示（存了 "0"）才显示。
+    updateMuted: localStorage.getItem(UPDATE_MUTED_KEY) !== "0",
     loggingIn: false,
     desktopLogin: null,
     scrollTarget: null,
