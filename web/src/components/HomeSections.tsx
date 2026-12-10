@@ -160,7 +160,6 @@ export function AssistantRow({
   const picked = useRowPicked(a.id);
   // 没置顶的才能往上拖进置顶区（收起的助手也算日常这一组）
   const toPin = useRowToPin(a, reorder);
-  const where = "lastTopic" in a && a.lastTopic ? t("「{topic}」", { topic: a.lastTopic }) : "";
   return (
     <button
       ref={rowRef}
@@ -195,7 +194,7 @@ export function AssistantRow({
           <ContextBadge assistantId={a.id} />
           <span className="tm">{fmtList(a.last?.at)}</span>
         </div>
-        <div className="pv">{a.last ? `${where}${plainText(a.last.text)}` : a.duty}</div>
+        <div className="pv">{a.last ? plainText(a.last.text) : a.duty}</div>
       </div>
       {allowPin && !a.pinned ? <Icon name="grip" size={14} className="grip" /> : null}
       {toPin.ghost ? createPortal(

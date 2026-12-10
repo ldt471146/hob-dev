@@ -100,9 +100,11 @@ export function topicPreview<T extends { last?: { speaker?: string | "user"; tex
   return last || g.purpose || "";
 }
 
-/** 话题卡的第三行：谁说了什么，「发言人：内容」；没有发言就是负责什么。 */
-export function spokenPreview(g: GroupSummary, assistants: AssistantSummary[]): string {
-  if (!g.last) return g.purpose;
-  const speaker = g.last.speaker === "user" ? t("你") : (assistants.find((a) => a.id === g.last!.speaker)?.name ?? g.last.speaker);
-  return `${t("{name}：", { name: speaker })}${plainText(g.last.text)}`;
+/**
+ * 话题卡的第二行：只写话题自己稳定的信息——关了写关闭时留的结论，没关写它负责什么。
+ * 不写话题时间线里的发言：话题是另一个会话，它的新消息不该出现在父群的对话里。
+ */
+export function topicCardLine(g: { purpose?: string; closedAt?: string; closeNote?: string }): string {
+  if (g.closedAt) return g.closeNote?.trim() ?? "";
+  return g.purpose?.trim() || t("单独的话题，点开进入");
 }

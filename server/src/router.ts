@@ -56,6 +56,7 @@ import { browserShellEnv, DesktopToolSession } from "./desktop-tools.ts";
 import { textOfContent } from "./transcript.ts";
 import { briefModelError } from "./text.ts";
 import { mayBeNoReply, saysNoReply, stripNoReply } from "../../shared/no-reply.ts";
+import { stripThinking, ThinkingStream } from "../../shared/thinking-tags.ts";
 import { openHandedOverTopics, reactionsList, type AssistantState } from "./store.ts";
 import { TOPIC_CLOSED } from "./groups.ts";
 import { assertAssistantTopic, TopicError } from "./assistant-topics.ts";
@@ -224,6 +225,8 @@ interface RouterState {
   thinkingText?: string;
   /** 正在流式的助手消息：条目 id 和 GET /items 推导出来的一致；shown 表示已经在对话里露过面 */
   streaming?: { itemId: string; shown: boolean; text?: string };
+  /** 这一条消息的 <thinking> 剥离：标签没闭合时先攒着，不把半截推理推给前端 */
+  think?: ThinkingStream;
   /** 事件那一轮（到用户消息为止）：文字照常边写边出，回了 NO_REPLY 的那一段整段收起 */
   eventTurn?: boolean;
   /** 这一轮最后一次有动静的时间，看门狗用它判断“没响应” */
@@ -652,7 +655,7 @@ function walk(entries: SessionEntry[], sources?: Map<string, number>): { items: 
       assistantIndex += 1;
       if (silent.has(assistantIndex)) continue;
       if (errorEcho(entry.message)) continue;
-      const text = stripNoReply(messageText(entry.message.content));
+      const text = stripThinking(stripNoReply(messageText(entry.message.content)));
       if (!text) continue;
       push({
         kind: "assistant",
@@ -1222,6 +1225,8 @@ export class RouterManager {
       return;
     }
     if (event.type === "message_start" && event.message.role === "assistant") {
+      // 新的一条消息：上一段没说完的 <thinking> 不带过来
+      state.think = new ThinkingStream();
       // 群会话的条目 id 和时间线由 GroupManager 管，这里只把文字转过去
       if (state.place.groupId) return;
       state.streaming = { itemId: `a-${this.assistantCount(assistantId, state.place) + 1}`, shown: false };
@@ -1252,13 +1257,16 @@ export class RouterManager {
     }
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       this.setActivity(state, null);
+      // 模型写在 <thinking> 里的内部推理不进对话；标签没闭合就先攒着，不推半截
+      const spoken = (state.think ??= new ThinkingStream()).push(event.assistantMessageEvent.delta);
+      if (!spoken) return;
       if (state.place.groupId) {
-        this.runtime.groups?.delta(state.place.groupId, state.assistantId, event.assistantMessageEvent.delta);
+        this.runtime.groups?.delta(state.place.groupId, state.assistantId, spoken);
         return;
       }
       state.streaming ??= { itemId: `a-${this.assistantCount(assistantId, state.place) + 1}`, shown: false };
       const streaming = state.streaming;
-      let delta = event.assistantMessageEvent.delta;
+      let delta = spoken;
       if (!streaming.shown) {
         // 开头几个字还可能是 NO_REPLY：先攒着，确定不是再连同攒的一起推
         streaming.text = (streaming.text ?? "") + delta;
@@ -1278,7 +1286,9 @@ export class RouterManager {
       return;
     }
     if (event.type === "message_end" && event.message.role === "assistant") {
-      const text = errorEcho(event.message) ? "" : messageText(event.message.content).trim();
+      // 这一条说完了：没闭合的 <thinking> 连里面的字一起丢掉
+      state.think = undefined;
+      const text = errorEcho(event.message) ? "" : stripThinking(messageText(event.message.content)).trim();
       // 推送正文用用户看得到的文字：NO_REPLY 这个词不出现；以它收尾的一轮整轮不出声
       if (text) {
         state.turnSilent = saysNoReply(text);

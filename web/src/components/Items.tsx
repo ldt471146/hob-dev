@@ -12,7 +12,7 @@ import { splitTables } from "../markdown.ts";
 import { MediaCard } from "./MediaCard.tsx";
 import { ImageGenCard } from "./ImageGen.tsx";
 import { Brief } from "./Brief.tsx";
-import { spokenPreview, topicFace } from "../topics.ts";
+import { topicCardLine, topicFace } from "../topics.ts";
 import { PhotoStack } from "./PhotoStack.tsx";
 import { ReplyInput } from "./ReplyInput.tsx";
 import { Avatar, AssistantAvatar } from "../sprites.tsx";
@@ -796,7 +796,10 @@ function useFit<T extends HTMLElement>(key: string | undefined) {
   return ref;
 }
 
-/** 综合时间线里的话题卡：内容从群列表里这条话题的摘要实时取，话题有变化卡片原地更新。 */
+/**
+ * 综合时间线里的话题卡：只写话题名和它负责什么，不写话题里的发言——
+ * 话题是另一个会话，它的新消息出现在这里会让人以为本群串了别的群的话。
+ */
 export function TopicCard({ topicId, fresh, itemId }: { topicId: string; fresh: boolean; itemId: string }) {
   const s = useAppSelect(pickTopics, shallow);
   const g = s.groups.find((item) => item.id === topicId);
@@ -808,6 +811,7 @@ export function TopicCard({ topicId, fresh, itemId }: { topicId: string; fresh: 
     );
   }
   const face = s.assistants.find((a) => a.id === topicFace(g));
+  const line = topicCardLine(g);
   const open = () => void selectGroup(g.id);
   return (
     <div className={`hov${fresh ? " enter" : ""}`} data-item-id={itemId}>
@@ -817,16 +821,14 @@ export function TopicCard({ topicId, fresh, itemId }: { topicId: string; fresh: 
           <span className="jt">{g.name}</span>
           {g.closedAt ? <StatusTag meta={{ text: t("已关闭"), icon: "archive", color: "", spin: false }} card /> : <button className="topic-enter" onClick={(event) => { event.stopPropagation(); open(); }}>{t("进入话题")} <Icon name="chev" size={13} /></button>}
         </div>
-        {/* 关了的：右上角已经标了「已关闭」，这里只写关闭时留的话 */}
-        {g.closedAt
-          ? g.closeNote ? <div className="topic-line"><span>{g.closeNote}</span></div> : null
-          : <div className="topic-line"><span>{spokenPreview(g, s.assistants)}</span></div>}
+        {/* 关了的：右上角已经标了「已关闭」，这里只写关闭时留的话；没关的写负责什么 */}
+        {line ? <div className="topic-line"><span>{line}</span></div> : null}
       </div>
     </div>
   );
 }
 
-/** 主对话里的话题卡：内容从 assistantTopics 实时取，话题有变化卡片原地更新。 */
+/** 主对话里的话题卡：同样只写话题名和它负责什么，不写话题里的发言。 */
 export function AssistantTopicCard({ topicId, fresh, itemId }: { topicId: string; fresh: boolean; itemId: string }) {
   const s = useAppSelect(pickTopics, shallow);
   const topic = (s.assistantTopics ?? []).find((item) => item.id === topicId);
@@ -838,6 +840,7 @@ export function AssistantTopicCard({ topicId, fresh, itemId }: { topicId: string
     );
   }
   const face = s.assistants.find((a) => a.id === topic.assistantId);
+  const line = topicCardLine(topic);
   const open = () => void openAssistantTopic(topic.assistantId, topic.id);
   return (
     <div className={`hov${fresh ? " enter" : ""}`} data-item-id={itemId}>
@@ -847,9 +850,7 @@ export function AssistantTopicCard({ topicId, fresh, itemId }: { topicId: string
           <span className="jt">{topic.name}</span>
           {topic.closedAt ? <StatusTag meta={{ text: t("已关闭"), icon: "archive", color: "", spin: false }} card /> : <button className="topic-enter" onClick={(event) => { event.stopPropagation(); open(); }}>{t("进入话题")} <Icon name="chev" size={13} /></button>}
         </div>
-        {topic.closedAt
-          ? topic.closeNote ? <div className="topic-line"><span>{topic.closeNote}</span></div> : null
-          : topic.last ? <div className="topic-line"><span>{plain(topic.last.text)}</span></div> : null}
+        {line ? <div className="topic-line"><span>{line}</span></div> : null}
       </div>
     </div>
   );

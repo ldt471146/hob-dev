@@ -386,6 +386,7 @@ export const conversationEn: Record<string, TranslationEntry> = {
   "归档这个助手": "Archive this assistant",
   "已完成": "Done",
   "话题已不存在": "Topic no longer exists",
+  "单独的话题，点开进入": "Separate topic — open it to read",
   "已关闭": "Closed",
   "进入话题": "Open topic",
   "{n} 位成员": "{n} members",

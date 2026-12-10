@@ -424,9 +424,10 @@ describe("群和助手", () => {
     const row = result.groupRows.find((entry) => entry.id === "g-topics");
     expect(row?.kind === "group" ? row.g.unread : null).toBe(3);
     expect(row?.kind === "group" ? row.g.busy : null).toEqual(["dev", "qa"]);
-    // 预览和时间取综合和各话题里最新的那条，出自话题就带上话题名；有话题在动，群在首页里跟着往上排
-    expect(row?.kind === "group" ? row.g.last?.text : null).toBe("话题里的新消息");
-    expect(row?.kind === "group" ? row.g.lastTopic : null).toBe("t-one");
+    // 预览只用综合自己的最后一条（话题是另一个会话，它的发言不算这个群的预览）；
+    // 排先后仍看综合和各话题里最新的那条，有话题在动群还是往上排
+    expect(row?.kind === "group" ? row.g.last?.text : null).toBe("综合里的最后一句");
+    expect(row?.kind === "group" ? row.g.last?.speaker : null).toBe("po");
     expect(row?.at).toBe(minsAgo(1));
     expect(row?.kind === "group" ? row.g.waiting : null).toBe(false);
     expect(
@@ -486,7 +487,7 @@ describe("群和助手", () => {
       at: minsAgo(25),
     });
 
-    // 2. 多话题助手汇总未读（1 + 2 + 3 = 6）、最新消息出自话题带 lastTopic、任一话题 busy 算在助手上
+    // 2. 多话题助手汇总未读（1 + 2 + 3 = 6）、任一话题 busy 算在助手上，预览不取话题里的话
     const result = homeGroups(
       {
         assistants: [single, planner],
@@ -504,11 +505,11 @@ describe("群和助手", () => {
     const plannerRow = result.rows.find((row) => row.id === "planner");
     expect(plannerRow?.kind === "assistant" ? plannerRow.a.unread : null).toBe(6);
     expect(plannerRow?.kind === "assistant" ? plannerRow.a.busy : null).toBe(true);
-    expect(plannerRow?.kind === "assistant" ? plannerRow.a.last?.text : null).toBe("周六上午十点上门看货");
-    expect(plannerRow?.kind === "assistant" ? plannerRow.a.lastTopic : null).toBe("搬家筹备");
+    // 预览只用主对话自己的最后一条：话题里的话不搬到这一行来（话题是另一个会话）
+    expect(plannerRow?.kind === "assistant" ? plannerRow.a.last?.text : null).toBe("主对话较旧消息");
     expect(plannerRow?.at).toBe(minsAgo(2));
 
-    // 3. 主对话消息最新时，不设 lastTopic
+    // 3. 主对话消息最新时预览还是它自己
     const mainLatest = homeGroups(
       {
         assistants: [{ ...planner, last: { text: "主对话刚刚说的", at: minsAgo(1) } }],
@@ -524,7 +525,6 @@ describe("群和助手", () => {
     );
     const mainRow = mainLatest.rows.find((row) => row.id === "planner");
     expect(mainRow?.kind === "assistant" ? mainRow.a.last?.text : null).toBe("主对话刚刚说的");
-    expect(mainRow?.kind === "assistant" ? mainRow.a.lastTopic : null).toBeUndefined();
 
     // 4. 话题里有 pending 提问卡（非 job），把多话题助手提进「等你处理」
     const attentionResult = homeGroups(
