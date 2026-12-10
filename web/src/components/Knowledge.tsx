@@ -3,7 +3,7 @@ import { Empty } from "./Empty.tsx";
 import { useEffect, useRef, useState } from "react";
 import { useMenu } from "./use-menu.ts";
 import { createPortal } from "react-dom";
-import { knowledgeGroup, type KnowledgeCollection, type KnowledgeEntry, type KnowledgeGroup } from "../../../shared/knowledge.ts";
+import { knowledgeAuthor, knowledgeGroup, type KnowledgeCollection, type KnowledgeEntry, type KnowledgeGroup } from "../../../shared/knowledge.ts";
 import type { AssistantSummary, GroupSummary } from "../../../shared/types.ts";
 import { SetNavHead } from "./SettingsParts.tsx";
 import { Icon } from "../icons.tsx";
@@ -240,6 +240,19 @@ export function EntryMenuActions({ entry, collections, category, join, rename, r
   </>;
 }
 
+/** 助手自己写进知识库的条目标出「谁写的」；用户上传和任务产出不标。 */
+export function EntryAuthor({ entry, assistants }: { entry: KnowledgeEntry; assistants: AssistantSummary[] }) {
+  if (entry.origin !== "assistant") return null;
+  const id = knowledgeAuthor(entry);
+  if (!id) return null;
+  const name = assistants.find((item) => item.id === id)?.name ?? id;
+  return (
+    <span className="knowledge-author" title={t("「{name}」写的 · {when} 更新", { name, when: fmtWhen(entry.updatedAt) })}>
+      {t("「{name}」写的", { name })}
+    </span>
+  );
+}
+
 function EntryRow({ entry, collections, assistants, selected, category }: { entry: KnowledgeEntry & { snippet?: string }; collections: KnowledgeCollection[]; assistants: AssistantSummary[]; selected: boolean; category: string }) {
   const menu = useMenu();
   const [joining, setJoining] = useState(false);
@@ -249,7 +262,9 @@ function EntryRow({ entry, collections, assistants, selected, category }: { entr
   const assistant = assistants.find((item) => item.id === entry.source?.assistantId);
   const source = entry.source;
   const index = entry.index?.state === "queued" || entry.index?.state === "indexing" ? t("正在建索引…") : entry.index?.state === "failed" ? t("未能建索引：{error}", { error: entry.index.error || t("未知原因") }) : entry.index?.state === "unsupported" ? t("这类文件还不能建索引") : "";
-  const meta = [entry.origin === "upload" ? t("上传") : assistant?.name, fmtWhen(entry.updatedAt), fmtBytes(entry.size), entry.versions?.length ? t("第 {n} 版", { n: entry.versions.length + 1 }) : "", index].filter(Boolean).join(" · ");
+  // 助手自己写的条目在下面的徽章里标「谁写的」，这里不再重复名字
+  const owner = entry.origin === "upload" ? t("上传") : entry.origin === "assistant" ? undefined : assistant?.name;
+  const meta = [owner, fmtWhen(entry.updatedAt), fmtBytes(entry.size), entry.versions?.length ? t("第 {n} 版", { n: entry.versions.length + 1 }) : "", index].filter(Boolean).join(" · ");
   return (
     <div className={`knowledge-row${selected ? " selected" : ""}`}>
       <div
@@ -270,6 +285,7 @@ function EntryRow({ entry, collections, assistants, selected, category }: { entr
           ) : <strong>{entry.name}</strong>}
           {entry.snippet || entry.description ? <span className="knowledge-description">{entry.snippet || entry.description}</span> : null}
           <span className="knowledge-meta">
+            <EntryAuthor entry={entry} assistants={assistants} />
             <span className="knowledge-meta-text">{meta}</span>
             <span className="knowledge-tags">
               {entry.collections.map((id) => {

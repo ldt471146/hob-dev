@@ -29,7 +29,7 @@ import { placeFields, placeOf, samePlace } from "./place.ts";
 import { resolveMovedPath } from "./layout.ts";
 import { availableDesktopTools, browserShellEnv, type DesktopToolSession } from "./desktop-tools.ts";
 import { imageConfigured } from "./image.ts";
-import { boundKnowledge, findKnowledgeTool, searchKnowledgeTool } from "./knowledge-tools.ts";
+import { boundKnowledge, deleteKnowledgeTool, findKnowledgeTool, saveKnowledgeTool, searchKnowledgeTool, updateKnowledgeTool } from "./knowledge-tools.ts";
 import { knowledgeLabels } from "../../shared/knowledge.ts";
 import { pluginCommandToolsForAssistant, pluginToolDisplayNames, pluginToolsForAssistant, type PluginToolOptions } from "./plugin-host.ts";
 import { archiveAssistantsDir, assistantJobsDir, engineDir } from "./config.ts";
@@ -613,7 +613,12 @@ export class JobManager {
       // 工作笔记：任务里改的版本记成 job，带上任务 id
       registerWorkingNotesTool(this.runtime, job.assistantId, job.id),
     ];
-    if (knowledge.length) customTools.push(searchKnowledgeTool(this.runtime, job.assistantId));
+    if (knowledge.length) customTools.push(
+      searchKnowledgeTool(this.runtime, job.assistantId),
+      saveKnowledgeTool(this.runtime, job.assistantId, job.id),
+      updateKnowledgeTool(this.runtime, job.assistantId),
+      deleteKnowledgeTool(this.runtime, job.assistantId),
+    );
     if (abilities.image) customTools.push(registerImageTool(this.runtime, job.id));
     customTools.push(...searchTools(this.runtime.home, () => this.runtime.settings.settings.search, () => this.runtime.settings.settings.providers));
     const desktop = await availableDesktopTools(

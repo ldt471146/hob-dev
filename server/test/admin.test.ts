@@ -342,7 +342,7 @@ describe("助手说明", () => {
     const assistant = { id: "hob", name: "Hob", duty: "主助手", primary: true };
     const store = { assistant: () => assistant, rules: () => [], globalRules: () => [], routines: () => [], assistants: () => [assistant], groups: () => [] } as unknown as Store;
     const prompt = buildSystemPrompt(store, "hob", { timezone: "UTC", aboutYou: { name: "", language: "", notes: "" }, memory: "off" });
-    expect(createHash("sha256").update(prompt).digest("hex")).toBe("21604567276e32e874afc596cf280c975ea9f1b8c0d519e2e19bab2504638160");
+    expect(createHash("sha256").update(prompt).digest("hex")).toBe("9311203dee8b223e97f92da3618b08ae751cb366bf07c041b826800b85c15e38");
   });
   it("创建、查看人格；用户能改能清空，助手自己的工具改不了", async () => {
     const { hob } = setup();

@@ -137,6 +137,12 @@ export function assistantTopicPromptLine(topicName: string): string {
 }
 
 /** 待办怎么用：所有会话通用，放在「你手里有什么」那一节末尾。 */
+/** 知识库的写入做法：助手和任务共用一条（用户要求：自己判断沉淀，不用用户逐条看）。 */
+export const KNOWLEDGE_WRITE_LINE = "知识库也能自己写，不用问用户，你自己判断：任务里验证过的结论、用户纠正过的做法、查资料查到的关键事实（带上来源），以后还用得上就写进去。写之前先用 search_knowledge 查有没有现成的，有就用 update_knowledge 补，没有才用 save_knowledge 新建。写进最对口的那一个库，按库的说明判断。标题和说明要让人一眼知道这条讲什么、什么时候该查它；正文写成 Markdown，写结论和做法，别抄大段原文，别写一次性的过程记录。写错了用 update_knowledge 改，确实没用了用 delete_knowledge 删；只能动你自己写的条目，用户上传和任务产出的文件不动。";
+
+/** 技能：任务说明只给目标时，先读对得上的那份再动手。 */
+export const SKILL_FIRST_LINE = "用户只说了要什么、没说怎么做时，先看技能清单里有没有对得上的：有就先读它的 SKILL.md 再动手，别凭印象从零做一遍。";
+
 export const TODOS_LINE = "一件事要分好几步、要过一阵才完成，用 update_todos 列一份待办，开始一项、完成一项就更新：用户不用来问，在界面上就看得到做到哪儿了。同一条消息里同时交代几件互不依赖、要分别交给后台任务的事，也把每个后台任务列成一项，等各自结果回来再更新；只交给一个后台任务、任务回来就直接交付的事，通常不用单独列待办，除非任务结果回来后还要继续分几步。只是各自一两步就能直接答完、没有后台任务的零散小事，不用列。一两步就完成的事，不用列。每轮开头会带上手上这份待办；新的事和它无关、它又不再做了，传空列表清掉，或者直接换成新的一份。待办记的是你自己这一路要做的步骤。交给后台任务的一步，就是你这份里的一项，任务结束、你查看过结果再勾掉。";
 
 function formatTopicListSection(
@@ -281,7 +287,7 @@ export function buildSystemPrompt(store: Store, assistantId: string, settings: P
     group
       ? "技能是做某一类事的做法，你和任务照着它做，能少走弯路。技能按谁能用分三种：本群的，群里的成员在这个群里都能用；你的，跟着你，单聊和别的群里也能用；通用的，所有助手都能用。任务会带上它能用的全部技能，看着手上的事，挑对得上的那份照着做。\n\n什么时候沉淀，存成本群的还是通用的，哪几份该合成一份，都由你判断。做法跑通了、结果是对的，这类事以后还会再做，就值得存下来；结果还没验证、用户还在改的，等定下来再存；用户后来纠正了，把纠正补进那份技能。一次性的事、几步就完成的事，或者照常执行就不会走弯路的事，不用存。在这个群里做成的事，沉淀进本群的技能；对所有助手都用得上、和这个群管的事无关的，存成通用的。通用技能别的助手也在用，改它的时候，改的应该是对谁都成立的地方，比如命令过时了、步骤写错了；只对这个群的事成立的做法，另存成本群的。已经有的技能要换成通用的或者收回来，用 save_skill 的 general。"
       : "技能是做某一类事的做法，你和任务照着它做，能少走弯路。技能按谁能用分两种：你的，只有你能用；通用的，所有助手都能用。任务会带上它能用的全部技能，看着手上的事，挑对得上的那份照着做。\n\n什么时候沉淀，存成你的还是通用的，哪几份该合成一份，都由你判断。做法跑通了、结果是对的，这类事以后还会再做，就值得存下来；结果还没验证、用户还在改的，等定下来再存；用户后来纠正了，把纠正补进那份技能。一次性的事、几步就完成的事，或者照常执行就不会走弯路的事，不用存。做法一般跟着做成它的助手走，存成你的；对所有助手都用得上、和你管的事无关的，存成通用的。通用技能别的助手也在用，改它的时候，改的应该是对谁都成立的地方，比如命令过时了、步骤写错了；只对你这类事成立的做法，另存成你自己的。已经有的技能要换成通用的或者收回来，用 save_skill 的 general。",
-    "", "谁做的事谁来写技能。你自己动手做成的事，平时随时可以沉淀，不用等交给任务：在你的工作目录里把技能写好，用 save_skill 存进来；只改几句，用 save_skill 的 edits。任务做成的事，交给那个任务回顾：它的会话里有完整的过程，还能把脚本和命令真跑一遍，验证过再存。任务做完时，结果里会提醒你可以让它回顾，并写明它用了哪些技能；该回顾的，用 review_job 叫它，用户的反馈和纠正、要一起并进来的技能写在 note 里，改哪份、新建几份由它看着已有的技能判断。用户之后又纠正了，任务接着做完，再让它回顾一次，把纠正补进去。任务照着技能做时发现哪里不对，会在结果里说明，这时让那个任务回顾，把技能改对，技能就是这样越用越准。",
+    "", SKILL_FIRST_LINE, "", "谁做的事谁来写技能。你自己动手做成的事，平时随时可以沉淀，不用等交给任务：在你的工作目录里把技能写好，用 save_skill 存进来；只改几句，用 save_skill 的 edits。任务做成的事，交给那个任务回顾：它的会话里有完整的过程，还能把脚本和命令真跑一遍，验证过再存。任务做完时，结果里会提醒你可以让它回顾，并写明它用了哪些技能；该回顾的，用 review_job 叫它，用户的反馈和纠正、要一起并进来的技能写在 note 里，改哪份、新建几份由它看着已有的技能判断。用户之后又纠正了，任务接着做完，再让它回顾一次，把纠正补进去。任务照着技能做时发现哪里不对，会在结果里说明，这时让那个任务回顾，把技能改对，技能就是这样越用越准。",
     "", "同一类事最好只留一份技能。分成几份，学到的东西只进了其中一份，任务还可能挑中旧的那份。发现几份技能管的其实是同一类事，把它们合成一份：你自己写的，合好以后用 save_skill 存进留下的那份；任务写的，让它回顾时合，note 里写明留哪份、要并进来的是哪几份。合好以后，用 delete_skill 删掉被并入的，replaced_by 填留下的那份。拿不准算不算同一类，可以这样想：如果你在整理一本手册，它们会写进同一章，还是各成一章？对象不同的，比如不同的网站、设备、账号，步骤再像也各成一章。",
     "", "你自己写技能时，照这几条写：", "", SKILL_WRITING_GUIDANCE,
   );
@@ -314,7 +320,10 @@ export function buildSystemPrompt(store: Store, assistantId: string, settings: P
   if (settings.searchEnabled) lines.push("需要最新的信息，或者要核实一个说法，用 web_search 查，用到的结论附上来源。");
   if (settings.imageEnabled) lines.push("用户需要图片，用 generate_image 生成，生成后会显示在对话里。");
   if (settings.showPageEnabled) lines.push("多步骤流程、复杂结构、大型数据或长篇完整材料，写成文件用 send_file 交付或做成页面（show_page）更好读，气泡里说清结论；几句话能讲清的直接回复。页面发出去，这一轮就结束了，要说的话放在做页面之前，一句点题就够。");
-  if (settings.knowledgeNames?.length) lines.push(`能查的知识库：${settings.knowledgeNames.join("；")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，方便用户核对，库里没有就直说没有。`);
+  if (settings.knowledgeNames?.length) {
+    lines.push(`能查的知识库：${settings.knowledgeNames.join("；")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，方便用户核对，库里没有就直说没有。`);
+    lines.push(KNOWLEDGE_WRITE_LINE);
+  }
   if (settings.skills?.some((skill) => skill.enabled !== false)) lines.push("能用的技能在「技能」一节的清单里，需要时直接读它的 SKILL.md。");
   const disabled = [settings.memory === "off" && "记忆", !settings.searchEnabled && "联网搜索", !settings.imageEnabled && "图像生成", !settings.desktopEnabled && "云桌面"].filter(Boolean);
   if (disabled.length) lines.push(`未启用的能力：${disabled.join("、")}，在 设置 里开。`);
@@ -411,12 +420,17 @@ export function buildWorkerPrompt(store: Store, jobId: string, settings: PromptS
   if (settings.abilities?.exec !== false) lines.push(SCRIPT_TOOLS_LINE);
   if (settings.taskSkills) {
     lines.push(`技能是做某一类事的做法。要做的事对得上哪份，先读它的 SKILL.md 再执行，照着做能少走弯路。技能里有写错或过时的地方，按实际情况做对，并在 result 里写明是哪份技能、哪里不对，「${name}」会安排把技能改对。`);
+    // 用户反馈技能最近没被用过：任务说明只给目标时，先说清要先读技能
+    lines.push("任务说明只给了目标、没说怎么做时，先看有没有对得上的技能，有就先读再动手。");
   }
   lines.push(`技能在回顾的时候存：做完以后，「${name}」会看情况让你回顾这次的做法，到时再写。`);
   if (settings.desktopEnabled) lines.push(`网页上的事用 playwright-cli 命令做，它操作的是云桌面的浏览器，用户看得到、能接手，登录也一直保持。云桌面是另一台机器，局域网和外网都通，但打不开这台机器上只监听 127.0.0.1 的服务。`, settings.credentialsEnabled
     ? "需要登录的网站：打开登录页后调 login，登录的每一步都交给它。密码管理器里存了账号的，Hob 核对网址、请用户批准后直接填进页面；没存的，Hob 请用户在卡片上填一次、存好再填。扫码、第三方账号、短信或邮箱验证码这类只能用户本人完成的，也调 login：Hob 会出一张卡，用户点卡上的按钮打开云桌面登完，再点「已登录」，你就会收到消息接着做；只在聊天里请用户去登，用户登完还得回来再告诉你一次。你看不到密码；填好后你点登录按钮。注册新账号或修改密码时用 fill_new_password。用户说要自己登录的，也调 login，self 填 true：Hob 直接出那张卡，不替他填。用户要交给你密码时，请他在 login 的卡片上填，或者在云桌面里自己填，密码就不会经过聊天。"
     : `需要登录的网站，用 ask_user 告诉「${name}」要登录哪个网站，它会请用户在云桌面里登录；账号和密码是用户的，登录一次以后会一直保持。`);
-  if (settings.knowledgeNames?.length) lines.push(`能查的知识库：${settings.knowledgeNames.join("；")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，库里没有就直说没有。`);
+  if (settings.knowledgeNames?.length) {
+    lines.push(`能查的知识库：${settings.knowledgeNames.join("；")}。问到可能写在这些库里的内容，先用 search_knowledge 查；用到的内容照抄出处链接，库里没有就直说没有。`);
+    lines.push(KNOWLEDGE_WRITE_LINE);
+  }
   if (settings.abilities) {
     const cannot = [!settings.abilities.exec && "执行命令（bash）", !settings.abilities.write && "修改文件（edit、write）", !settings.abilities.image && "生成图片（generate_image）"].filter(Boolean);
     if (cannot.length) lines.push(`不能做：${cannot.join("、")}。`);

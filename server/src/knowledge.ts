@@ -24,6 +24,14 @@ function jobIdFromPath(rel: string): string | undefined {
 
 type Entry = KnowledgeEntry & { sourceKey?: string };
 type CollectInput = { origin: "output" | "chat"; path: string; name?: string; description?: string; assistantId: string; itemId?: string; jobId?: string; topicId?: string };
+/** 助手写一条（save_knowledge）：正文、标题、说明是必填，来源和标签可选。 */
+export type AssistantEntryInput = { collectionId: string; name: string; content: string; description: string; sourceRef?: string; tags?: string[]; author: { assistantId: string; jobId?: string } };
+/** 改助手写的条目：没给的字段不动；sourceRef / tags 给空值表示清掉。 */
+export type AssistantEntryPatch = { name?: string; content?: string; description?: string; sourceRef?: string | null; tags?: string[]; collections?: string[] };
+/**
+ * 写的结果：saved=新建或更新了；conflict=库里已有同名（name）或同内容（content）的条目，但那条不是助手写的，不能动它。
+ */
+export type AssistantEntryResult = { kind: "saved"; entry: Entry; updated: boolean } | { kind: "conflict"; entry: Entry; reason: "name" | "content" };
 type Query = { origin?: string; collection?: string; kind?: string; assistantId?: string; groupId?: string; topicId?: string; exact?: boolean; q?: string; before?: string; limit?: number };
 type Collection = Omit<KnowledgeCollection, "count">;
 type CreateCollectionInput = { name: string; description?: string; domain?: KnowledgeDomain; scope?: KnowledgeScope; groups?: string[]; assistants?: string[] };
@@ -571,6 +579,155 @@ export class KnowledgeStore {
       const entry = all.find((e) => e.id === id);
       if (!entry) return false;
       const kept = all.filter((e) => e.id !== id);
+      this.write("entries.json", kept);
+      this.cleanup([entry], kept);
+      this.removeUnusedIndex(entry.hash, kept);
+      this.changed();
+      return true;
+    });
+  }
+
+  /** 按「库 + 标题」找条目：update_knowledge / delete_knowledge 定位用。 */
+  async entryNamed(collectionId: string, name: string): Promise<Entry | undefined> {
+    await this.whenIdle();
+    return this.entries().find((entry) => entry.name === name && entry.collections.includes(collectionId));
+  }
+
+  /** 助手写的正文落在 blobs/<哈希>.md：同样的内容只存一份，和上传的文件共用这套去重。 */
+  private writeEntryBlob(hash: string, content: string): string {
+    const path = join(this.root, "blobs", `${hash}.md`);
+    mkdirSync(dirname(path), { recursive: true });
+    if (!existsSync(path)) writeFileSync(path, content, { mode: 0o600 });
+    // 列表里的关键词片段读 text/<哈希>.txt（见 list）；已经在了就不重写
+    const textPath = join(this.root, "text", `${hash}.txt`);
+    mkdirSync(join(this.root, "text"), { recursive: true });
+    if (!existsSync(textPath)) writeFileSync(textPath, Buffer.from(content).subarray(0, 64 * 1024), { mode: 0o600 });
+    return path;
+  }
+
+  /**
+   * 助手往库里写一条（save_knowledge）。
+   * 同一个库里同名、或正文哈希相同的助手写的条目：就地更新（保留 id，updatedAt 刷新）。
+   * 同名的如果是用户上传 / 任务产出的文件，不动它，返回 conflict 交给调用方说清楚。
+   */
+  saveAssistantEntry(input: AssistantEntryInput): Promise<AssistantEntryResult> {
+    return this.enqueue(() => {
+      const collection = this.collections().find((item) => item.id === input.collectionId);
+      if (!collection) throw new Error("知识库不存在");
+      const data = Buffer.from(input.content, "utf8");
+      const hash = createHash("sha256").update(data).digest("hex");
+      const entries = this.entries();
+      const inside = entries.filter((entry) => entry.collections.includes(collection.id));
+      const sameName = inside.find((entry) => entry.name === input.name);
+      const sameHash = inside.find((entry) => entry.hash === hash);
+      const now = this.timestamp(entries);
+      const target = sameName ?? sameHash;
+      if (target && target.origin !== "assistant") {
+        return { kind: "conflict", entry: target, reason: target === sameName ? "name" : "content" };
+      }
+      const path = this.writeEntryBlob(hash, input.content);
+      const apply = (entry: Entry): void => {
+        entry.name = input.name;
+        entry.description = input.description;
+        entry.kind = "markdown";
+        entry.updatedAt = now;
+        // 这次没给来源 / 标签就留着原来的：重写同一条时不会把上次补的丢掉（要清掉用 update_knowledge）
+        if (input.sourceRef) entry.sourceRef = input.sourceRef;
+        if (input.tags?.length) entry.tags = [...input.tags];
+      };
+      if (target) {
+        const oldHash = target.hash;
+        if (oldHash !== hash) {
+          target.versions = [...(target.versions ?? []), { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt }];
+          target.path = path;
+          target.hash = hash;
+          target.size = data.length;
+          target.index = { state: "queued" };
+          this.schedule(target);
+          this.removeUnusedIndex(oldHash, entries);
+        }
+        apply(target);
+        this.write("entries.json", entries);
+        this.changed();
+        return { kind: "saved", entry: target, updated: true };
+      }
+      const entry: Entry = {
+        id: newId("k-"),
+        origin: "assistant",
+        name: input.name,
+        description: input.description,
+        kind: "markdown",
+        path,
+        hash,
+        size: data.length,
+        createdAt: now,
+        updatedAt: now,
+        collections: [collection.id],
+        author: { ...input.author },
+        ...(input.sourceRef ? { sourceRef: input.sourceRef } : {}),
+        ...(input.tags?.length ? { tags: [...input.tags] } : {}),
+      };
+      entries.push(entry);
+      entry.index = { state: "queued" };
+      this.schedule(entry);
+      this.write("entries.json", entries);
+      this.changed();
+      return { kind: "saved", entry, updated: false };
+    });
+  }
+
+  /** 改助手写的条目（update_knowledge）。别的来源的条目一律不动，越权就报错。 */
+  editAssistantEntry(id: string, patch: AssistantEntryPatch): Promise<Entry | undefined> {
+    return this.enqueue(() => {
+      const all = this.entries();
+      const entry = all.find((item) => item.id === id);
+      if (!entry) return;
+      if (entry.origin !== "assistant") throw new Error("只有助手自己写的条目能改；用户上传和任务产出的文件不动。");
+      let contentChanged = false;
+      if (patch.content !== undefined) {
+        const data = Buffer.from(patch.content, "utf8");
+        const hash = createHash("sha256").update(data).digest("hex");
+        if (hash !== entry.hash) {
+          const oldHash = entry.hash;
+          entry.versions = [...(entry.versions ?? []), { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt }];
+          entry.path = this.writeEntryBlob(hash, patch.content);
+          entry.hash = hash;
+          entry.size = data.length;
+          entry.kind = "markdown";
+          entry.index = { state: "queued" };
+          this.schedule(entry);
+          this.removeUnusedIndex(oldHash, all);
+          contentChanged = true;
+        }
+      }
+      if (patch.name !== undefined) entry.name = patch.name;
+      if (patch.description !== undefined) entry.description = patch.description;
+      if (patch.sourceRef !== undefined) { if (patch.sourceRef) entry.sourceRef = patch.sourceRef; else delete entry.sourceRef; }
+      if (patch.tags !== undefined) { if (patch.tags.length) entry.tags = [...patch.tags]; else delete entry.tags; }
+      if (patch.collections !== undefined) {
+        const ids = [...new Set(patch.collections)];
+        if (ids.some((collectionId) => !this.collections().some((item) => item.id === collectionId))) throw new Error("知识库不存在");
+        const wasIndexed = entry.collections.length > 0;
+        entry.collections = ids;
+        if (!wasIndexed && ids.length) { entry.index = { state: "queued" }; this.schedule(entry); }
+        if (wasIndexed && !ids.length) { delete entry.index; this.removeUnusedIndex(entry.hash, all); }
+      }
+      // 改名、打标签、换库不算更新：updatedAt 跟着内容（和说明）走
+      if (contentChanged || patch.description !== undefined) entry.updatedAt = this.timestamp(all);
+      this.write("entries.json", all);
+      this.changed();
+      return entry;
+    });
+  }
+
+  /** 删助手写的条目（delete_knowledge）：blob 没有别的条目引用就一起删掉。 */
+  deleteAssistantEntry(id: string): Promise<boolean> {
+    return this.enqueue(() => {
+      const all = this.entries();
+      const entry = all.find((item) => item.id === id);
+      if (!entry) return false;
+      if (entry.origin !== "assistant") throw new Error("只有助手自己写的条目能删；用户上传和任务产出的文件不动。");
+      const kept = all.filter((item) => item.id !== id);
       this.write("entries.json", kept);
       this.cleanup([entry], kept);
       this.removeUnusedIndex(entry.hash, kept);

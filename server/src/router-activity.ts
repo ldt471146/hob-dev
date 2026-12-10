@@ -30,6 +30,9 @@ export function activityLabel(name: string, args: Record<string, unknown> = {}, 
     case "show_page": labelText = withValue(t("生成页面"), value("title")); break;
     case "find_knowledge": labelText = withValue(t("正在查找资料"), value("query")); break;
     case "search_knowledge": labelText = withValue(t("正在搜索知识库"), value("query")); break;
+    case "save_knowledge": labelText = withValue(t("写进知识库"), value("name")); break;
+    case "update_knowledge": labelText = withValue(t("改知识库条目"), value("name")); break;
+    case "delete_knowledge": labelText = t("删知识库条目"); break;
     case "web_search": labelText = withValue(t("搜索"), value("query")); break;
     case "web_fetch": labelText = t("读取网页"); break;
     case "browser_open": { let target = value("url"); try { target = new URL(target).hostname; } catch { /* 保留原地址 */ } labelText = t("浏览器 · 打开 {target}", { target }); break; }

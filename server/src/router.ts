@@ -41,7 +41,7 @@ import { scriptToolList } from "./script-tools.ts";
 import { proxyEnvironment } from "./network-proxy.ts";
 import { buildRouterTools } from "./router-tools.ts";
 import { isInPagesDir, lookupFile } from "./files.ts";
-import { boundKnowledge, boundKnowledgeLabels, formatKnowledge, KNOWLEDGE_INTRO } from "./knowledge-tools.ts";
+import { boundKnowledge, boundKnowledgeLabels, formatKnowledge, KNOWLEDGE_INTRO, KNOWLEDGE_TOOL_NAMES } from "./knowledge-tools.ts";
 import { MEMORY_TOOL_PATTERNS } from "./memory.ts";
 import { buildSystemPrompt, type PromptModel } from "./prompt.ts";
 import { visibleSkills } from "./skills.ts";
@@ -1018,7 +1018,7 @@ export class RouterManager {
     });
     state.toolLabels = new Map(tools.map((tool) => [tool.name, tool.label]));
     state.session = opened.session;
-    if (!state.knowledgeNames.length) refreshSystemPrompt(opened.session, opened.session.getActiveToolNames().filter((name) => name !== "search_knowledge"));
+    if (!state.knowledgeNames.length) refreshSystemPrompt(opened.session, opened.session.getActiveToolNames().filter((name) => !(KNOWLEDGE_TOOL_NAMES as readonly string[]).includes(name)));
     state.manager = opened.manager;
     state.opening = undefined;
     opened.session.subscribe((event) => this.onSessionEvent(state, assistant.id, event));
@@ -1038,8 +1038,9 @@ export class RouterManager {
     state.knowledgeNames = boundKnowledgeLabels(this.runtime, state.assistantId);
     const primary = this.store.assistant(state.assistantId)?.primary === true;
     const isGroupOwner = this.isGroupOwner(state.place.groupId, state.assistantId);
-    const names = state.session!.getActiveToolNames().filter((name) => name !== "search_knowledge" && (!state.place.groupId || name === "tool_search" || state.toolLabels?.has(name) || groupTool(name, primary, isGroupOwner)));
-    if (state.knowledgeNames.length) names.push("search_knowledge");
+    const knowledge = KNOWLEDGE_TOOL_NAMES as readonly string[];
+    const names = state.session!.getActiveToolNames().filter((name) => !knowledge.includes(name) && (!state.place.groupId || name === "tool_search" || state.toolLabels?.has(name) || groupTool(name, primary, isGroupOwner)));
+    if (state.knowledgeNames.length) names.push(...knowledge);
     refreshSystemPrompt(state.session!, names);
   }
 

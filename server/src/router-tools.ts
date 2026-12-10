@@ -29,7 +29,7 @@ import { prepareFillNewPassword } from "./new-password.ts";
 import { cronToChinese, timePointText } from "./cron-text.ts";
 import { newId } from "./ids.ts";
 import { isValidTopicId, placeFields, placeOf, samePlace } from "./place.ts";
-import { findKnowledgeTool, searchKnowledgeTool } from "./knowledge-tools.ts";
+import { deleteKnowledgeTool, findKnowledgeTool, saveKnowledgeTool, searchKnowledgeTool, updateKnowledgeTool } from "./knowledge-tools.ts";
 import { generateImage, imageConfigured } from "./image.ts";
 import { assistantForPlace, defaultWorkRef, jobModel, noteOf, thinkingLevelsOf, usableRefs } from "./models.ts";
 import { overviewTool } from "./overview.ts";
@@ -1947,7 +1947,7 @@ export function buildRouterTools(
   const notesSource: NotesSource = place?.groupId
     ? { kind: "chat", id: `group:${place.groupId}` }
     : place?.topicId ? { kind: "chat", id: `topic:${place.topicId}` } : { kind: "chat" };
-  tools.push(updateTodosTool(runtime, { assistantId, ...(place ? { place } : {}) }), workingNotesTool(runtime, assistantId, notesSource), findKnowledgeTool(runtime), searchKnowledgeTool(runtime, assistantId), ...searchTools(runtime.home, () => runtime.settings.settings.search, () => runtime.settings.settings.providers));
+  tools.push(updateTodosTool(runtime, { assistantId, ...(place ? { place } : {}) }), workingNotesTool(runtime, assistantId, notesSource), findKnowledgeTool(runtime), searchKnowledgeTool(runtime, assistantId), saveKnowledgeTool(runtime, assistantId), updateKnowledgeTool(runtime, assistantId), deleteKnowledgeTool(runtime, assistantId), ...searchTools(runtime.home, () => runtime.settings.settings.search, () => runtime.settings.settings.providers));
   return tools;
 }
 

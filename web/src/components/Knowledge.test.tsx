@@ -5,7 +5,7 @@ import type { KnowledgeEntry } from "../../../shared/knowledge.ts";
 
 vi.mock("../store.ts", () => ({ patchKnowledgeEntry: vi.fn(), fileUrl: (path: string) => path }));
 import { patchKnowledgeEntry } from "../store.ts";
-import { CollectionChoices, EntryMenuActions, collectionDeleteText } from "./Knowledge.tsx";
+import { CollectionChoices, EntryAuthor, EntryMenuActions, collectionDeleteText } from "./Knowledge.tsx";
 
 const entry: KnowledgeEntry = { id: "k-1", origin: "output", name: "报告", kind: "text", path: "/report.txt", hash: "hash", size: 10, createdAt: "2026-01-01", updatedAt: "2026-01-01", collections: ["a"] };
 const collections = [{ id: "a", name: "甲", count: 1, createdAt: "2026-01-01" }, { id: "b", name: "乙", count: 0, createdAt: "2026-01-01" }];
@@ -26,5 +26,19 @@ describe("知识库管理", () => {
   });
   it("删库确认说明会一起删除的文件", () => {
     expect(collectionDeleteText("甲")).toBe("删除知识库「甲」？直接上传到这里、又不在别的知识库里的文件会一起删除，其余文件只是移出。");
+  });
+
+  it("助手自己写的条目标出「谁写的」，用户上传和任务产出不标", () => {
+    const assistants = [{ id: "hob", name: "Hob" }, { id: "ops", name: "运维" }] as never[];
+    const written = { ...entry, origin: "assistant" as const, author: { assistantId: "ops" }, updatedAt: "2026-12-10T05:00:00.000Z" };
+    const html = renderToStaticMarkup(<EntryAuthor entry={written} assistants={assistants} />);
+    expect(html).toContain("「运维」写的");
+    expect(html).toContain("knowledge-author");
+    // 说明里带上谁写的和更新时间，鼠标停在徽章上看得到
+    expect(html).toContain("更新");
+    expect(renderToStaticMarkup(<EntryAuthor entry={entry} assistants={assistants} />)).toBe("");
+    expect(renderToStaticMarkup(<EntryAuthor entry={{ ...entry, origin: "upload" }} assistants={assistants} />)).toBe("");
+    // 助手不在了就退回 id，不至于什么都不显示
+    expect(renderToStaticMarkup(<EntryAuthor entry={{ ...written, author: { assistantId: "gone" } }} assistants={assistants} />)).toContain("「gone」写的");
   });
 });

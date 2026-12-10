@@ -282,6 +282,7 @@
 .knowledge-description, .knowledge-meta { color: var(--text2); font-size: 12px; }
 .knowledge-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .knowledge-meta-text { flex: 0 1 auto; }
+.knowledge-author { flex: none; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .knowledge-tags { display: flex; gap: 5px; overflow: hidden; }
 .knowledge-tags span { font-size: 11px; border-radius: 5px; padding: 2px 6px; background: var(--field); color: var(--text2); }
 .knowledge-source, .knowledge-more { color: var(--text2); padding: 8px; font-size: 12px; }

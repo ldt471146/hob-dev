@@ -9,7 +9,7 @@ export type ScriptTool = ToolDefinition<any, any> & { hidden?: boolean };
 
 /** A single allowlist keeps conversation-only tools out; plugin host can append its tools here. */
 export function scriptToolList(tools: ScriptTool[], knowledgeEnabled: boolean, pluginTools: ScriptTool[] = [], commandTools: ScriptTool[] = []): ScriptTool[] {
-  const names = new Set(["web_search", "web_fetch", "find_knowledge", "generate_image", ...(knowledgeEnabled ? ["search_knowledge"] : [])]);
+  const names = new Set(["web_search", "web_fetch", "find_knowledge", "generate_image", ...(knowledgeEnabled ? ["search_knowledge", "save_knowledge", "update_knowledge", "delete_knowledge"] : [])]);
   return [...strictTools(tools.filter((tool) => names.has(tool.name))), ...pluginTools, ...commandTools];
 }
 

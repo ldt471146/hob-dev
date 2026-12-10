@@ -2,8 +2,11 @@
 
 import type { FileKind } from "./types.ts";
 
-/** 怎么进来的：助手产出、对话上传（这两类自动收，不建索引），或在知识库里上传。 */
-export type KnowledgeOrigin = "output" | "chat" | "upload";
+/**
+ * 怎么进来的：助手产出、对话上传（这两类自动收，不建索引），在知识库里上传，或者助手自己写进来的（save_knowledge）。
+ * assistant 这一类是助手自己判断沉淀的，只有它能改能删（见 knowledge-tools.ts）。
+ */
+export type KnowledgeOrigin = "output" | "chat" | "upload" | "assistant";
 
 /** 页面上的类型筛选；一条只属于一组，由 FileKind 决定（见 knowledgeGroup）。 */
 export type KnowledgeGroup = "image" | "document" | "table" | "page" | "other";
@@ -28,6 +31,12 @@ export interface KnowledgeEntry {
   updatedAt: string; // 只跟内容走（新版本时更新），改名和整理不动；列表按它排序
   versions?: KnowledgeVersion[]; // 旧版本，旧的在前
   source?: { assistantId: string; itemId?: string; jobId?: string; topicId?: string }; // 出处
+  /** origin=assistant 时：谁写的（任务里写的带上任务 id）。页面据此标「谁写的」。 */
+  author?: { assistantId: string; jobId?: string };
+  /** 助手写条目时给的来源：链接或文件路径。 */
+  sourceRef?: string;
+  /** 助手写条目时给的标签。 */
+  tags?: string[];
   collections: string[]; // 所在的用户知识库 id
   index?: KnowledgeIndex; // 二期：只在条目属于至少一个用户知识库时有
 }
@@ -204,6 +213,19 @@ export interface KnowledgePage {
   entries: (KnowledgeEntry & { snippet?: string })[]; // snippet：关键词命中文字时的前后片段
   hasMore: boolean;
   collections: KnowledgeCollection[];
+}
+
+/**
+ * 谁写的：助手自己写的看 author，助手产出（任务交的文件、图片）看 source，其余（用户上传）没有。
+ * 页面上用 assistantId 换名字。
+ */
+export function knowledgeAuthor(entry: KnowledgeEntry): string | undefined {
+  return entry.author?.assistantId ?? entry.source?.assistantId;
+}
+
+/** 助手写的条目才允许改、删（用户上传和任务产出的文件不动）。 */
+export function editableEntry(entry: KnowledgeEntry): boolean {
+  return entry.origin === "assistant";
 }
 
 /** 类型筛选的分组。 */

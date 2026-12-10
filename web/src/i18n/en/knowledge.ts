@@ -7,6 +7,8 @@ export const knowledgeEn: Record<string, TranslationEntry> = {
   "所有知识库": "All libraries",
   "还没写说明，助手不会知道什么时候该查它": "No description yet — the assistant won't know when to look here",
   "编辑这个库": "Edit this library",
+  "「{name}」写的": "Written by {name}",
+  "「{name}」写的 · {when} 更新": "Written by {name} · updated {when}",
   "编辑「{name}」": "Edit “{name}”",
   "库里的说明决定助手什么时候会来查。没有说明的库，助手只知道名字。": "A library's description is what tells the assistant when to look here. Without one it only sees the name.",
   "有 {n} 个库还没写说明，助手不会知道什么时候该查它。": "{n} libraries have no description yet — the assistant won't know when to look in them.",
