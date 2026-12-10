@@ -50,11 +50,11 @@ export type ConversationEntry =
   | { kind: "assistant"; id: string; a: AssistantRowData; pinned: boolean; hidden: boolean; order?: number; listOrder?: number; at?: string; since: string }
   | { kind: "group"; id: string; g: GroupRowData; pinned: boolean; hidden: false; order?: number; listOrder?: number; at?: string; since: string };
 
-/** 首页那行多话题助手：主对话和各话题合起来——未读相加、最近一条出自哪个话题。 */
-export type AssistantRowData = AssistantSummary & { lastTopic?: string };
+/** 首页那行多话题助手：主对话和各话题合起来——未读相加、忙闲合并；预览只用主对话自己的最后一条。 */
+export type AssistantRowData = AssistantSummary;
 
-/** 首页那行群：综合和各话题合起来——最近一条出自哪个话题、有没有话题在等你回答。 */
-export type GroupRowData = GroupSummary & { lastTopic?: string; waiting?: boolean };
+/** 首页那行群：综合和各话题合起来——未读相加、有没有话题在等你回答；预览只用综合自己的最后一条。 */
+export type GroupRowData = GroupSummary & { waiting?: boolean };
 
 /**
  * 助手和群归一成一种行：置顶、位置、最近消息都取出来。
@@ -82,14 +82,11 @@ export function conversations(
       };
     }
     const topics = assistantTopics.filter((topic) => topic.assistantId === a.id);
-    const candidates: { last: { text: string; at: string }; topicName?: string }[] = [];
-    if (a.last) candidates.push({ last: a.last });
-    for (const topic of topics) if (topic.last) candidates.push({ last: topic.last, topicName: topic.name });
-    const latest = candidates.sort((x, y) => y.last.at.localeCompare(x.last.at))[0];
+    // 最近一条只取主对话自己的：话题是另一个会话，它的发言不当成这里的预览（只用来排先后）
+    const candidates = [a, ...topics].filter((x) => x.last);
+    const latest = candidates.sort((x, y) => y.last!.at.localeCompare(x.last!.at))[0];
     const row: AssistantRowData = {
       ...a,
-      ...(latest ? { last: latest.last } : {}),
-      ...(latest?.topicName ? { lastTopic: latest.topicName } : {}),
       unread: a.unread + topics.reduce((sum, topic) => sum + topic.unread, 0),
       busy: a.busy || topics.some((topic) => topic.busy),
     };
@@ -102,22 +99,20 @@ export function conversations(
       since: a.createdAt,
       ...(a.pinOrder !== undefined ? { order: a.pinOrder } : {}),
       ...(a.listOrder !== undefined ? { listOrder: a.listOrder } : {}),
-      ...(latest?.last.at ? { at: latest.last.at } : {}),
+      ...(latest?.last?.at ? { at: latest.last.at } : {}),
     };
   });
   for (const g of groups) {
     if (g.parentId) continue;
     const topics = topicsOf(groups, g.id);
     const pref = prefs[g.id];
-    // 最近一条：综合和各话题里最新的那条，出自话题就记下话题名
+    // 排先后看综合和各话题里最新的那条；预览只写综合自己的最后一条，不把话题的发言当成这个群的
     const latest = [g, ...topics].filter((x) => x.last).sort((x, y) => y.last!.at.localeCompare(x.last!.at))[0];
     rows.push({
       kind: "group",
       id: g.id,
       g: {
         ...g,
-        ...(latest?.last ? { last: latest.last } : {}),
-        ...(latest && latest.id !== g.id ? { lastTopic: latest.name } : {}),
         unread: g.unread + topics.reduce((sum, t) => sum + t.unread, 0),
         busy: [...new Set([...g.busy, ...topics.flatMap((t) => t.busy)])],
         waiting: Object.values(approvals).some((a) => a.status === "pending" && a.source !== "job" && (a.groupId === g.id || topics.some((t) => t.id === a.groupId))),

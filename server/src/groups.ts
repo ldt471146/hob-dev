@@ -20,6 +20,7 @@ import { filterSafeFiles } from "./files.ts";
 import { reactionsList } from "./store.ts";
 import { patchOverrides } from "./topic-config.ts";
 import { mayBeNoReply, saysNoReply, stripNoReply } from "../../shared/no-reply.ts";
+import { stripThinking } from "../../shared/thinking-tags.ts";
 import { extractMentions } from "../../shared/mention.ts";
 import { clearTodos, readTodos, todosBusy } from "./todos.ts";
 import { groupTodosPath } from "./config.ts";
@@ -1515,9 +1516,11 @@ export class GroupManager {
     const id = turn.itemId;
     turn.itemId = undefined;
     turn.pending = undefined;
+    // 模型写在 <thinking> 里的内部推理不落盘（流式时 router 已经剥过，这里兜住整段）
+    const spoken = stripThinking(text);
     // NO_REPLY 这个词永远不显示：去掉之后什么都不剩，就当作这一段没说；事件那一轮回了 NO_REPLY 的这一段整段不写
-    const visible = turn.event && saysNoReply(text) ? "" : stripNoReply(text);
-    if (saysNoReply(text)) turn.silent = true;
+    const visible = turn.event && saysNoReply(spoken) ? "" : stripNoReply(spoken);
+    if (saysNoReply(spoken)) turn.silent = true;
     if (!visible) {
       // 只流出了空白（工具调用前的换行）：把那条流式条目收掉，重启时才不会当成中断
       if (id) this.bus.emit({ type: "group-item", groupId: gid, item: this.append(gid, { kind: "assistant", speaker: assistantId, text: "" }, id) });

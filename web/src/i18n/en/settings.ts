@@ -61,7 +61,6 @@ export const settingsEn: Record<string, TranslationEntry> = {
   "、": ", ",
   "；": "; ",
   "：": ": ",
-  "「{topic}」": "“{topic}” · ",
   "一般": "Basic",
   "较强": "Strong",
   "强": "Very strong",

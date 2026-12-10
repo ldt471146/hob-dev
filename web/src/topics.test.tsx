@@ -1,10 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { AssistantSummary, GroupSummary, Routine } from "../../shared/types.ts";
+import type { AssistantSummary, AssistantTopicSummary, GroupSummary, Routine } from "../../shared/types.ts";
 
 // 组件只看 store 里的数据；动作换成可断言的空函数（服务端行为另在 topics-mock.test.ts 里测）。
 const selected: string[] = [];
-const state = vi.hoisted(() => ({ groups: [] as GroupSummary[], assistants: [] as AssistantSummary[], gsel: null as string | null, groupItems: {}, jobs: {} as Record<string, unknown>, routines: [] as Routine[] }));
+const state = vi.hoisted(() => ({ groups: [] as GroupSummary[], assistants: [] as AssistantSummary[], assistantTopics: [] as AssistantTopicSummary[], gsel: null as string | null, groupItems: {}, jobs: {} as Record<string, unknown>, routines: [] as Routine[] }));
 
 vi.mock("./store.ts", () => ({
   useApp: () => state,
@@ -30,7 +30,7 @@ vi.mock("react-dom", async (importOriginal) => ({ ...(await importOriginal<typeo
 
 import { topicFace, topicGroups, topicPreview, groupSidebarFor, partitionTopics } from "../src/topics.ts";
 import { ClosedTopic, GroupSidebar, NewTopicDialog, PlaceJobs, TopicClose, TopicRow, membersLine } from "./components/Topics.tsx";
-import { TopicCard } from "./components/Items.tsx";
+import { AssistantTopicCard, TopicCard } from "./components/Items.tsx";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 8, h, m).toISOString();
 
@@ -53,6 +53,10 @@ function group(id: string, extra: Partial<GroupSummary> = {}): GroupSummary {
 }
 
 const assistants = [asst("po", "产品负责人"), asst("dev", "开发"), asst("qa", "测试")];
+
+function assistantTopic(id: string, assistantId: string, extra: Partial<AssistantTopicSummary> = {}): AssistantTopicSummary {
+  return { id, assistantId, name: id, createdAt: at(8), createdBy: "user", unread: 0, busy: false, ...extra };
+}
 
 const host = group("g-topics", { name: "Hob 开发" });
 const doing = group("t-remember", {
@@ -237,18 +241,54 @@ describe("话题行和话题卡", () => {
     expect(unpinnedIdx).toBeGreaterThan(pinnedIdx);
   });
 
-  it("话题卡写名字、最后一条和「进入话题」，关了的写已关闭和结论", () => {
+  it("话题卡写名字和它负责什么、给「进入话题」，关了的写已关闭和结论", () => {
     setState([host, doing], "g-topics");
     selected.length = 0;
     const html = render(<TopicCard topicId="t-remember" fresh={false} itemId="gt-6" />);
     expect(html).toContain("登录页加「记住我」");
     expect(html).toContain("进入话题");
-    expect(html).toContain("开发：收到，在做了");
+    // 负责什么（群/话题档案里的 purpose），不是话题里最后一句发言
+    expect(html).toContain("这个群负责的事");
+    expect(html).not.toContain("收到，在做了");
     setState([host, closedDone], "g-topics");
     const closed = render(<TopicCard topicId="t-export-month" fresh={false} itemId="gt-9" />);
     expect(closed).toContain("已关闭");
     expect(closed).toContain("4 条完成标准都过了，已上线");
     expect(closed).not.toContain("进入话题");
+  });
+
+  it("话题卡不随话题里的新消息变化：话题是另一个会话，它的发言不出现在父群的对话里", () => {
+    setState([host, doing], "g-topics");
+    const before = render(<TopicCard topicId="t-remember" fresh={false} itemId="gt-6" />);
+    // 话题里刚说了一句新话（另一个会话的内容）
+    const talked = { ...doing, last: { at: at(12, 30), speaker: "dev", text: "我把别的群的结论贴过来了" }, unread: 5 };
+    setState([host, talked], "g-topics");
+    const after = render(<TopicCard topicId="t-remember" fresh={false} itemId="gt-6" />);
+    expect(after).not.toContain("我把别的群的结论贴过来了");
+    expect(after).not.toContain("开发：");
+    // 卡片本身一个字节都不变（不会「旧位置 + 新内容」）
+    expect(after).toBe(before);
+    // 还是能点进去
+    expect(after).toContain("进入话题");
+  });
+
+  it("话题没写负责什么：卡片写一句「单独的话题」，不拿最后一句凑", () => {
+    const bare = group("t-bare", { name: "大数据毕设", parentId: "g-topics", purpose: "", last: { at: at(9, 10), speaker: "po", text: "毕设调度官的长回复" } });
+    setState([host, bare], "g-topics");
+    const html = render(<TopicCard topicId="t-bare" fresh={false} itemId="gt-7" />);
+    expect(html).toContain("大数据毕设");
+    expect(html).toContain("单独的话题，点开进入");
+    expect(html).not.toContain("毕设调度官的长回复");
+  });
+
+  it("助手话题卡同理：只写话题名，不写话题里的最后一条", () => {
+    setState([host], "g-topics");
+    state.assistantTopics = [assistantTopic("tp-1", "po", { name: "搬家筹备", last: { text: "周六上午十点上门看货", at: at(9) }, unread: 2, busy: false })];
+    const html = render(<AssistantTopicCard topicId="tp-1" fresh={false} itemId="a-8" />);
+    state.assistantTopics = [];
+    expect(html).toContain("搬家筹备");
+    expect(html).not.toContain("周六上午十点上门看货");
+    expect(html).toContain("进入话题");
   });
 
   it("话题已经不在了：卡片写一句，不给入口", () => {

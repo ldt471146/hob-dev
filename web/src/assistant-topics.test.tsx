@@ -321,7 +321,9 @@ describe("助手话题对话页、主对话话题卡与新话题空白页", () =
 
     const cardHtml = renderToStaticMarkup(<AssistantTopicCard topicId="tp-1" fresh={false} itemId="i-1" />);
     expect(cardHtml).toContain("下月搬家筹备");
-    expect(cardHtml).toContain("周六上午两家可上门");
+    // 话题卡不写话题里的最后一条（话题是另一个会话），只写一句「单独的话题」
+    expect(cardHtml).toContain("单独的话题，点开进入");
+    expect(cardHtml).not.toContain("周六上午两家可上门");
 
     state.sel = "single";
     state.items.single = [];

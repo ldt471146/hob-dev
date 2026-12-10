@@ -60,8 +60,7 @@ export function GroupCluster({ g, assistants, size, mark }: { g: GroupSummary; a
 export function groupPreview(g: GroupRowData | GroupSummary, assistants: AssistantSummary[]): string {
   if (!g.last) return g.purpose;
   const speaker = g.last.speaker === "user" ? t("你") : (assistants.find((a) => a.id === g.last!.speaker)?.name ?? g.last.speaker);
-  const where = "lastTopic" in g && g.lastTopic ? t("「{topic}」", { topic: g.lastTopic }) : "";
-  return `${where}${speaker}${t("：")}${plainText(g.last.text)}`;
+  return `${speaker}${t("：")}${plainText(g.last.text)}`;
 }
 
 /** 首页那行群头像上的标记：有话题等你回答优先，其次有人在忙。 */
