@@ -20,7 +20,7 @@ import { PetPicker } from "./PetPicker.tsx";
 import type { PetActionId } from "../../../shared/pet.ts";
 import { PanelRootDetails } from "./PanelRootDetails.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
-import { fitThinking, rosterOptions } from "../model-list.ts";
+import { fitThinking, modelLabeler, rosterOptions } from "../model-list.ts";
 import { deriveChatMood, useJustFinished, useTypingPulse } from "../pet/pet-mood.ts";
 import { Avatar, AssistantAvatar } from "../sprites.tsx";
 import { avatarImageUrl } from "../../../shared/assistant-avatar.ts";
@@ -227,7 +227,8 @@ function GroupPanel({ g, topic, mobile }: { g: GroupSummary; topic?: GroupSummar
   const picked = menu.menu ? s.assistants.find((a) => a.id === menu.menu!.id) : undefined;
   const resolved = s.groupProfiles[target.id];
   const settings = s.settings.settings.models;
-  const modelNameOf = (ref: string) => view?.models.find((model) => model.ref === ref)?.name ?? ref;
+  // 下拉里显示「站名 · 模型名」：几个中转站有同名模型时才分得清
+  const modelNameOf = modelLabeler(view?.models, s.settings.settings.providers);
   const replyMode = target.replyMode ?? "owner";
   const replyIsTopic = Boolean(topic && (resolved?.value?.replyMode ? resolved.value.replyMode.source === "topic" : topic.overrides?.replyMode !== undefined));
   const replyLabel = replyModeLabel(replyMode);
@@ -689,7 +690,7 @@ function GroupSettings({ id }: { id: string }) {
       ) : null}
       </div></div>
     <div className="pgroup"><div className="sech"><span>{t("模型")}</span></div>
-    <div className="group-card sidebar-card-group">{([["conversation", t("对话模型")], ["work", t("默认任务模型")]] as const).map(([key, label]) => <div key={key}><div className="lbl">{label}</div><Select aria-label={label} value={group.models?.[key]?.ref ?? ""} onChange={(ref) => { const model = view?.models.find((item) => item.ref === ref); void save({ models: { [key]: ref ? { ref, thinking: fitThinking(model, settings.roster.find((entry) => entry.ref === ref)?.thinking ?? settings[key].thinking) } : null } }); }} options={[{ value: "", label: t("跟随各成员") }, ...rosterOptions(settings.roster, group.models?.[key]?.ref, (ref) => view?.models.find((item) => item.ref === ref)?.name ?? ref).map((option) => ({ ...option, icon: <BrandIcon size={20} brand={brandForRef(option.value, view?.models, s.settings.settings.providers)} /> }))]} /></div>)}
+    <div className="group-card sidebar-card-group">{([["conversation", t("对话模型")], ["work", t("默认任务模型")]] as const).map(([key, label]) => <div key={key}><div className="lbl">{label}</div><Select aria-label={label} value={group.models?.[key]?.ref ?? ""} onChange={(ref) => { const model = view?.models.find((item) => item.ref === ref); void save({ models: { [key]: ref ? { ref, thinking: fitThinking(model, settings.roster.find((entry) => entry.ref === ref)?.thinking ?? settings[key].thinking) } : null } }); }} options={[{ value: "", label: t("跟随各成员") }, ...rosterOptions(settings.roster, group.models?.[key]?.ref, modelLabeler(view?.models, s.settings.settings.providers)).map((option) => ({ ...option, icon: <BrandIcon size={20} brand={brandForRef(option.value, view?.models, s.settings.settings.providers)} /> }))]} /></div>)}
     <div className="note">{t("成员在本群单独设过的，按成员的；都没设，跟随助手自己的。")}</div></div></div>
     {error ? <div className="badline">{t("保存失败：{error}", { error })}</div> : null}
   </>;
@@ -708,7 +709,7 @@ function GroupMemberModels({ aid, groupId }: { aid: string; groupId: string }) {
   if (!group || !target || !assistant) return null;
   const resolved = s.groupProfiles[target.id];
   const settings = s.settings.settings.models;
-  const name = (ref: string) => view?.models.find((model) => model.ref === ref)?.name ?? ref;
+  const name = modelLabeler(view?.models, s.settings.settings.providers);
   // 成员层已取消单设对话模型（统一在群/话题设置里改），只读展示实际生效的对话模型与来源，只留任务模型下拉
   const conv = resolved?.value?.memberModels[aid]?.conversation;
   const convText = conv
@@ -856,7 +857,7 @@ function TopicModels({ groupId, assistantId, topicId }: { groupId?: string; assi
   if (!resolved?.value) return <SidebarLoading />;
   const profile = resolved.value;
   const settings = s.settings.settings.models;
-  const nameOf = (ref: string) => view?.models.find((model) => model.ref === ref)?.name ?? ref;
+  const nameOf = modelLabeler(view?.models, s.settings.settings.providers);
   const members = isGroup && parent ? membersOf(parent, s.assistants) : [];
 
   const saveDefault = (key: "conversation" | "work", ref: string | null) => {
@@ -1303,7 +1304,7 @@ function AssistantModels({ aid }: { aid: string }) {
   if (!profile) return null;
   const models = profile.assistant.models ?? {};
   const globals = s.settings.settings.models;
-  const nameOf = (ref: string) => view?.models.find((model) => model.ref === ref)?.name ?? ref;
+  const nameOf = modelLabeler(view?.models, s.settings.settings.providers);
   const entryOf = (ref: string) => roster.find((entry) => entry.ref === ref);
   const save = (next: NonNullable<typeof models>) => void feedback.save({ models: next });
 

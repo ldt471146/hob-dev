@@ -47,7 +47,7 @@ import { currentLocale, t } from "../../../shared/i18n.ts";
 import { thinkingText } from "../../../shared/thinking.ts";
 import { Icon, type IconName } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
-import { fitThinking, thinkingLevels } from "../model-list.ts";
+import { fitThinking, modelLabel, thinkingLevels } from "../model-list.ts";
 import { PUSH_EVENT_KEYS, currentSubscription, permissionState, pushDeviceTitle, pushEventLabel, pushSupportIssue, pushTestIssue } from "../push.ts";
 import { fmtWhen } from "../util.ts";
 import { skillOriginText } from "../skill-origin.ts";
@@ -1044,7 +1044,8 @@ function DefaultModelsTab({
         const info = byRef.get(entry.ref);
         return {
           value: entry.ref,
-          text: info?.name ?? entry.ref,
+          // 「站名 · 模型名」：几个中转站有同名模型时才分得清
+          text: modelLabel(entry.ref, modelsView.models, providers),
           meta: info ? providerLabel(info.provider) : undefined,
           icon: <BrandIcon size={20} brand={brandForRef(entry.ref, modelsView.models, providers)} />,
         };
@@ -1177,6 +1178,7 @@ function DefaultModelsTab({
                 >
                   <span className="mtop">
                     <BrandIcon size={28} brand={brandForRef(entry.ref, modelsView.models, providers)} />
+                    {info ? <span className="mprov">{providerLabel(info.provider)}</span> : null}
                     <span className="mname">{name}</span>
                     <span className="sp" />
                     {info ? <CapIcons info={info} /> : <span className="mbad">{t("不可用")}</span>}
@@ -1188,7 +1190,6 @@ function DefaultModelsTab({
                         {roleLabel(label === t("对话") ? "conversation" : label === t("任务执行") ? "work" : "suggest")}
                       </span>
                     ))}
-                    {info ? `${providerLabel(info.provider)} · ` : ""}
                     {scoreSummary(usage.scores)}
                     {usage.unconfirmed && info ? <span className="model-use-warning">{t("请确认用途")}</span> : null}
                     {!info ? ` · ${t("该模型的服务商已删除或未配置 Key")}` : null}

@@ -3073,6 +3073,10 @@ svg.i {
 }
 .comp-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comp-pill:disabled { cursor: default; opacity: 0.72; }
+/* 手机上胶囊窄：字从尾巴上截，站名在前所以留得住（「haha中转 · deepse…」） */
+@media (max-width: 560px) {
+  .comp-pill { max-width: min(60vw, 220px); }
+}
 .comp-pill.open { background: var(--sel); color: var(--text); }
 @media (hover: hover) {
   .comp-pill:not(:disabled):hover { background: var(--hover-strong); color: var(--text); }
@@ -11530,6 +11534,314 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   padding: 0 11px;
   font-size: 12.5px;
   color: var(--danger);
+}
+
+/* 设置 → 模型 → 总览：所有决定「用哪个模型」的地方列成一张表，上面是一键换站 */
+.mprov {
+  flex: none;
+  max-width: 9em;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mo-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 4px 0 2px;
+}
+.mo-switch-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mo-switch-pick > span {
+  flex: none;
+  font-size: 13px;
+  color: var(--text2);
+}
+.mo-switch-pick .select-trigger {
+  min-width: 132px;
+  max-width: 220px;
+}
+.mo-switch-arrow {
+  flex: none;
+  color: var(--text3);
+}
+.mo-switch.narrow .mo-switch-pick {
+  flex: 1 1 100%;
+}
+/* 手机上两行各自占满：箭头单独一行只占位，方向靠「从」「换到」两个标签，收掉 */
+.mo-switch.narrow .mo-switch-arrow {
+  display: none;
+}
+.mo-switch.narrow .mo-switch-pick > span {
+  min-width: 32px;
+}
+.mo-switch.narrow > .hob-btn {
+  flex: 1 1 100%;
+  justify-content: center;
+}
+.mo-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--line);
+}
+.mo-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.mo-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.mo-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.mo-preview-row:nth-child(odd) {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.mo-preview-where {
+  display: flex;
+  flex: 1 1 40%;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.mo-preview-where strong {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mo-preview-where small,
+.mo-preview-model small {
+  font-size: 11.5px;
+  color: var(--text3);
+}
+.mo-preview-model {
+  display: flex;
+  flex: 1 1 30%;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text2);
+}
+.mo-preview-model.to {
+  color: var(--text);
+}
+.mo-preview-model.manual span {
+  color: var(--accent);
+}
+.mo-preview-model.none {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.mo-preview-model.none .select-trigger {
+  min-width: 150px;
+}
+.mo-preview-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mo-batch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mo-batch .select-trigger {
+  min-width: 160px;
+  max-width: 240px;
+}
+.mo-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.mo-filters .ms-search {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+.mo-table-wrap {
+  overflow-x: auto;
+  border-radius: 14px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+}
+.mo-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.mo-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 10px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text3);
+  background: var(--field);
+  border-bottom: 0.5px solid var(--line);
+  white-space: nowrap;
+}
+.mo-table td {
+  padding: 7px 10px;
+  border-bottom: 0.5px solid var(--line);
+  vertical-align: middle;
+}
+.mo-table tr:last-child td {
+  border-bottom: none;
+}
+.mo-table tr.following td {
+  color: var(--text2);
+}
+.mo-col-check {
+  width: 30px;
+}
+.mo-col-role,
+.mo-col-source {
+  white-space: nowrap;
+  color: var(--text2);
+}
+.mo-col-object {
+  max-width: 240px;
+}
+.mo-object-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mo-jump {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-width: 100%;
+  text-align: left;
+}
+.mo-jump small {
+  max-width: 100%;
+  font-size: 11.5px;
+  color: var(--text3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .mo-jump:hover .mo-object-name {
+    color: var(--accent);
+  }
+}
+.mo-kind {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--text3);
+}
+.mo-prov {
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--bg);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.mo-col-model {
+  min-width: 210px;
+}
+.mo-col-model .select-trigger {
+  max-width: 100%;
+}
+.mo-source.own {
+  color: var(--text);
+}
+.mo-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text3);
+}
+/* 手机上表窄：让出服务商、思考档、来源三列（来源从「跟随上级」的淡色和下拉里的字能看出来），
+   对象/角色/模型定宽，模型那列占剩下的，长标签用省略号 */
+@media (max-width: 720px) {
+  .mo-table .mo-col-prov,
+  .mo-table .mo-col-think,
+  .mo-table .mo-col-source {
+    display: none;
+  }
+  .mo-table {
+    table-layout: fixed;
+  }
+  .mo-table th:nth-child(1),
+  .mo-table td:nth-child(1) {
+    width: 30px;
+  }
+  .mo-table th:nth-child(2),
+  .mo-table td:nth-child(2) {
+    width: 26%;
+  }
+  /* 「推荐提问」四个字要放得下 */
+  .mo-table th:nth-child(3),
+  .mo-table td:nth-child(3) {
+    width: 62px;
+  }
+  /* 模型那列本来就窄，先不占品牌图标的位置，多留几个字给「站名 · 模型名」 */
+  .mo-col-model .select-value > .brand-icon {
+    display: none;
+  }
+  .mo-col-object {
+    max-width: none;
+  }
+  .mo-col-model {
+    min-width: 0;
+  }
+  .mo-col-model .select-trigger {
+    width: 100%;
+  }
+  .mo-preview-row {
+    flex-wrap: wrap;
+  }
+  .mo-preview-where {
+    flex-basis: 100%;
+  }
 }
 .ms-use-head {
   display: flex;

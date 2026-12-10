@@ -989,10 +989,11 @@ function ComposerModelPill({ g, a, topic }: { g?: GroupSummary; a?: AssistantSum
     g, a, topic, models, settings,
     parentGroup: g?.parentId ? groupById(s, g.parentId) : undefined,
     topicConfig: a && topic ? s.assistantTopicConfigs[assistantSessionKey(a.id, topic.id)]?.value : undefined,
+    providers: s.settings.settings.providers,
   });
   const own = helper.own("conversation")?.ref;
   const brand = (ref: string, size: number) => <BrandIcon plain size={size} brand={brandForRef(ref, models, s.settings.settings.providers)} />;
-  const options = [{ value: "", label: helper.follow("conversation") }, ...rosterOptions(roster, own, helper.nameOf)];
+  const options = [{ value: "", label: helper.follow("conversation") }, ...rosterOptions(roster, own, helper.describe)];
   return <Select className="comp-pill" aria-label={t("对话模型")} title={t("对话模型")}
     value={own ?? ""} displayLabel={helper.current("conversation")} displayIcon={brand(helper.currentRef("conversation"), 14)}
     options={options.map((option) => ({ ...option, icon: brand(option.value || helper.inheritedRef("conversation"), 20) }))}

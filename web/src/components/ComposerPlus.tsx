@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
-import type { AssistantSummary, AssistantTopicSummary, GroupSummary, ModelInfo, ModelPick, ModelSettings, TopicConfigView } from "../../../shared/types.ts";
+import type { AssistantSummary, AssistantTopicSummary, GroupSummary, ModelInfo, ModelPick, ModelSettings, ProviderSettings, TopicConfigView } from "../../../shared/types.ts";
 import { Icon } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
-import { fitThinking, rosterOptions } from "../model-list.ts";
+import { fitThinking, modelLabel, rosterOptions } from "../model-list.ts";
 import {
   assistantSessionKey,
   loadAssistantTopicConfig,
@@ -38,11 +38,15 @@ export function composerModelHelper(params: {
   topicConfig?: TopicConfigView;
   models: ModelInfo[] | null;
   settings: ModelSettings;
+  /** 给了就显示「站名 · 模型名」，几个中转站有同名模型时分得清 */
+  providers?: readonly ProviderSettings[];
 }) {
-  const { g, a, topic, parentGroup, topicConfig, models, settings } = params;
+  const { g, a, topic, parentGroup, topicConfig, models, settings, providers } = params;
   const isGroupTopic = Boolean(g?.parentId);
   const isAssistantTopic = Boolean(!g && a && topic);
   const nameOf = (ref: string) => models?.find((model) => model.ref === ref)?.name ?? ref;
+  /** 下拉和胶囊上显示的标签：有服务商名单时带上站名 */
+  const describe = (ref: string) => (providers ? modelLabel(ref, models, providers) : nameOf(ref));
   const own = (role: Role): ModelPick | undefined => {
     if (isGroupTopic) return g!.overrides !== undefined ? g!.overrides.models?.[role] : g!.models?.[role];
     if (g) return g.models?.[role];
@@ -66,26 +70,26 @@ export function composerModelHelper(params: {
   const follow = (role: Role): string => {
     if (isGroupTopic) {
       const ref = parentGroup?.models?.[role]?.ref;
-      return ref ? t("跟随群 · {model}", { model: nameOf(ref) }) : t("跟随群");
+      return ref ? t("跟随群 · {model}", { model: describe(ref) }) : t("跟随群");
     }
     if (g) return t("跟随各成员");
     if (isAssistantTopic) {
       const inherited = topicConfig?.models?.[role]?.inherited;
       if (inherited) {
         return inherited.source === "assistant"
-          ? t("跟随助手 · {model}", { model: nameOf(inherited.pick.ref) })
-          : t("跟随全局 · {model}", { model: nameOf(inherited.pick.ref) });
+          ? t("跟随助手 · {model}", { model: describe(inherited.pick.ref) })
+          : t("跟随全局 · {model}", { model: describe(inherited.pick.ref) });
       }
-      if (a?.models?.[role]) return t("跟随助手 · {model}", { model: nameOf(a.models[role]!.ref) });
-      return t("跟随全局 · {model}", { model: nameOf(settings[role].ref) });
+      if (a?.models?.[role]) return t("跟随助手 · {model}", { model: describe(a.models[role]!.ref) });
+      return t("跟随全局 · {model}", { model: describe(settings[role].ref) });
     }
-    return t("跟随全局（{name}）", { name: nameOf(settings[role].ref) });
+    return t("跟随全局（{name}）", { name: describe(settings[role].ref) });
   };
   const current = (role: Role): string => {
     const pick = own(role);
-    if (pick) return nameOf(pick.ref);
+    if (pick) return describe(pick.ref);
     if (g || isAssistantTopic) return follow(role);
-    return nameOf(settings[role].ref);
+    return describe(settings[role].ref);
   };
   const currentRef = (role: Role): string => own(role)?.ref ?? inheritedRef(role);
   const save = async (role: Role, ref: string, ops: ComposerModelOps): Promise<void> => {
@@ -122,7 +126,7 @@ export function composerModelHelper(params: {
     else delete next[role];
     await ops.patchAssistant(a.id, { models: next });
   };
-  return { nameOf, own, inheritedRef, follow, current, currentRef, save };
+  return { nameOf, describe, own, inheritedRef, follow, current, currentRef, save };
 }
 
 export function ComposerPlus({
@@ -157,7 +161,7 @@ export function ComposerPlus({
 
   const parentGroup = isGroupTopic ? s.groups.find((item) => item.id === g!.parentId) : undefined;
   const roles = [["conversation", "mem", t("对话模型")], ["work", "term", t("任务模型")]] as const;
-  const { nameOf, own, inheritedRef, follow, current, currentRef, save } = composerModelHelper({
+  const { describe, own, inheritedRef, follow, current, currentRef, save } = composerModelHelper({
     g,
     a,
     topic,
@@ -165,6 +169,7 @@ export function ComposerPlus({
     topicConfig,
     models,
     settings,
+    providers: s.settings.settings.providers,
   });
 
   const choose = async (role: Role, ref: string) => {
@@ -204,7 +209,7 @@ export function ComposerPlus({
           </> : <>
             <button className="pm-back" onClick={() => setPage("main")}><span className="pm-ic"><Icon name="left" size={19} /></span><span>{roles.find(([role]) => role === page)![2]}</span></button>
             {/* 模型多了只滚列表，返回那行留在顶上 */}
-            <div key={page} className="pm-list">{[{ value: "", label: follow(page) }, ...rosterOptions(roster, own(page)?.ref, nameOf)].map((option) => (
+            <div key={page} className="pm-list">{[{ value: "", label: follow(page) }, ...rosterOptions(roster, own(page)?.ref, describe)].map((option) => (
               <button key={option.value || "follow"} role="menuitemradio" aria-checked={option.value === (own(page)?.ref ?? "")} onClick={() => void choose(page, option.value)}>
                 <BrandIcon size={28} brand={brandForRef(option.value || inheritedRef(page), models ?? [], s.settings.settings.providers)} />
                 <span>{option.label}</span>

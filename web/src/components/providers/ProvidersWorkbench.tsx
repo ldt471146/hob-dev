@@ -29,6 +29,7 @@ import { Group, PageHead, Seg } from "../SettingsParts.tsx";
 import { AddProviderDialog } from "./AddProviderDialog.tsx";
 import { ImportProvidersDialog } from "./ImportProvidersDialog.tsx";
 import { ProviderEditor, type ProviderConn } from "./ProviderEditor.tsx";
+import { ModelsOverview } from "./ModelsOverview.tsx";
 import { ProviderModelsPanel } from "./ProviderModelsPanel.tsx";
 import { providerApiShortLabel } from "./protocol-presets.ts";
 
@@ -100,13 +101,13 @@ export function ModelServicesWorkbench({
   renderDefaultsTab,
   renderUseEditor,
 }: {
-  initialTab: "providers" | "defaults";
+  initialTab: "providers" | "defaults" | "overview";
   narrow: boolean;
   renderDefaultsTab: (props: DefaultModelsRenderProps) => ReactNode;
   renderUseEditor: (entry: RosterEntry, info?: ModelInfo) => ReactNode;
 }) {
   const app = useApp();
-  const [tab, setTab] = useState<"providers" | "defaults">(initialTab);
+  const [tab, setTab] = useState<"providers" | "defaults" | "overview">(initialTab);
   const [view, setView] = useState<ProvidersView | null>(null);
   const [modelsView, setModelsView] = useState<ModelsView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -264,8 +265,13 @@ export function ModelServicesWorkbench({
 
   const activeProvider = view.providers.find((p) => p.id === selectedId) ?? view.providers[0] ?? null;
 
-  const switchTab = (next: "providers" | "defaults") => {
+  // 总览是同一个「模型服务」下的第三个标签，不换设置分栏（回到设置页还是这一页）
+  const switchTab = (next: "providers" | "defaults" | "overview") => {
     setTab(next);
+    if (next === "overview") {
+      refreshModels();
+      return;
+    }
     setSection(next === "providers" ? "providers" : "models");
     if (next === "defaults") refreshModels();
   };
@@ -284,6 +290,7 @@ export function ModelServicesWorkbench({
             items={[
               { key: "providers", label: t("服务商与模型") },
               { key: "defaults", label: t("默认模型与分派") },
+              { key: "overview", label: t("总览") },
             ]}
           />
         </div>
@@ -291,7 +298,11 @@ export function ModelServicesWorkbench({
 
       {notice ? <div className="okline ms-top-notice" role="status">{notice}</div> : null}
 
-      {tab === "defaults" ? (
+      {tab === "overview" ? (
+        <div className="ms-defaults-wrap">
+          <ModelsOverview narrow={narrow} />
+        </div>
+      ) : tab === "defaults" ? (
         <div className="ms-defaults-wrap">
           {renderDefaultsTab({
             providersView: view,
