@@ -7,7 +7,8 @@ import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Iso, Place, TodoItem } from "../../shared/types.ts";
-import { assistantTodosPath, assistantTopicTodosPath, groupTodosPath } from "./config.ts";
+import { assistantSessionTodosPath, assistantTodosPath, assistantTopicTodosPath, groupTodosPath } from "./config.ts";
+import { normalizeSessionId } from "../../shared/sessions.ts";
 import { placeOf, samePlace } from "./place.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { openHandedOverTopics } from "./store.ts";
@@ -154,10 +155,15 @@ function isTodo(value: unknown): value is TodoItem {
   return typeof entry.text === "string" && STATUSES.includes(entry.status as TodoStatus);
 }
 
-/** 一个会话的待办在哪：群会话（综合、话题）在群目录下，助手话题在话题目录下，单聊在助手目录下。 */
+/**
+ * 一个会话的待办在哪：群会话（综合、话题）在群目录下，助手话题在话题目录下，
+ * 单聊的默认会话在助手目录下、其它会话在 sessions/<sid>.todos.json。
+ */
 export function sessionTodosPath(home: string, assistantId: string, place?: Place): string {
   if (place?.groupId) return groupTodosPath(home, place.groupId);
   if (place?.topicId) return assistantTopicTodosPath(home, assistantId, place.topicId);
+  const sid = normalizeSessionId(place?.sessionId);
+  if (sid) return assistantSessionTodosPath(home, assistantId, sid);
   return assistantTodosPath(home, assistantId);
 }
 

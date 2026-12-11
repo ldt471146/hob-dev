@@ -4,6 +4,7 @@ import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/h
 import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
 import { PUSH_WRITE_HEADER, PUSH_WRITE_HEADER_VALUE } from "../../shared/push.ts";
 import { STATS_WRITE_HEADER, STATS_WRITE_HEADER_VALUE, type KnowledgeStatsView, type SkillStatsView, type StatsResetTarget } from "../../shared/stats.ts";
+import { SESSION_WRITE_HEADER, SESSION_WRITE_HEADER_VALUE, type CreateSessionBody, type SessionItemsPage, type SessionList, type SessionMeta } from "../../shared/sessions.ts";
 import {
   CONTEXT_RESET_CONFIRM,
   CONTEXT_WRITE_HEADER,
@@ -379,13 +380,19 @@ export interface HobApi {
   updateMemoryEntry(id: string, body: { target: "long_term" | "scratchpad"; text?: string; done?: boolean; dailyDate?: string }): Promise<LocalMemoryView>;
   deleteMemoryEntry(id: string, target: "long_term" | "scratchpad" | "daily", date?: string): Promise<LocalMemoryView>;
   clearDoneScratchpad(date?: string): Promise<LocalMemoryView>;
-  items(assistantId: string, before?: string): Promise<ItemsPage>;
+  items(assistantId: string, before?: string, sessionId?: string): Promise<ItemsPage>;
+  assistantSessions(assistantId: string): Promise<SessionList>;
+  createAssistantSession(assistantId: string, body?: CreateSessionBody): Promise<SessionMeta>;
+  assistantSession(assistantId: string, sessionId: string): Promise<SessionMeta>;
+  renameAssistantSession(assistantId: string, sessionId: string, title: string): Promise<SessionMeta>;
+  archiveAssistantSession(assistantId: string, sessionId: string): Promise<SessionMeta>;
+  assistantSessionItems(assistantId: string, sessionId: string, before?: string): Promise<SessionItemsPage>;
   exportAssistant(assistantId: string, topicId?: string): Promise<ExportedMarkdown>;
   profile(assistantId: string): Promise<Profile>;
   sendMessage(assistantId: string, body: SendMessageBody): Promise<{ item: Item }>;
-  stopAssistant(assistantId: string): Promise<void>;
-  rewindAssistant(assistantId: string, beforeItemId: string): Promise<RewindResult>;
-  markRead(assistantId: string): Promise<void>;
+  stopAssistant(assistantId: string, sessionId?: string): Promise<void>;
+  rewindAssistant(assistantId: string, beforeItemId: string, sessionId?: string): Promise<RewindResult>;
+  markRead(assistantId: string, sessionId?: string): Promise<void>;
   createAssistant(body: CreateAssistantBody): Promise<{ assistant: AssistantSummary }>;
   assistantTopics(assistantId: string): Promise<AssistantTopicSummary[]>;
   createAssistantTopic(
@@ -516,6 +523,8 @@ export interface HobApi {
   visibility(clientId: string, visible: boolean, target: string | null, opts?: { keepalive?: boolean }): Promise<void>;
   events(handlers: EventHandlers, clientId?: string): () => void;
 }
+
+const SESSION_WRITE_HEADERS = { [SESSION_WRITE_HEADER]: SESSION_WRITE_HEADER_VALUE };
 
 export const realApi: HobApi = {
   knowledge: (query = {}) => {
@@ -661,9 +670,25 @@ export const realApi: HobApi = {
       { method: "DELETE" },
     ),
   clearDoneScratchpad: (date) => req<LocalMemoryView>(`/api/memory/scratchpad/clear-done${date ? `?date=${encodeURIComponent(date)}` : ""}`, { method: "POST" }),
-  items: (assistantId, before) =>
+  items: (assistantId, before, sessionId) =>
     req<ItemsPage>(
       `/api/assistants/${encodeURIComponent(assistantId)}/items?limit=60${
+        before ? `&before=${encodeURIComponent(before)}` : ""
+      }${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}`,
+    ),
+  assistantSessions: (assistantId) =>
+    req<SessionList>(`/api/assistants/${encodeURIComponent(assistantId)}/sessions`),
+  createAssistantSession: (assistantId, body = {}) =>
+    req<SessionMeta>(`/api/assistants/${encodeURIComponent(assistantId)}/sessions`, json(body, "POST", SESSION_WRITE_HEADERS)),
+  assistantSession: (assistantId, sessionId) =>
+    req<SessionMeta>(`/api/assistants/${encodeURIComponent(assistantId)}/sessions/${encodeURIComponent(sessionId)}`),
+  renameAssistantSession: (assistantId, sessionId, title) =>
+    req<SessionMeta>(`/api/assistants/${encodeURIComponent(assistantId)}/sessions/${encodeURIComponent(sessionId)}`, json({ title }, "PATCH", SESSION_WRITE_HEADERS)),
+  archiveAssistantSession: (assistantId, sessionId) =>
+    req<SessionMeta>(`/api/assistants/${encodeURIComponent(assistantId)}/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", headers: SESSION_WRITE_HEADERS }),
+  assistantSessionItems: (assistantId, sessionId, before) =>
+    req<SessionItemsPage>(
+      `/api/assistants/${encodeURIComponent(assistantId)}/sessions/${encodeURIComponent(sessionId)}/items?limit=60${
         before ? `&before=${encodeURIComponent(before)}` : ""
       }`,
     ),
@@ -676,12 +701,12 @@ export const realApi: HobApi = {
   profile: (assistantId) => req<Profile>(`/api/assistants/${encodeURIComponent(assistantId)}/profile`),
   sendMessage: (assistantId, body) =>
     req<{ item: Item }>(`/api/assistants/${encodeURIComponent(assistantId)}/messages`, messageRequest(body)),
-  stopAssistant: (assistantId) =>
-    req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/stop`, { method: "POST" }),
-  rewindAssistant: (assistantId, beforeItemId) =>
-    req<RewindResult>(`/api/assistants/${encodeURIComponent(assistantId)}/rewind`, json({ beforeItemId })),
-  markRead: (assistantId) =>
-    req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/read`, { method: "POST" }),
+  stopAssistant: (assistantId, sessionId) =>
+    req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/stop`, json(sessionId ? { sessionId } : {})),
+  rewindAssistant: (assistantId, beforeItemId, sessionId) =>
+    req<RewindResult>(`/api/assistants/${encodeURIComponent(assistantId)}/rewind`, json({ beforeItemId, ...(sessionId ? { place: { sessionId } } : {}) })),
+  markRead: (assistantId, sessionId) =>
+    req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/read`, json(sessionId ? { sessionId } : {})),
   createAssistant: (body) => req<{ assistant: AssistantSummary }>("/api/assistants", json(body)),
   assistantTopics: (assistantId) =>
     req<AssistantTopicSummary[]>(`/api/assistants/${encodeURIComponent(assistantId)}/topics`),
@@ -1120,16 +1145,16 @@ const CONTEXT_WRITE_HEADERS = { [CONTEXT_WRITE_HEADER]: CONTEXT_WRITE_HEADER_VAL
 
 export const contextApi = {
   /** 当前上下文的用量；助手话题带上 topicId，群会话带上 groupId。 */
-  usage(assistantId: string, topicId?: string, groupId?: string): Promise<ContextUsage> {
-    return req<ContextUsage>(`/api/assistants/${encodeURIComponent(assistantId)}/context${queryString({ topicId, groupId })}`);
+  usage(assistantId: string, topicId?: string, groupId?: string, sessionId?: string): Promise<ContextUsage> {
+    return req<ContextUsage>(`/api/assistants/${encodeURIComponent(assistantId)}/context${queryString({ topicId, groupId, sessionId })}`);
   },
   /** 手动整理一次：正在回复或已经在整理时服务端给 409。 */
-  compact(assistantId: string, topicId?: string, groupId?: string): Promise<CompactContextResult> {
-    return req<CompactContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/compact`, json({ ...(topicId ? { topicId } : {}), ...(groupId ? { groupId } : {}) }, "POST", CONTEXT_WRITE_HEADERS));
+  compact(assistantId: string, topicId?: string, groupId?: string, sessionId?: string): Promise<CompactContextResult> {
+    return req<CompactContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/compact`, json({ ...(topicId ? { topicId } : {}), ...(groupId ? { groupId } : {}), ...(sessionId ? { sessionId } : {}) }, "POST", CONTEXT_WRITE_HEADERS));
   },
   /** 清空对话历史：破坏性操作，请求体固定带 confirm（服务端也认这个）。群会话只清这个成员在这个群里的那一份。 */
-  reset(assistantId: string, options: { keepSummary?: boolean; topicId?: string; groupId?: string } = {}): Promise<ResetContextResult> {
-    const body = { confirm: CONTEXT_RESET_CONFIRM, ...(options.keepSummary !== undefined ? { keepSummary: options.keepSummary } : {}), ...(options.topicId ? { topicId: options.topicId } : {}), ...(options.groupId ? { groupId: options.groupId } : {}) };
+  reset(assistantId: string, options: { keepSummary?: boolean; topicId?: string; groupId?: string; sessionId?: string } = {}): Promise<ResetContextResult> {
+    const body = { confirm: CONTEXT_RESET_CONFIRM, ...(options.keepSummary !== undefined ? { keepSummary: options.keepSummary } : {}), ...(options.topicId ? { topicId: options.topicId } : {}), ...(options.groupId ? { groupId: options.groupId } : {}), ...(options.sessionId ? { sessionId: options.sessionId } : {}) };
     return req<ResetContextResult>(`/api/assistants/${encodeURIComponent(assistantId)}/context/reset`, json(body, "POST", CONTEXT_WRITE_HEADERS));
   },
   /** 群的整体视图：每个成员各一份上下文，时间线只用于显示（不是共享上下文占用）。 */

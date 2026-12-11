@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_SESSION_ID, isValidSessionId } from "../../shared/sessions.ts";
 import { isValidTopicId } from "./place.ts";
 import { hashPassword, isPasswordHash } from "./password.ts";
 import type { ThinkingLevel } from "../../shared/types.ts";
@@ -189,6 +190,58 @@ export function assistantTopicRuleOverridesPath(home: string, id: string, tid: s
 
 export function assistantTopicRouterPath(home: string, id: string, tid: string): string {
   return join(assistantTopicDir(home, id, tid), "router.jsonl");
+}
+
+/**
+ * 助手单聊的多会话目录：sessions/index.json（索引）+ sessions/<sid>.jsonl（每段对话一份）。
+ * 迁移前的 router.jsonl 不搬不复制，原地当默认会话（见 server/src/sessions.ts）。
+ */
+export function assistantSessionsDir(home: string, id: string): string {
+  return join(assistantDir(home, id), "sessions");
+}
+
+/** 这个助手单聊的会话索引。 */
+export function assistantSessionsIndexPath(home: string, id: string): string {
+  return join(assistantSessionsDir(home, id), "index.json");
+}
+
+/** 这个助手单聊里某一段非默认对话的文件。 */
+export function assistantSessionPath(home: string, id: string, sid: string): string {
+  if (!isValidSessionId(sid) || sid === DEFAULT_SESSION_ID) throw new Error(`会话 id 无效：${sid}`);
+  return join(assistantSessionsDir(home, id), `${sid}.jsonl`);
+}
+
+/** 某一段非默认对话的待办：和默认会话的 todos.json 分开，切会话不串清单。 */
+export function assistantSessionTodosPath(home: string, id: string, sid: string): string {
+  if (!isValidSessionId(sid) || sid === DEFAULT_SESSION_ID) throw new Error(`会话 id 无效：${sid}`);
+  return join(assistantSessionsDir(home, id), `${sid}.todos.json`);
+}
+
+/** 某一段非默认对话的本地状态（已读位置、表情回应）。 */
+export function assistantSessionStatePath(home: string, id: string, sid: string): string {
+  if (!isValidSessionId(sid) || sid === DEFAULT_SESSION_ID) throw new Error(`会话 id 无效：${sid}`);
+  return join(assistantSessionsDir(home, id), `${sid}.state.json`);
+}
+
+/** 群成员的会话根目录：groups/<gid>/members/<aid>/（阶段 3 用，先留好位置）。 */
+export function groupMemberDir(home: string, gid: string, assistantId: string): string {
+  return join(groupDir(home, gid), "members", assistantId);
+}
+
+/** 群成员非默认会话的文件目录。 */
+export function groupMemberSessionsDir(home: string, gid: string, assistantId: string): string {
+  return join(groupMemberDir(home, gid, assistantId), "sessions");
+}
+
+/** 群成员的会话索引（和旧的 members/<aid>.jsonl 并排）。 */
+export function groupMemberSessionsIndexPath(home: string, gid: string, assistantId: string): string {
+  return join(groupMemberDir(home, gid, assistantId), "sessions.json");
+}
+
+/** 群成员某一段非默认对话的文件。 */
+export function groupMemberSessionPath(home: string, gid: string, assistantId: string, sid: string): string {
+  if (!isValidSessionId(sid) || sid === DEFAULT_SESSION_ID) throw new Error(`会话 id 无效：${sid}`);
+  return join(groupMemberSessionsDir(home, gid, assistantId), `${sid}.jsonl`);
 }
 
 /** 这个群（话题）的待办：一份 json，群里的人共用。 */

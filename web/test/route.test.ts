@@ -60,6 +60,23 @@ describe("地址 hash", () => {
     expect(parseRoute("#/artifact/%E0").panel).toBeUndefined();
   });
 
+  it("单聊的会话写进地址，刷新和后退都回到同一段", () => {
+    const hash = routeHash({ page: "main", section: null, sel: "hob", ssel: "s-abc123456", mobile: "chat" }, false);
+    expect(hash).toBe("#/chat/hob/session/s-abc123456");
+    expect(parseRoute(hash)).toEqual({ sel: "hob", session: "s-abc123456", settings: false, section: null });
+    // 默认会话不写进地址：老链接、老客户端还是同一个地方
+    expect(routeHash({ page: "main", section: null, sel: "hob", ssel: null, mobile: "chat" }, false)).toBe("#/chat/hob");
+    // 话题优先，话题页不带会话
+    expect(routeHash({ page: "main", section: null, sel: "hob", tsel: "tp-123456", ssel: "s-abc123456", mobile: "chat" }, false)).toBe("#/chat/hob/topic/tp-123456");
+    // 右栏开着的页接在会话后面
+    const withPanel = routeHash({ page: "main", section: null, sel: "hob", ssel: "s-abc123456", mobile: "chat", panelStack: [{ kind: "skills" }] }, false);
+    expect(withPanel).toBe("#/chat/hob/session/s-abc123456/skills");
+    expect(parseRoute(withPanel)).toEqual({ sel: "hob", session: "s-abc123456", settings: false, section: null, panel: { kind: "skills" } });
+    // 坏掉的会话 id 当成没写，不静默当成默认会话
+    expect(parseRoute("#/chat/hob/session/%E0")).toEqual({ sel: "hob", settings: false, section: null });
+    expect(parseRoute("#/chat/hob/session/")).toEqual({ sel: "hob", settings: false, section: null });
+  });
+
   it("认不出的 hash 不改任何东西", () => {
     expect(parseRoute("#/settings/nope")).toEqual({ sel: null, settings: true, section: null });
     for (const h of ["", "#", "#/chat", "#/x/y", "#ops", "#/chat/%E0"]) expect(parseRoute(h)).toEqual({ sel: null, settings: false, section: null });

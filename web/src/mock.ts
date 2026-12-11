@@ -4940,12 +4940,54 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       mockLocalMemory.scratchpad = mockLocalMemory.scratchpad.filter((item) => !item.done);
       return mockLocalMemoryView();
     },
-    items: async (assistantId, before, limit = 50) => {
+    items: async (assistantId, before, sessionId) => {
       const all = db.items[assistantId] ?? [];
       const found = before ? all.findIndex((item) => item.id === before) : all.length;
       const end = found === -1 ? all.length : found;
+      const limit = 50;
+      void sessionId;
       const start = Math.max(0, end - limit);
       return {
+        items: clone(all.slice(start, end)),
+        approvals: clone(Object.values(db.approvals)),
+        jobs: clone(Object.values(db.jobs)),
+        drafts: clone(Object.values(db.drafts)),
+        delegations: clone(Object.values(db.delegations)),
+        cards: clone(Object.values(db.cards)),
+        hasMore: start > 0,
+      };
+    },
+    // 演示数据只有一段对话：会话列表里就是默认会话，新建的会话是空的（够看界面，不做真的多会话）
+    assistantSessions: async (assistantId) => {
+      const now = new Date().toISOString();
+      return {
+        sessions: [{ id: "default", title: "默认会话", createdAt: now, updatedAt: now, messageCount: (db.items[assistantId] ?? []).length, isDefault: true }],
+        defaultSessionId: "default",
+      };
+    },
+    createAssistantSession: async () => {
+      const now = new Date().toISOString();
+      return { id: "s-mock0000000000000000", title: "新会话", createdAt: now, updatedAt: now, messageCount: 0, isDefault: false };
+    },
+    assistantSession: async (_assistantId, sessionId) => {
+      const now = new Date().toISOString();
+      return { id: sessionId, title: "新会话", createdAt: now, updatedAt: now, messageCount: 0, isDefault: sessionId === "default" };
+    },
+    renameAssistantSession: async (_assistantId, sessionId, title) => {
+      const now = new Date().toISOString();
+      return { id: sessionId, title, createdAt: now, updatedAt: now, messageCount: 0, isDefault: sessionId === "default" };
+    },
+    archiveAssistantSession: async (_assistantId, sessionId) => {
+      const now = new Date().toISOString();
+      return { id: sessionId, title: "新会话", createdAt: now, updatedAt: now, messageCount: 0, isDefault: false, archivedAt: now };
+    },
+    assistantSessionItems: async (assistantId, sessionId, before) => {
+      const all = db.items[assistantId] ?? [];
+      const found = before ? all.findIndex((item) => item.id === before) : all.length;
+      const end = found === -1 ? all.length : found;
+      const start = Math.max(0, end - 50);
+      return {
+        sessionId,
         items: clone(all.slice(start, end)),
         approvals: clone(Object.values(db.approvals)),
         jobs: clone(Object.values(db.jobs)),

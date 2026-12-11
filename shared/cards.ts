@@ -259,6 +259,8 @@ export interface CardRecord {
   plugin?: { service: string; callbackTool?: string; pluginName: string; elicitation?: true };
   groupId?: string;
   topicId?: string;
+  /** 单聊里的哪一段对话出的卡片：按钮回调、补充消息回那一段。 */
+  sessionId?: string;
   card: Card;
   status: "open" | "done";
   result?: CardActionResult;

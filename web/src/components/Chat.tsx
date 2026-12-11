@@ -82,25 +82,35 @@ import { BrandIcon, brandForRef } from "../brand-icons.tsx";
 import { rosterOptions } from "../model-list.ts";
 import { composerModelHelper, ComposerPlus } from "./ComposerPlus.tsx";
 import { Disclosure } from "./Disclosure.tsx";
+import { SessionMenu } from "./SessionMenu.tsx";
 
 const pickChat = (s: State) => ({
-  sel: s.sel, gsel: s.gsel, tsel: s.tsel, newTopic: s.newTopic, groups: s.groups, assistants: s.assistants,
-  assistantTopics: s.assistantTopics, items: s.items, groupItems: s.groupItems, pending: s.pending,
+  sel: s.sel, gsel: s.gsel, tsel: s.tsel, ssel: s.ssel, newTopic: s.newTopic, groups: s.groups, assistants: s.assistants,
+  assistantTopics: s.assistantTopics, items: s.items, groupItems: s.groupItems, pending: s.pending, sessions: s.sessions,
   itemGen: s.itemGen, groupGen: s.groupGen, scrollTarget: s.scrollTarget, jobs: s.jobs,
   sideCollapsed: s.sideCollapsed, collapsed: s.collapsed, locale: s.locale,
 });
 const pickMembers = (s: State) => ({ assistants: s.assistants, locale: s.locale });
 
-export function conversationState(s: Pick<State, "sel" | "gsel" | "tsel" | "newTopic" | "groups" | "assistants" | "assistantTopics" | "items" | "groupItems" | "pending">) {
+export function conversationState(s: Pick<State, "sel" | "gsel" | "tsel" | "ssel" | "newTopic" | "groups" | "assistants" | "assistantTopics" | "items" | "groupItems" | "pending" | "sessions">) {
   const g = groupById(s, s.gsel);
   const a = g ? undefined : s.assistants.find((x) => x.id === s.sel);
   const isNewTopic = Boolean(!g && a && s.newTopic);
   const topic = !g && a && !isNewTopic && s.tsel ? (s.assistantTopics ?? []).find((t) => t.id === s.tsel && t.assistantId === a.id) : undefined;
-  const sessionKey = a && !isNewTopic ? assistantSessionKey(a.id, topic?.id ?? s.tsel) : null;
-  const items = g ? groupChatItems(s, g.id) : isNewTopic ? [] : chatItems(s, s.sel, topic?.id ?? s.tsel);
+  // 话题和会话互斥：话题页永远是话题那一段，单聊才看选中的会话
+  const sessionId = !g && !topic ? s.ssel ?? null : null;
+  const sessionKey = a && !isNewTopic ? assistantSessionKey(a.id, topic?.id ?? s.tsel, sessionId) : null;
+  const items = g ? groupChatItems(s, g.id) : isNewTopic ? [] : chatItems(s, s.sel, topic?.id ?? s.tsel, sessionId);
   const loaded = g ? s.groupItems[g.id] !== undefined : isNewTopic ? true : sessionKey ? s.items[sessionKey] !== undefined : false;
-  const busy = g ? g.busy.length > 0 : isNewTopic ? false : topic ? topic.busy : Boolean(a?.busy);
-  return { g, a, topic, isNewTopic, items, loaded, busy, empty: Boolean((g || a) && loaded && items.length === 0 && !busy), thinking: busy && !isStreamingTail(items) };
+  // 会话的忙闲在会话列表里（默认会话也挂在助手摘要上）；没拉到列表时先按助手摘要算
+  const session = sessionId ? s.sessions?.[a?.id ?? ""]?.sessions.find((meta) => meta.id === sessionId) : undefined;
+  const busy = g ? g.busy.length > 0 : isNewTopic ? false : topic ? topic.busy : session ? Boolean(session.busy) : Boolean(a?.busy);
+  return {
+    g, a, topic, isNewTopic, items, loaded, busy, sessionId, session,
+    archived: Boolean(session?.archivedAt),
+    empty: Boolean((g || a) && loaded && items.length === 0 && !busy),
+    thinking: busy && !isStreamingTail(items),
+  };
 }
 
 /** 忙、但字还没出来时显示当前活动。 */
@@ -282,6 +292,7 @@ function useOlderMessages(
   expect: React.RefObject<number>,
   group = false,
   topicId?: string | null,
+  sessionId?: string | null,
 ) {
   const anchor = useRef<{ id: string; top: number; scrollTop: number; key: string } | null>(null);
   const lastFirst = useRef<{ key: string; id?: string }>({ key: "" });
@@ -309,15 +320,15 @@ function useOlderMessages(
     const el = ref.current;
     if (!el || !id || (!retry && el.scrollTop >= 120)) return;
     const s = getState();
-    const page = group ? s.groupPages[id] : s.itemPages[assistantSessionKey(id, topicId)];
+    const page = group ? s.groupPages[id] : s.itemPages[assistantSessionKey(id, topicId, sessionId)];
     if (!page?.hasMore || page.loading || (page.error && !retry)) return;
     capture();
-    void (group ? loadOlderGroupItems(id, retry) : loadOlderItems(id, retry, topicId));
+    void (group ? loadOlderGroupItems(id, retry) : loadOlderItems(id, retry, topicId, sessionId));
   };
 }
 
-function OlderStatus({ id, group = false, topicId, retry }: { id: string | null; group?: boolean; topicId?: string | null; retry: () => void }) {
-  const key = group ? (id ?? "") : assistantSessionKey(id ?? "", topicId);
+function OlderStatus({ id, group = false, topicId, sessionId, retry }: { id: string | null; group?: boolean; topicId?: string | null; sessionId?: string | null; retry: () => void }) {
+  const key = group ? (id ?? "") : assistantSessionKey(id ?? "", topicId, sessionId);
   const page = useAppSelect(s => group ? s.groupPages[key] : s.itemPages[key]);
   if (!page?.hasMore && !page?.loading && !page?.error) return null;
   return <div className="older-messages" role="status">{page.error ? <button onClick={retry}>{t("读取失败：{error}", { error: page.error })} · {t("重试")}</button> : page.loading ? <DelayedText text={t("正在读取更早的消息…")} /> : null}</div>;
@@ -444,6 +455,8 @@ function ChatHead({
 }) {
   const s = useAppSelect(s => ({ assistants: s.assistants, approvals: s.approvals,
     groupArtifacts: s.groupArtifacts, collapsed: s.collapsed, draftText: composerDraft(s).text, locale: s.locale }), shallow);
+  // 单聊的会话切换器：话题、群、新建话题页没有它
+  const sessionPicker = a && !g && !topic && !isNewTopic ? <SessionMenu assistantId={a.id} mobile={mobile} /> : null;
   const size = mobile ? 30 : 28;
   const owner = g && parent ? s.assistants.find((x) => x.id === g.ownerId) : undefined;
   const { draftText } = s;
@@ -530,6 +543,7 @@ function ChatHead({
         {inner}
       </button>
       {docBtn}
+      {sessionPicker}
     </>
   );
 }
@@ -542,7 +556,7 @@ function examples(): string[] {
 /**
  * 还没有任何消息时：说明这个助手做什么。还没配模型就先引导去设置，否则发出去只会得到一行报错。
  */
-function EmptyChat({ a }: { a: AssistantSummary }) {
+function EmptyChat({ a, blankSession }: { a: AssistantSummary; blankSession?: boolean }) {
   const models = useAppSelect(s => s.settings.settings.models);
   const ready = models.roster.length > 0 && models.conversation.ref !== "";
   return (
@@ -554,6 +568,7 @@ function EmptyChat({ a }: { a: AssistantSummary }) {
           ? t("交给我的任务，我会分派给后台任务执行，完成、受阻或需要你确认时再告诉你；也可以让我定时执行。同类任务较多时，我会建议创建专属助手。")
           : t("负责{duty}。", { duty: a.duty })}
       </div>
+      {blankSession ? <div className="d sess-blank-note">{t("这是一个新的空白会话。助手的记忆和技能仍与其他会话共享。")}</div> : null}
       {ready ? (
         a.primary ? (
           <div className="ex">
@@ -863,8 +878,8 @@ function ConversationBody({ className, scrollRef, onScroll, state, scrollId, thi
   return <>
     <div className={className} ref={scrollRef} onScroll={() => onScroll()}><div className={`col${empty ? " mid" : ""}`}>
       {g?.parentId ? <div className="topic-open-line">{openLine(g, assistants)}</div> : topic ? <div className="topic-open-line">{openLine(topic, assistants, true)}</div> : null}
-      {!isNewTopic ? <OlderStatus retry={() => onScroll(true)} id={scrollId} group={Boolean(g)} topicId={topic?.id} /> : null}
-      {isNewTopic && a ? <NewTopicEmpty a={a} /> : empty ? (g ? <EmptyGroup g={g} /> : topic ? <EmptyTopic topic={topic} /> : a ? <EmptyChat a={a} /> : null) : (
+      {!isNewTopic ? <OlderStatus retry={() => onScroll(true)} id={scrollId} group={Boolean(g)} topicId={topic?.id} sessionId={state.sessionId} /> : null}
+      {isNewTopic && a ? <NewTopicEmpty a={a} /> : empty ? (g ? <EmptyGroup g={g} /> : topic ? <EmptyTopic topic={topic} /> : a ? <EmptyChat a={a} blankSession={Boolean(state.sessionId)} /> : null) : (
         <ConversationTimeline key={`${conversation.kind}:${conversation.id}`} conversation={conversation} items={items} group={g} name={g?.name ?? a?.name} />
       )}
       {think.mounted && g ? <GroupThinking g={g} /> : think.mounted && a ? <Thinking a={a} activity={topic ? topic.activity : a.activity} leaving={think.leaving} gap={items.at(-1)?.kind === "user"} /> : g && g.queue && !g.queue.paused && g.queue.pending.length > 0 ? <GroupQueueTrail g={g} /> : null}
@@ -883,6 +898,22 @@ function ConversationBody({ className, scrollRef, onScroll, state, scrollId, thi
   </>;
 }
 
+/** 归档的会话：只读。历史都还在，只是不再收新消息（要接着聊就新建一个会话）。 */
+function ArchivedSession() {
+  return (
+    <div className="compwrap">
+      <div className="col">
+        <div className="comp closed-comp">
+          <div className="closed-main">
+            <strong>{t("这个会话已归档")}</strong>
+            <span className="closed-note">{t("只能翻看，不能再发消息。要接着聊就新建一个会话。")}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EmptyTopic({ topic }: { topic: AssistantTopicSummary }) {
   const s = useAppSelect(pickMembers, shallow);
   const a = s.assistants.find((x) => x.id === topic.assistantId);
@@ -897,10 +928,10 @@ function EmptyTopic({ topic }: { topic: AssistantTopicSummary }) {
 
 export const Chat = memo(function Chat() {
   const s = useAppSelect(pickChat, shallow);
-  const { g, a, topic, isNewTopic, items, loaded, busy, empty, thinking } = conversationState(s);
+  const { g, a, topic, isNewTopic, items, loaded, busy, empty, thinking, archived, sessionId, session } = conversationState(s);
   const parent = g?.parentId ? groupById(s, g.parentId) : undefined;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sessionKey = a && !isNewTopic ? assistantSessionKey(a.id, topic?.id ?? s.tsel) : null;
+  const sessionKey = a && !isNewTopic ? assistantSessionKey(a.id, topic?.id ?? s.tsel, topic ? null : s.ssel) : null;
   const targetKey = g ? `group:${g.id}` : sessionKey;
   const jumping = Boolean(targetKey && s.scrollTarget?.key === targetKey);
   const key = g ? `group:${g.id}|${s.groupGen[g.id] ?? 0}` : isNewTopic ? `${a?.id ?? ""}@new` : chatKey(sessionKey, sessionKey ? s.itemGen[sessionKey] : 0);
@@ -908,7 +939,7 @@ export const Chat = memo(function Chat() {
   const think = useLeave(thinking, 180);
 
   const expect = useRef(0);
-  const onScroll = useOlderMessages(scrollRef, scrollId, key, items[0]?.id, expect, Boolean(g), topic?.id);
+  const onScroll = useOlderMessages(scrollRef, scrollId, key, items[0]?.id, expect, Boolean(g), topic?.id, sessionId);
   const stick = useStickToBottom(scrollRef, expect, key, items.length, items[0]?.id, isMine(items.at(-1)), jumping);
   useJumpToTarget(scrollRef, targetKey, s.scrollTarget, items.length, stick.jumpTo);
 
@@ -928,8 +959,12 @@ export const Chat = memo(function Chat() {
           </div>
         ) : null}
       </div>
-      <ConversationBody className="msgs" scrollRef={scrollRef} onScroll={onScroll} state={{ g, a, topic, isNewTopic, items, loaded, busy, empty, thinking }} scrollId={scrollId} think={think} stick={stick} />
-      {g?.closedAt || topic?.closedAt ? <ClosedTopic g={(g ?? topic)!} /> : <Composer todos={g ? g.todos : isNewTopic ? undefined : topic ? topic.todos : a?.todos} jobs={isNewTopic ? [] : runningJobs(s, items)} />}
+      <ConversationBody className="msgs" scrollRef={scrollRef} onScroll={onScroll} state={{ g, a, topic, isNewTopic, items, loaded, busy, empty, thinking, sessionId, session, archived }} scrollId={scrollId} think={think} stick={stick} />
+      {g?.closedAt || topic?.closedAt
+        ? <ClosedTopic g={(g ?? topic)!} />
+        : archived
+          ? <ArchivedSession />
+          : <Composer todos={g ? g.todos : isNewTopic ? undefined : topic ? topic.todos : a?.todos} jobs={isNewTopic ? [] : runningJobs(s, items)} />}
     </main>
   );
 });
@@ -1257,18 +1292,18 @@ export function Composer({ variant = "desktop", todos, jobs }: { variant?: "desk
 /** 手机上点助手行后切到对话页。 */
 export const ChatPage = memo(function ChatPage() {
   const s = useAppSelect(pickChat, shallow);
-  const { g, a, topic, isNewTopic, items, loaded, busy, empty, thinking } = conversationState(s);
+  const { g, a, topic, isNewTopic, items, loaded, busy, empty, thinking, archived, sessionId, session } = conversationState(s);
   const parent = g?.parentId ? groupById(s, g.parentId) : undefined;
   const think = useLeave(thinking, 180);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sessionKey = a && !isNewTopic ? assistantSessionKey(a.id, topic?.id ?? s.tsel) : null;
+  const sessionKey = a && !isNewTopic ? assistantSessionKey(a.id, topic?.id ?? s.tsel, topic ? null : s.ssel) : null;
   const targetKey = g ? `group:${g.id}` : sessionKey;
   const jumping = Boolean(targetKey && s.scrollTarget?.key === targetKey);
   const key = g ? `group:${g.id}|${s.groupGen[g.id] ?? 0}` : isNewTopic ? `${a?.id ?? ""}@new` : chatKey(sessionKey, sessionKey ? s.itemGen[sessionKey] : 0);
   const scrollId = g ? g.id : s.sel;
 
   const expect = useRef(0);
-  const onScroll = useOlderMessages(scrollRef, scrollId, key, items[0]?.id, expect, Boolean(g), topic?.id);
+  const onScroll = useOlderMessages(scrollRef, scrollId, key, items[0]?.id, expect, Boolean(g), topic?.id, sessionId);
   const stick = useStickToBottom(scrollRef, expect, key, items.length, items[0]?.id, isMine(items.at(-1)), jumping);
   useJumpToTarget(scrollRef, targetKey, s.scrollTarget, items.length, stick.jumpTo);
 
@@ -1286,8 +1321,12 @@ export const ChatPage = memo(function ChatPage() {
           </div>
         ) : null}
       </div>
-      <ConversationBody className="mmsgs" scrollRef={scrollRef} onScroll={onScroll} state={{ g, a, topic, isNewTopic, items, loaded, busy, empty, thinking }} scrollId={scrollId} think={think} stick={stick} mobile />
-      {g?.closedAt || topic?.closedAt ? <ClosedTopic g={(g ?? topic)!} /> : <Composer variant="mobile" todos={g ? g.todos : isNewTopic ? undefined : topic ? topic.todos : a?.todos} jobs={isNewTopic ? [] : runningJobs(s, items)} />}
+      <ConversationBody className="mmsgs" scrollRef={scrollRef} onScroll={onScroll} state={{ g, a, topic, isNewTopic, items, loaded, busy, empty, thinking, sessionId, session, archived }} scrollId={scrollId} think={think} stick={stick} mobile />
+      {g?.closedAt || topic?.closedAt
+        ? <ClosedTopic g={(g ?? topic)!} />
+        : archived
+          ? <ArchivedSession />
+          : <Composer variant="mobile" todos={g ? g.todos : isNewTopic ? undefined : topic ? topic.todos : a?.todos} jobs={isNewTopic ? [] : runningJobs(s, items)} />}
     </>
   );
 });

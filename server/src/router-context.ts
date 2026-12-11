@@ -11,6 +11,7 @@ import {
 import { t } from "../../shared/i18n.ts";
 import type { Place } from "../../shared/types.ts";
 import { ContextError } from "./context-usage.ts";
+import { SessionError } from "./sessions.ts";
 import { isValidTopicId } from "./place.ts";
 import { writeGuard } from "./router-write-guard.ts";
 import type { HobRuntime } from "./runtime.ts";
@@ -47,16 +48,30 @@ function placeOfRequest(runtime: HobRuntime, assistantId: string, raw: Record<st
   const topicId = raw.topicId;
   const hasTopic = !(topicId === undefined || topicId === null || topicId === "");
   if (groupId && hasTopic) throw new ContextError(400, "CONTEXT_PLACE_CONFLICT", t("不能同时指定话题和群。"));
+  // 单聊里的哪一段对话；助手话题和群成员这轮不拆会话，带了也不认（免得以为看的是另一段）
+  const sessionId = typeof raw.sessionId === "string" && raw.sessionId !== "" ? raw.sessionId : undefined;
+  if (raw.sessionId !== undefined && raw.sessionId !== null && raw.sessionId !== "" && !sessionId) throw new ContextError(400, "CONTEXT_BAD_SESSION", t("会话 id 不合法。"));
   if (groupId) {
     const group = runtime.store.group(groupId);
     if (!group) throw new ContextError(404, "CONTEXT_GROUP_NOT_FOUND", t("群不存在"));
     if (!group.members.includes(assistantId)) throw new ContextError(400, "CONTEXT_NOT_MEMBER", t("这个助手不在群里。"));
     return { groupId };
   }
-  if (!hasTopic) return {};
-  if (!isValidTopicId(topicId)) throw new ContextError(400, "CONTEXT_BAD_TOPIC", t("话题 id 不合法。"));
-  if (!runtime.store.assistantTopic(assistantId, topicId)) throw new ContextError(404, "CONTEXT_TOPIC_NOT_FOUND", t("话题不存在。"));
-  return { topicId };
+  if (hasTopic) {
+    if (!isValidTopicId(topicId)) throw new ContextError(400, "CONTEXT_BAD_TOPIC", t("话题 id 不合法。"));
+    if (!runtime.store.assistantTopic(assistantId, topicId)) throw new ContextError(404, "CONTEXT_TOPIC_NOT_FOUND", t("话题不存在。"));
+    return { topicId };
+  }
+  if (!sessionId) return {};
+  // 未知会话 404、归档的也允许看用量（只是不能整理 / 清空，router 里再挡 409）
+  let meta;
+  try {
+    meta = runtime.sessions.require({ assistantId }, sessionId, { allowArchived: true });
+  } catch (error) {
+    if (error instanceof SessionError) throw new ContextError(error.status, error.code, error.message);
+    throw error;
+  }
+  return meta.isDefault ? {} : { sessionId: meta.id };
 }
 
 async function readBody(c: Context): Promise<Record<string, unknown> | null> {
@@ -71,7 +86,7 @@ export function mountAssistantContextRoutes(app: Hono, runtime: HobRuntime): voi
     const id = c.req.param("id");
     if (!runtime.store.assistant(id)) return fail(c, 404, "CONTEXT_NOT_FOUND", t("助手不存在"));
     try {
-      const place = placeOfRequest(runtime, id, { topicId: c.req.query("topicId"), groupId: c.req.query("groupId") });
+      const place = placeOfRequest(runtime, id, { topicId: c.req.query("topicId"), groupId: c.req.query("groupId"), sessionId: c.req.query("sessionId") });
       return c.json(await runtime.router.contextUsage(id, place), 200, NO_STORE);
     } catch (error) {
       return mapError(c, error);

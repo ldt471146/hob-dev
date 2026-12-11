@@ -6,9 +6,12 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { newId } from "./ids.ts";
 import { placeFields, placeOf, samePlace, sessionKey } from "./place.ts";
+import { normalizeSessionId } from "../../shared/sessions.ts";
 import type { AgentSession, AgentSessionEvent, CompactionEntry, ProjectedSessionEntry, SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import { resizeImage, SessionManager as SessionManagerImpl } from "@earendil-works/pi-coding-agent";
 import { t } from "../../shared/i18n.ts";
+import { SESSION_ERROR_CODES, type SessionItemsPage, type SessionList, type SessionMeta } from "../../shared/sessions.ts";
+import { SessionError } from "./sessions.ts";
 import type { CompactContextResult, ContextModelInfo, ContextUsage, GroupContextMember, GroupContextView, ResetContextResult } from "../../shared/context.ts";
 import { compactionStats, ContextError, estimateContext } from "./context-usage.ts";
 import { countTimeline } from "./timeline-count.ts";
@@ -63,6 +66,12 @@ import { assertAssistantTopic, TopicError } from "./assistant-topics.ts";
 import { generateFollowUpSuggestions, groupHistory, routerHistory } from "./follow-up.ts";
 import { keepSessionEntries, readSessionFile, writeRewindFiles } from "./rewind.ts";
 import { artifactsBlockText } from "./group-artifacts.ts";
+
+/** 事件里带哪一段会话：默认会话不带（老前端照旧），别的会话带 sessionId。 */
+function sessionEventField(place?: Place): { sessionId?: string } {
+  const sid = place?.topicId ? undefined : normalizeSessionId(place?.sessionId);
+  return sid ? { sessionId: sid } : {};
+}
 
 export const IDLE_COMPACTION_IDLE_MS = 6 * 60 * 60 * 1000;
 export const IDLE_COMPACTION_TOKEN_THRESHOLD = 150_000;
@@ -819,6 +828,8 @@ export class RouterManager {
     if (normalized.topicId) {
       assertAssistantTopic(this.store, assistantId, normalized.topicId);
     }
+    // 未知会话 404：不能凭一个不存在的 sid 凭空造出一份对话文件。归档的会话还允许打开（任务结果要能写回）。
+    this.checkSession(assistantId, normalized, { allowArchived: true });
     const key = sessionKey(assistantId, normalized);
     let state = this.routers.get(key);
     if (!state) {
@@ -853,28 +864,55 @@ export class RouterManager {
     return state;
   }
 
-  /** 这个会话的文件：群会话在 groups/<gid>/members/ 下，助手话题在 topics/<tid>/router.jsonl，单聊还是 router.jsonl。 */
+  /**
+   * 这个会话的文件：群会话在 groups/<gid>/members/ 下，助手话题在 topics/<tid>/router.jsonl，
+   * 单聊的默认会话还是 router.jsonl，其它会话在 assistants/<aid>/sessions/<sid>.jsonl。
+   */
   private sessionFile(assistantId: string, place?: Place): string {
-    if (place?.groupId) return this.store.groupMemberFile(place.groupId, assistantId);
+    const sid = place?.topicId ? undefined : normalizeSessionId(place?.sessionId);
+    if (place?.groupId) {
+      return sid
+        ? this.store.sessionFile({ assistantId, groupId: place.groupId }, sid)
+        : this.store.groupMemberFile(place.groupId, assistantId);
+    }
     if (place?.topicId) return this.store.assistantTopicRouterFile(assistantId, place.topicId);
-    return this.store.routerFile(assistantId);
+    return sid ? this.store.sessionFile({ assistantId }, sid) : this.store.routerFile(assistantId);
+  }
+
+  /** 这个会话的位置（会话索引用的 scope）；助手话题这轮不拆会话，返回 undefined。 */
+  private sessionScope(assistantId: string, place?: Place): { assistantId: string; groupId?: string } | undefined {
+    if (place?.topicId) return undefined;
+    return place?.groupId ? { assistantId, groupId: place.groupId } : { assistantId };
+  }
+
+  /** 会话 id 的合法性 / 存在性校验：未知 404、归档 409，绝不静默落回默认会话。 */
+  private checkSession(assistantId: string, place?: Place, options: { allowArchived?: boolean } = {}): void {
+    const sid = place?.topicId ? undefined : normalizeSessionId(place?.sessionId);
+    const scope = this.sessionScope(assistantId, place);
+    if (!sid || !scope) return;
+    this.runtime.sessions.require(scope, sid, options);
   }
 
   private stateOf(assistantId: string, place?: Place): AssistantState {
-    return place?.topicId ? this.store.assistantTopicState(assistantId, place.topicId) : this.store.state(assistantId);
+    if (place?.topicId) return this.store.assistantTopicState(assistantId, place.topicId);
+    const sid = normalizeSessionId(place?.sessionId);
+    if (sid) return this.store.sessionState({ assistantId }, sid);
+    return this.store.state(assistantId);
   }
 
   private saveStateOf(assistantId: string, patch: AssistantState, place?: Place): void {
-    if (place?.topicId) this.store.saveAssistantTopicState(assistantId, place.topicId, patch);
-    else this.store.saveState(assistantId, patch);
+    if (place?.topicId) return this.store.saveAssistantTopicState(assistantId, place.topicId, patch);
+    const sid = normalizeSessionId(place?.sessionId);
+    if (sid) return this.store.saveSessionState({ assistantId }, sid, patch);
+    this.store.saveState(assistantId, patch);
   }
 
   private emitItem(assistantId: string, item: Item, place?: Place): void {
-    this.bus.emit({ type: "item", assistantId, ...(place?.topicId ? { topicId: place.topicId } : {}), item });
+    this.bus.emit({ type: "item", assistantId, ...(place?.topicId ? { topicId: place.topicId } : {}), ...sessionEventField(place), item });
   }
 
   private emitDelta(assistantId: string, itemId: string, text: string, place?: Place): void {
-    this.bus.emit({ type: "delta", assistantId, ...(place?.topicId ? { topicId: place.topicId } : {}), itemId, text });
+    this.bus.emit({ type: "delta", assistantId, ...(place?.topicId ? { topicId: place.topicId } : {}), ...sessionEventField(place), itemId, text });
   }
 
   private publishPlaceSummary(assistantId: string, place?: Place): void {
@@ -948,9 +986,10 @@ export class RouterManager {
     await this.runtime.scriptTools.start();
     const file = this.sessionFile(state.assistantId, place);
     const groupId = place.groupId;
+    const sessionSid = place.topicId ? undefined : normalizeSessionId(place.sessionId);
     const opened = await this.runtime.pi.open({
       file,
-      spillDir: groupId ? join(dirname(file), `${assistant.id}-spill`) : join(dirname(file), "spill"),
+      spillDir: groupId ? join(dirname(file), `${assistant.id}-spill`) : sessionSid ? join(dirname(file), `${sessionSid}-spill`) : join(dirname(file), "spill"),
       turnProgressFact: {},
       cwd: sessionCwd,
       agentsFiles,
@@ -1582,6 +1621,13 @@ export class RouterManager {
         ...this.store.assistantTopics(assistant.id).map((topic) => ({ assistantId: assistant.id, place: { topicId: topic.id } })),
       ]),
       ...this.store.groups().flatMap((group) => group.members.map((assistantId) => ({ assistantId, place: { groupId: group.id } }))),
+      // 单聊里新建的会话也照旧按闲置整理：只扫已经有索引的助手，不给没碰过的助手凭空建索引
+      ...this.store.assistants().flatMap((assistant) => {
+        const registry = this.store.sessions({ assistantId: assistant.id });
+        return (registry?.sessions ?? [])
+          .filter((meta) => !meta.isDefault && !meta.archivedAt)
+          .map((meta) => ({ assistantId: assistant.id, place: { sessionId: meta.id } }));
+      }),
     ];
     for (const { assistantId, place } of sessions) {
       const key = sessionKey(assistantId, place);
@@ -1708,6 +1754,7 @@ export class RouterManager {
   async compactContext(assistantId: string, place?: Place): Promise<CompactContextResult> {
     const target = placeOf(place);
     this.assertMemberOfGroup(assistantId, target);
+    this.checkSession(assistantId, target);
     this.assistant(assistantId);
     const key = sessionKey(assistantId, target);
     while (this.rewinding.has(key)) await this.rewinding.get(key);
@@ -1766,6 +1813,7 @@ export class RouterManager {
   async resetContext(assistantId: string, options: { keepSummary?: boolean } = {}, place?: Place): Promise<ResetContextResult> {
     const target = placeOf(place);
     this.assertMemberOfGroup(assistantId, target);
+    this.checkSession(assistantId, target);
     this.assistant(assistantId);
     const keepSummary = options.keepSummary !== false;
     const key = sessionKey(assistantId, target);
@@ -2466,6 +2514,8 @@ export class RouterManager {
 
   async send(assistantId: string, body: SendMessageBody, place?: Place): Promise<Item> {
     const target = placeOf(place);
+    // 用户往一个会话里发消息：归档的不收（只能翻看），未知的 404，绝不静默落回默认会话
+    this.checkSession(assistantId, target);
     const key = sessionKey(assistantId, target);
     while (this.rewinding.has(key)) await this.rewinding.get(key);
     this.cancelPendingResume(assistantId, target);
@@ -2496,6 +2546,7 @@ export class RouterManager {
       ...(body.quote ? { quote: body.quote } : {}),
       ...(body.files?.length ? { files: body.files } : {}),
     };
+    const hadMessages = this.derived(assistantId, target).result.items.some((entry) => entry.kind === "user" || entry.kind === "assistant");
     const id = state.manager!.appendCustomEntry(USER_TYPE, data);
     const item: Item = {
       kind: "user",
@@ -2506,6 +2557,12 @@ export class RouterManager {
       ...(body.files?.length ? { files: body.files } : {}),
     };
     this.emitItem(assistantId, item, target);
+    // 新会话的第一句话拿来当标题（只取一次；手动改过名的、默认会话不动）
+    if (!hadMessages) {
+      const scope = this.sessionScope(assistantId, target);
+      const sid = normalizeSessionId(target.sessionId);
+      if (scope && sid) this.runtime.sessions.autoTitle(scope, sid, body.text);
+    }
     for (const path of body.files ?? []) void this.runtime.knowledge.collect({ origin: "chat", path, assistantId, itemId: id, ...(target.topicId ? { topicId: target.topicId } : {}) }).catch((error) => console.error("知识库收集失败：", error));
 
     const lines = [body.text];
@@ -2717,6 +2774,7 @@ export class RouterManager {
   async rewind(assistantId: string, beforeItemId: string, place?: Place): Promise<RewindResult | undefined> {
     const target = placeOf(place);
     if (target.groupId) return undefined;
+    this.checkSession(assistantId, target);
     const key = sessionKey(assistantId, target);
     while (this.rewinding.has(key)) await this.rewinding.get(key);
     if (!this.store.assistant(assistantId) || target.topicId && !this.store.assistantTopic(assistantId, target.topicId)) return undefined;
@@ -2935,6 +2993,53 @@ export class RouterManager {
       delegations,
       hasMore: start > 0,
     };
+  }
+
+  // ---------- 会话列表（界面上的切换菜单） ----------
+
+  /** 会话接口的助手不存在：给 404 而不是 500（和别的接口一致）。 */
+  private requireAssistant(assistantId: string): Assistant {
+    const assistant = this.store.assistant(assistantId);
+    if (!assistant) throw new SessionError(404, SESSION_ERROR_CODES.notFound, "助手不存在");
+    return assistant;
+  }
+
+  /** 按真实文件算出来的条数和最后更新时间：索引只是缓存，消息条数以 JSONL 为准。 */
+  private sessionCounts(assistantId: string, meta: SessionMeta): SessionMeta {
+    const place = meta.isDefault ? undefined : { sessionId: meta.id };
+    const items = this.derived(assistantId, place).result.items;
+    const messages = items.filter((item) => item.kind === "user" || item.kind === "assistant");
+    return { ...meta, messageCount: messages.length, updatedAt: items.at(-1)?.at ?? meta.updatedAt, busy: this.isBusy(assistantId, place) };
+  }
+
+  /** 一个助手单聊的全部会话（含已归档，界面自己分组）+ 默认会话是谁。 */
+  sessionSummaries(assistantId: string): SessionList {
+    this.requireAssistant(assistantId);
+    const scope = { assistantId };
+    const registry = this.runtime.sessions.registry(scope);
+    this.runtime.sessions.recount(scope, registry.sessions.map((meta) => this.sessionCounts(assistantId, meta)));
+    const next = this.runtime.sessions.registry(scope);
+    return { sessions: next.sessions.map((meta) => this.sessionCounts(assistantId, meta)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), defaultSessionId: next.defaultSessionId };
+  }
+
+  /** 单个会话的元数据（未知 404、归档的也能看）。 */
+  sessionMeta(assistantId: string, sid: string): SessionMeta {
+    this.requireAssistant(assistantId);
+    const scope = { assistantId };
+    const meta = this.runtime.sessions.require(scope, sid, { allowArchived: true });
+    return this.sessionCounts(assistantId, meta);
+  }
+
+  /** 某一段会话的历史；已归档的还能翻，未知 404。 */
+  sessionItems(assistantId: string, sid: string, options: { before?: string; limit?: number } = {}): SessionItemsPage {
+    this.requireAssistant(assistantId);
+    const meta = this.runtime.sessions.require({ assistantId }, sid, { allowArchived: true });
+    return { ...this.items(assistantId, options, meta.isDefault ? undefined : { sessionId: meta.id }), sessionId: meta.id };
+  }
+
+  /** 会话列表变了：只告诉界面刷新列表，不广播消息内容。 */
+  publishSessions(assistantId: string): void {
+    this.bus.emit({ type: "sessions-changed", assistantId });
   }
 
   read(assistantId: string, place?: Place): void {

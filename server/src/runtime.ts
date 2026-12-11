@@ -38,6 +38,7 @@ import { ProviderService as ProviderServiceImpl } from "./providers.ts";
 import { RouterManager as RouterManagerImpl } from "./router.ts";
 import { RoutineScheduler as RoutineSchedulerImpl } from "./routines.ts";
 import { SettingsStore as SettingsStoreImpl } from "./settings.ts";
+import { SessionServiceImpl, type SessionService } from "./sessions.ts";
 import { Store as StoreImpl } from "./store.ts";
 import { StatsStore } from "./stats.ts";
 import { UsagePrices as UsagePricesImpl } from "./usage-prices.ts";
@@ -59,6 +60,8 @@ export interface HobRuntime {
   home: string;
   config: HobConfig;
   store: Store;
+  /** 多会话：助手单聊 / 群成员各自的会话索引、新建、改名、归档（见 sessions.ts） */
+  sessions: SessionService;
   bus: Bus;
   /** 助手与群的分类（文件夹）：HOB_HOME/system/categories.json，见 categories.ts */
   categories: CategoryManager;
@@ -191,6 +194,7 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
     providers,
     models,
   } as HobRuntime;
+  runtime.sessions = new SessionServiceImpl(store);
   runtime.desktopControl = new DesktopControl(runtime);
   runtime.desktopEvents = new DesktopEvents(runtime);
   runtime.router = new RouterManagerImpl(runtime);

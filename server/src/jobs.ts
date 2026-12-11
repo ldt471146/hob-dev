@@ -26,6 +26,7 @@ import { canonicalPath, writablePath } from "./write-protection.ts";
 import { checkSensitivePath } from "./files.ts";
 import { newId } from "./ids.ts";
 import { placeFields, placeOf, samePlace } from "./place.ts";
+import { normalizeSessionId } from "../../shared/sessions.ts";
 import { resolveMovedPath } from "./layout.ts";
 import { availableDesktopTools, browserShellEnv, type DesktopToolSession } from "./desktop-tools.ts";
 import { imageConfigured } from "./image.ts";
@@ -128,6 +129,8 @@ export interface StartJobInput {
   groupId?: string;
   /** 在助手话题里开的任务：卡片进话题时间线，结果回到该话题 */
   topicId?: string;
+  /** 单聊（或群成员）里哪一段对话派的任务：卡片、结果、提问都回这一段 */
+  sessionId?: string;
   /** 群里派给别的成员时，派给它的那个助手（不填就是执行人自己派的） */
   startedBy?: string;
   /** 这些任务都做完了才开始（start_job 的 after） */
@@ -471,6 +474,7 @@ export class JobManager {
       ...(input.delegationId ? { delegationId: input.delegationId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(!input.groupId && input.topicId ? { topicId: input.topicId } : {}),
+      ...(!input.topicId && normalizeSessionId(input.sessionId) ? { sessionId: normalizeSessionId(input.sessionId) } : {}),
       ...(input.startedBy ? { startedBy: input.startedBy } : {}),
     };
     try {

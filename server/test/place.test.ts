@@ -37,6 +37,33 @@ describe("place helpers", () => {
     expect(sessionKey("hob", { topicId: "tp-1" })).toBe("hob@tp-1");
   });
 
+  it("sessionKey separates non-default sessions but keeps default == legacy", () => {
+    expect(sessionKey("hob", { sessionId: "default" })).toBe("hob");
+    expect(sessionKey("hob", { sessionId: "s-abc123" })).toBe("hob#s-abc123");
+    expect(sessionKey("hob", { groupId: "g-1", sessionId: "s-abc123" })).toBe("hob@g-1#s-abc123");
+    // 助手话题这轮不拆会话：带了 sessionId 也还是同一个键
+    expect(sessionKey("hob", { topicId: "tp-1", sessionId: "s-abc123" })).toBe("hob@tp-1");
+  });
+
+  it("placeOf / placeFields carry sessionId and drop the default one", () => {
+    expect(placeOf({ sessionId: "s-abc123" })).toEqual({ sessionId: "s-abc123" });
+    expect(placeOf({ sessionId: "default" })).toEqual({});
+    expect(placeOf({ groupId: "g-1", sessionId: "s-abc123" })).toEqual({ groupId: "g-1", sessionId: "s-abc123" });
+    // 助手话题这轮不拆会话
+    expect(placeOf({ topicId: "tp-1", sessionId: "s-abc123" })).toEqual({ topicId: "tp-1" });
+    expect(placeFields({ sessionId: "s-abc123" })).toEqual({ sessionId: "s-abc123" });
+    expect(placeFields({ sessionId: "default" })).toEqual({});
+    expect(placeFields({ groupId: "g-1", sessionId: "s-abc123" })).toEqual({ groupId: "g-1", sessionId: "s-abc123" });
+  });
+
+  it("samePlace tells two sessions apart and treats default as absent", () => {
+    expect(samePlace({}, { sessionId: "default" })).toBe(true);
+    expect(samePlace({ sessionId: "s-abc123" }, { sessionId: "s-abc123" })).toBe(true);
+    expect(samePlace({ sessionId: "s-abc123" }, {})).toBe(false);
+    expect(samePlace({ sessionId: "s-abc123" }, { sessionId: "s-def456" })).toBe(false);
+    expect(samePlace({ groupId: "g-1", sessionId: "s-abc123" }, { groupId: "g-1" })).toBe(false);
+  });
+
   it("placeFields spreads only present fields", () => {
     expect(placeFields(undefined)).toEqual({});
     expect(placeFields({})).toEqual({});

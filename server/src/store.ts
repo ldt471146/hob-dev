@@ -10,11 +10,19 @@ import {
   assistantTopicRuleOverridesPath,
   assistantTopicsDir,
   assistantTopicStatePath,
+  assistantSessionPath,
+  assistantSessionStatePath,
+  assistantSessionsDir,
+  assistantSessionsIndexPath,
   groupDir,
+  groupMemberSessionPath,
+  groupMemberSessionsDir,
+  groupMemberSessionsIndexPath,
   groupFilesDir,
   groupsDir,
 } from "./config.ts";
 import { isAvatarId } from "../../shared/assistant-avatar.ts";
+import { DEFAULT_SESSION_ID, type SessionRegistry, type SessionScope } from "../../shared/sessions.ts";
 import { isInside } from "./workspace.ts";
 import { moveJobWorktree } from "./worktree.ts";
 import { canonicalPath } from "./write-protection.ts";
@@ -422,6 +430,56 @@ export class Store {
 
   assistantTopicRouterFile(aid: string, tid: string): string {
     return assistantTopicRouterPath(this.home, aid, tid);
+  }
+
+  // ---------- 多会话：一个上下文位置（助手单聊 / 群里的成员）可以有好几段对话 ----------
+
+  /** 这个位置的会话索引文件：助手单聊在 sessions/index.json，群成员在 members/<aid>/sessions.json。 */
+  sessionsFile(scope: SessionScope): string {
+    return scope.groupId ? groupMemberSessionsIndexPath(this.home, scope.groupId, scope.assistantId) : assistantSessionsIndexPath(this.home, scope.assistantId);
+  }
+
+  /** 这个位置的会话目录（新建会话时先 mkdir 它）。 */
+  sessionsDir(scope: SessionScope): string {
+    return scope.groupId ? groupMemberSessionsDir(this.home, scope.groupId, scope.assistantId) : assistantSessionsDir(this.home, scope.assistantId);
+  }
+
+  /** 迁移前的旧会话文件：原地充当 default，不复制也不搬走。 */
+  legacySessionFile(scope: SessionScope): string {
+    return scope.groupId ? this.groupMemberFile(scope.groupId, scope.assistantId) : this.routerFile(scope.assistantId);
+  }
+
+  /** 某个会话的消息文件；default 就是旧的 legacy 文件。 */
+  sessionFile(scope: SessionScope, sid: string): string {
+    if (sid === DEFAULT_SESSION_ID) return this.legacySessionFile(scope);
+    return scope.groupId
+      ? groupMemberSessionPath(this.home, scope.groupId, scope.assistantId, sid)
+      : assistantSessionPath(this.home, scope.assistantId, sid);
+  }
+
+  /** 读会话索引：文件不在是 undefined（调用方按旧文件懒建），坏了原样报错，不当成空索引。 */
+  sessions(scope: SessionScope): SessionRegistry | undefined {
+    return readJson<SessionRegistry | undefined>(this.sessionsFile(scope), undefined);
+  }
+
+  saveSessions(scope: SessionScope, registry: SessionRegistry): void {
+    writeJsonAtomic(this.sessionsFile(scope), registry);
+  }
+
+  /** 一段非默认对话的本地状态（已读位置、表情回应）；默认会话还是助手的 state.json。 */
+  sessionState(scope: SessionScope, sid: string): AssistantState {
+    if (sid === DEFAULT_SESSION_ID) return scope.groupId ? this.groupState(scope.groupId) : this.state(scope.assistantId);
+    return readJson<AssistantState>(assistantSessionStatePath(this.home, scope.assistantId, sid), {});
+  }
+
+  /** 只改给出的字段，别的照旧。 */
+  saveSessionState(scope: SessionScope, sid: string, patch: AssistantState): void {
+    if (sid === DEFAULT_SESSION_ID) {
+      if (scope.groupId) this.saveGroupState(scope.groupId, patch);
+      else this.saveState(scope.assistantId, patch);
+      return;
+    }
+    writeJsonAtomic(assistantSessionStatePath(this.home, scope.assistantId, sid), { ...this.sessionState(scope, sid), ...patch });
   }
 
   assistantTopicState(aid: string, tid: string): AssistantState {

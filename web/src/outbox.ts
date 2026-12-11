@@ -16,6 +16,8 @@ export interface PendingMessage {
   /** 发到哪：助手 id；群消息时是群 id */
   to: string;
   topicId?: string;
+  /** 单聊里发到哪一段会话（默认会话不填） */
+  sessionId?: string;
   group?: true;
   at: string;
   text: string;

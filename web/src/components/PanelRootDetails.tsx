@@ -27,7 +27,8 @@ export function PanelRootDetails({ groupId, topicId, part, desktopRow, modelsRow
   const currentGroup = groupId ? s.groups.find((item) => item.id === groupId) : undefined;
   const isTopic = Boolean(currentGroup?.parentId);
   const isAssistantTopic = Boolean(!groupId && topicId);
-  const cacheKey = groupId ?? (topicId ? assistantSessionKey(aid, topicId) : aid);
+  const ssel = useAppSelect((state) => (groupId || topicId ? null : state.ssel));
+  const cacheKey = groupId ?? (topicId ? assistantSessionKey(aid, topicId) : ssel ? `${aid}#${ssel}` : aid);
   const skillsId = currentGroup?.parentId ?? aid;
   const groupProfile = groupId ? s.groupProfiles[groupId] : undefined;
   const topicConfig = isAssistantTopic ? s.assistantTopicConfigs?.[cacheKey] : undefined;
@@ -128,7 +129,7 @@ export function PanelRootDetails({ groupId, topicId, part, desktopRow, modelsRow
         </button>
       ) : null}
     </div> : null}
-    {part !== "tabs" ? <ContextUsageCard assistantId={aid} topicId={topicId} groupId={groupId} /> : null}
+    {part !== "tabs" ? <ContextUsageCard assistantId={aid} topicId={topicId} groupId={groupId} sessionId={groupId || topicId ? undefined : ssel} /> : null}
     {part !== "info" ? <>
     <div className="sidebar-tabs" ref={tabsRef}><div className="seg" style={{ "--seg-count": tabs.length, "--seg-index": tabs.findIndex((entry) => entry.key === tab) } as React.CSSProperties}>{tabs.map(({ key, label }) => <button key={key} className={tab === key ? "on" : ""} onClick={() => selectTab(key)}>{label}</button>)}</div></div>
     {tab === "artifacts" && groupId ? <ArtifactList groupId={groupId} /> : <div key={tab} className="sidebar-tab-content"><div className="group-card sidebar-list">

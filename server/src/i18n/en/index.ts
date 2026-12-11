@@ -3,5 +3,6 @@ import { userFacingEn } from "./user-facing.ts";
 import { cleanupEn } from "./cleanup.ts";
 import { categoriesEn } from "./categories.ts";
 import { jobRevertEn } from "./job-revert.ts";
+import { sessionRoutesEn } from "./sessions.ts";
 
-addEnglish({ ...userFacingEn, ...cleanupEn, ...jobRevertEn, ...categoriesEn });
+addEnglish({ ...userFacingEn, ...cleanupEn, ...jobRevertEn, ...categoriesEn, ...sessionRoutesEn });

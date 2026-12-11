@@ -140,7 +140,7 @@ function availableActions(kind: Item["kind"], text: string, openDialog?: ItemDia
 /** 气泡下方的一行工具：回复（引用摘要）/ 复制（原文）。 */
 const pickStars = (s: State) => ({ stars: s.stars, sel: s.sel, tsel: s.tsel, gsel: s.gsel, locale: s.locale });
 const pickGestures = (s: State) => ({
-  jobs: s.jobs, approvals: s.approvals, pending: s.pending, sel: s.sel, tsel: s.tsel,
+  jobs: s.jobs, approvals: s.approvals, pending: s.pending, sel: s.sel, tsel: s.tsel, ssel: s.ssel,
   gsel: s.gsel, newTopic: s.newTopic, locale: s.locale,
 });
 const pickTimeline = (s: State) => ({ drafts: s.drafts, livePages: s.livePages, sel: s.sel, tsel: s.tsel, locale: s.locale, tick: s.tick });

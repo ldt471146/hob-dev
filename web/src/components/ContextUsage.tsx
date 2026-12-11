@@ -25,11 +25,11 @@ function errorOf(error: unknown, action: "compact" | "reset"): string {
 }
 
 /** 对话详情里那张上下文卡：群会话按成员列出，单聊和话题是这一条对话的用量。 */
-export function ContextUsageCard({ assistantId, topicId, groupId }: { assistantId: string; topicId?: string; groupId?: string }) {
-  return groupId ? <GroupContextCard groupId={groupId} /> : <ConversationContextCard assistantId={assistantId} topicId={topicId} />;
+export function ContextUsageCard({ assistantId, topicId, groupId, sessionId }: { assistantId: string; topicId?: string; groupId?: string; sessionId?: string | null }) {
+  return groupId ? <GroupContextCard groupId={groupId} /> : <ConversationContextCard assistantId={assistantId} topicId={topicId} sessionId={sessionId} />;
 }
 
-function ConversationContextCard({ assistantId, topicId }: { assistantId: string; topicId?: string }) {
+function ConversationContextCard({ assistantId, topicId, sessionId }: { assistantId: string; topicId?: string; sessionId?: string | null }) {
   const [usage, setUsage] = useState<ContextUsageView | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -45,12 +45,12 @@ function ConversationContextCard({ assistantId, topicId }: { assistantId: string
     setNotice("");
     setLoading(true);
     contextApi
-      .usage(assistantId, topicId)
+      .usage(assistantId, topicId, undefined, sessionId ?? undefined)
       .then((next) => { if (live) { setUsage(next); rememberContextUsage(next); } })
       .catch((e: unknown) => { if (live) setError(errorText(e)); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [assistantId, topicId]);
+  }, [assistantId, topicId, sessionId]);
 
   const compact = async () => {
     if (compacting) return;
@@ -58,7 +58,7 @@ function ConversationContextCard({ assistantId, topicId }: { assistantId: string
     setError("");
     setNotice("");
     try {
-      const result = await contextApi.compact(assistantId, topicId);
+      const result = await contextApi.compact(assistantId, topicId, undefined, sessionId ?? undefined);
       setUsage(result.usage);
       rememberContextUsage(result.usage);
       setNotice(t("已压缩，从 {before} 降到 {after}", { before: fmtTokens(result.tokensBefore), after: fmtTokens(result.estimatedTokensAfter) }));
@@ -74,7 +74,7 @@ function ConversationContextCard({ assistantId, topicId }: { assistantId: string
     setResetting(true);
     setError("");
     try {
-      const result = await contextApi.reset(assistantId, { keepSummary, ...(topicId ? { topicId } : {}) });
+      const result = await contextApi.reset(assistantId, { keepSummary, ...(topicId ? { topicId } : {}), ...(sessionId ? { sessionId } : {}) });
       setUsage(result.usage);
       rememberContextUsage(result.usage);
       setConfirming(false);

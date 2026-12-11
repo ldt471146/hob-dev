@@ -88,6 +88,8 @@ import { mountClientRoutes } from "./router-client.ts";
 import { mountHobpackRoutes } from "./router-hobpack.ts";
 import { mountCommunityRoutes } from "./router-community.ts";
 import { mountAssistantContextRoutes } from "./router-context.ts";
+import { mountSessionRoutes } from "./router-sessions.ts";
+import { SessionError } from "./sessions.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
 import { mountCategoryRoutes } from "./router-categories.ts";
 import { CategoryError } from "./categories.ts";
@@ -1385,6 +1387,16 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     if (!store.assistant(id)) return c.json({ error: "助手不存在" }, 404);
     const limit = Number(c.req.query("limit") ?? 50);
     const before = c.req.query("before") ?? undefined;
+    const sessionId = c.req.query("sessionId") || undefined;
+    // 不带 sessionId 就是默认会话（老客户端照旧）；带了就只翻那一段，未知 404、归档也能翻
+    if (sessionId) {
+      try {
+        return c.json(router.sessionItems(id, sessionId, { ...(before ? { before } : {}), limit }));
+      } catch (error) {
+        if (error instanceof SessionError) return c.json({ error: error.message, code: error.code }, error.status as 400);
+        throw error;
+      }
+    }
     return c.json(router.items(id, { ...(before ? { before } : {}), limit }));
   });
 
@@ -1449,6 +1461,9 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   // 助手上下文：看用量 / 手动整理 / 清空（见 router-context.ts）
   mountAssistantContextRoutes(app, runtime);
 
+  // 多会话：列会话 / 新建 / 改名 / 归档 / 翻某一段的历史（见 router-sessions.ts）
+  mountSessionRoutes(app, runtime);
+
   // 数据目录清理：看策略 / 改策略 / dry-run 或真删（见 router-cleanup.ts）
   mountCleanupRoutes(app, runtime);
   // 助手与群的分类（文件夹）：列表 / 新建 / 改名挪位 / 删除（见 router-categories.ts）
@@ -1469,11 +1484,13 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");
     if (!store.assistant(id)) return c.json({ error: "助手不存在" }, 404);
-    return sendMessage(c, ["assistant", id], (body) => router.send(id, body));
+    return sendMessage(c, ["assistant", id], (body) => router.send(id, body, body.sessionId ? { sessionId: body.sessionId } : undefined));
   });
 
   app.post("/api/assistants/:id/stop", async (c) => {
-    await router.stop(c.req.param("id"));
+    const body = (await c.req.json().catch(() => null)) as { sessionId?: unknown } | null;
+    const sessionId = typeof body?.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
+    await router.stop(c.req.param("id"), sessionId ? { sessionId } : undefined);
     return c.json({ ok: true });
   });
 
@@ -1484,12 +1501,15 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     const place = body?.place as Place | undefined;
     if (place?.groupId !== undefined) return c.json({ error: "群会话请使用 /api/groups/:id/rewind" }, 400);
     if (place?.topicId !== undefined && typeof place.topicId !== "string") return c.json({ error: "topicId 无效" }, 400);
+    if (place?.sessionId !== undefined && typeof place.sessionId !== "string") return c.json({ error: "sessionId 无效" }, 400);
     const result = await router.rewind(c.req.param("id"), body.beforeItemId, place);
     return result ? c.json(result) : c.json({ error: "条目不存在" }, 404);
   });
 
-  app.post("/api/assistants/:id/read", (c) => {
-    router.read(c.req.param("id"));
+  app.post("/api/assistants/:id/read", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { sessionId?: unknown } | null;
+    const sessionId = typeof body?.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
+    router.read(c.req.param("id"), sessionId ? { sessionId } : undefined);
     return c.json({ ok: true });
   });
 

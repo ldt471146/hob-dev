@@ -1031,6 +1031,7 @@ export interface Job {
   delegationId?: string; // 转交回合创建的任务
   groupId?: string; // 在群里开的任务：卡片进群的时间线，结果回到这个成员在群里的会话
   topicId?: string; // 在助手话题里开的任务：卡片进话题，结果回话题
+  sessionId?: string; // 单聊（或群成员）里哪一段对话派的任务：结果、提问都回这一段，不跟着用户当前选的会话走
   startedBy?: string; // 群里派给别的成员时，派活的那个助手：结果和提问回到它，不回执行人的单聊
   /** 续做前每一轮结束时的样子（第 0 轮起）。任务详情里切换着看前几轮；对话里只留最新一轮那张卡，跟着任务实时变 */
   rounds?: JobRound[];
@@ -1164,6 +1165,7 @@ export interface Approval {
   jobId?: string;
   groupId?: string; // 在群里提的问题：卡片进群的时间线
   topicId?: string; // 在助手话题里提的问题：答案回话题
+  sessionId?: string; // 单聊里的哪一段对话提的问题：答案回那一段
   ruleText?: string; // always 选项要写进规则的文字，如 "发布公众号"
   login?: { site: string; reason: string; fillLogin?: FillLoginApproval; entry?: LoginEntryApproval; fillNewPassword?: FillNewPasswordApproval }; // login 工具的交接信息：自己登录卡、批准卡、录入卡，或新密码批准卡
   createdAt: Iso;
@@ -1479,7 +1481,12 @@ export interface DesktopView {
  * 一件事所在的会话。都不填：助手的主对话（单会话助手就是单聊）；
  * groupId：群的综合或群话题；topicId：助手自己的话题。两个不会同时有。
  */
-export interface Place { groupId?: string; topicId?: string }
+export interface Place {
+  groupId?: string;
+  topicId?: string;
+  /** 助手单聊（和群里的成员会话）里的哪一段对话；`default` 或不填是迁移前的那段老对话。 */
+  sessionId?: string;
+}
 
 export interface DesktopScreen { id: string; running: boolean; browserRunning: boolean; viewers: number; lastActiveAt: string | null }
 export interface DesktopScreenUser { assistantId: string; jobId?: string; place: Place }
@@ -1643,21 +1650,22 @@ export type HobEvent =
   | { type: "desktop-screens"; screens: DesktopScreen[]; users?: Record<string, DesktopScreenUser[]> }
   | ({ type: "page-live" } & PageLive)
   | { type: "assistant"; assistant: AssistantSummary } // 新建或变化
+  | { type: "sessions-changed"; assistantId: string } // 这个助手的会话列表变了（新建、改名、归档）：界面重新拉列表
   | { type: "assistant_removed"; id: string }
   | { type: "assistant_topic"; topic: AssistantTopicSummary } // 助手话题新建或变化
   | { type: "group"; group: GroupSummary } // 新建或变化
   | { type: "group_removed"; id: string }
   | { type: "group-artifacts"; groupId: string }
-  | { type: "conversation-rewound"; target: "group" | "assistant"; id: string; topicId?: string }
+  | { type: "conversation-rewound"; target: "group" | "assistant"; id: string; topicId?: string; sessionId?: string }
   | { type: "group-item"; groupId: string; item: GroupItem } // 新条目，或按 id 替换
   | { type: "group-delta"; groupId: string; itemId: string; text: string } // 流式追加
   | { type: "group-activity"; groupId: string; speaker: string; activity: RouterActivity | null }
-  | { type: "item"; assistantId: string; topicId?: string; item: Item } // 新条目，或按 id 替换
-  | { type: "delta"; assistantId: string; topicId?: string; itemId: string; text: string } // 流式追加到 assistant 条目
+  | { type: "item"; assistantId: string; topicId?: string; sessionId?: string; item: Item } // 新条目，或按 id 替换
+  | { type: "delta"; assistantId: string; topicId?: string; sessionId?: string; itemId: string; text: string } // 流式追加到 assistant 条目
   | { type: "job"; job: Job }
   | { type: "delegation"; delegation: Delegation }
   | { type: "job_step"; jobId: string; step: JobStep } // 新的一步，或按 id 替换（输出流式更新、跑完补结果）
-  | { type: "router-activity"; assistantId: string; topicId?: string; activity: RouterActivity | null }
+  | { type: "router-activity"; assistantId: string; topicId?: string; sessionId?: string; activity: RouterActivity | null }
   | { type: "activity"; jobId: string; line: ActivityLine; stats: Job["stats"] }
   | { type: "approval"; approval: Approval }
   | { type: "card"; card: CardRecord }
@@ -1679,6 +1687,8 @@ export interface SendMessageBody {
   clientMessageId?: string; // 同一次发送及其重试共用，按会话去重
   quote?: { itemId: string; text: string };
   files?: string[]; // /api/uploads 返回的路径
+  /** 发到哪一段对话：不填（或 `default`）就是迁移前的那段老对话，老客户端不用改。 */
+  sessionId?: string;
 }
 
 /** POST /api/approvals/:id 的请求体：选一个选项（key），或者用户自己写的一段（text）。 */

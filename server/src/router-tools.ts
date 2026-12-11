@@ -603,6 +603,8 @@ export function buildRouterTools(
             title: String(params.title),
             ...(groupId ? { groupId } : {}),
             ...(topicId ? { topicId } : {}),
+            // 单聊里派的任务记住是哪一段对话：结果和提问都回这一段，不跟着用户后来切到哪个会话走
+            ...(!groupId && !topicId && place?.sessionId ? { sessionId: place.sessionId } : {}),
             ...(assignee.id === assistantId ? {} : { startedBy: assistantId }),
             ...(params.expect_minutes != null ? { expectMinutes: params.expect_minutes } : {}),
             instruction: note,

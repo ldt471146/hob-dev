@@ -6,6 +6,7 @@ import { clampSideWidth, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from "./sidebar-resize
 import { useRef, useSyncExternalStore } from "react";
 import { currentLocale, localeFromBrowser, setLocale as setSharedLocale, t, type Locale } from "../../shared/i18n.ts";
 import { conversationTarget } from "../../shared/push-target.ts";
+import { DEFAULT_SESSION_ID, type SessionList, type SessionMeta } from "../../shared/sessions.ts";
 import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./job-changes.ts";
 import type {
   PluginModelOverridePatch,
@@ -215,6 +216,10 @@ export interface State {
   sel: string | null;
   gsel: string | null; // 选中的群；和 sel 互斥（群和助手分开选中）
   tsel: string | null; // 选中的助手话题；有值时 sel 为所属助手 id
+  /** 单聊里选中的那一段会话；null 是默认会话（迁移前的那段，老地址也落这里） */
+  ssel: string | null;
+  /** 每个助手的会话列表（切换菜单用）：进对话时拉一次，sessions-changed 事件来了再拉 */
+  sessions: Record<string, SessionListState>;
   newTopic: { title: string; cwd: string } | null; // 空白新话题页；发出第一句话才创建
   newTopicBusy: boolean;
   newTopicError: string | null;
@@ -497,6 +502,7 @@ function applyUrlOverrides(state: State): State {
   if (bootRoute.sel) {
     state.sel = bootRoute.sel;
     state.tsel = bootRoute.topic ?? null;
+    state.ssel = bootRoute.topic ? null : bootRoute.session ?? null;
     state.newTopic = null;
   }
   if (bootRoute.panel) state.panelStack = [bootRoute.panel];
@@ -570,6 +576,8 @@ function initial(ui?: MockSceneUi, restore = true): State {
     sel: null, // 没选中对话就是首页
     gsel: null,
     tsel: null,
+    ssel: null,
+    sessions: {},
     newTopic: null,
     newTopicBusy: false,
     newTopicError: null,
@@ -1746,7 +1754,7 @@ async function loadBootstrap(reconnect = false) {
         await loadGroupItems(state.gsel);
       }
       else if (state.sel && state.tsel) await Promise.all([loadItems(state.sel, state.tsel), loadProfile(state.sel)]);
-      else if (state.sel && !state.newTopic) await Promise.all([loadItems(state.sel), loadProfile(state.sel)]);
+      else if (state.sel && !state.newTopic) await Promise.all([loadItems(state.sel, null, state.ssel), loadProfile(state.sel)]);
     }
     // 群地址代表综合时间线；手机刷新也应直接回到综合。
     else if (state.gsel && state.groups.some((g) => g.id === state.gsel)) await selectGroup(state.gsel, true, false, Boolean(bootRoute.group));
@@ -1758,7 +1766,7 @@ async function loadBootstrap(reconnect = false) {
       } else if (state.newTopic) {
         openNewAssistantTopic(sel);
       } else {
-        await select(sel, mobileWantsChat(), keepPanel, Boolean(bootRoute.sel) || Boolean(MOCK && mockSceneUi?.mobile === "chat"));
+        await select(sel, mobileWantsChat(), keepPanel, Boolean(bootRoute.sel) || Boolean(MOCK && mockSceneUi?.mobile === "chat"), bootRoute.session ?? null);
       }
     }
     if (generation !== bootstrapGeneration) return;
@@ -1813,7 +1821,7 @@ export function applyEvent(ev: HobEvent) {
 }
 
 function applyEventState(ev: HobEvent) {
-  if (ev.type === "item" || ev.type === "delta") itemEvents.get(assistantSessionKey(ev.assistantId, ev.topicId))?.push(ev);
+  if (ev.type === "item" || ev.type === "delta") itemEvents.get(assistantSessionKey(ev.assistantId, ev.topicId, ev.sessionId))?.push(ev);
   if (ev.type === "group-item" || ev.type === "group-delta") groupEvents.get(ev.groupId)?.push(ev);
   switch (ev.type) {
     case "group-artifacts":
@@ -1824,6 +1832,10 @@ function applyEventState(ev: HobEvent) {
       break;
     case "stars":
       void loadStars();
+      break;
+    case "sessions-changed":
+      // 别的窗口 / 别的标签页新建、改名、归档了会话：这边的切换菜单跟着刷新
+      void loadAssistantSessions(ev.assistantId, { quiet: true });
       break;
     case "rules":
       if (state.page === "settings" && state.section === "rules") void loadRules();
@@ -1918,7 +1930,7 @@ function applyEventState(ev: HobEvent) {
       });
       break;
     case "item": {
-      const key = assistantSessionKey(ev.assistantId, ev.topicId);
+      const key = assistantSessionKey(ev.assistantId, ev.topicId, ev.sessionId);
       const list = state.items[key];
       if (!list) break;
       const outbox = state.pending[key] ?? [];
@@ -1931,7 +1943,7 @@ function applyEventState(ev: HobEvent) {
       break;
     }
     case "delta": {
-      const key = assistantSessionKey(ev.assistantId, ev.topicId);
+      const key = assistantSessionKey(ev.assistantId, ev.topicId, ev.sessionId);
       const list = state.items[key];
       if (!list) break;
       const next = applyDelta(list, ev.itemId, ev.text);
@@ -2103,7 +2115,76 @@ function markAssistantRead(id: string): void {
   set((s) => ({
     assistants: s.assistants.map((a) => a.id === id ? { ...a, unread: 0, readAt } : a),
   }));
-  void api.markRead(id).catch(() => {});
+  // 已读按会话记：在第二段对话里点开，不该把默认会话的未读也清掉
+  void (state.ssel ? api.markRead(id, state.ssel) : api.markRead(id)).catch(() => {});
+}
+
+/* ---------------- 单聊多会话：列表、新建、切换、改名、归档 ---------------- */
+
+/** 拉一个助手的会话列表（切换菜单用）。quiet 是不显示 loading 的后台刷新。 */
+export async function loadAssistantSessions(assistantId: string, options: { quiet?: boolean } = {}): Promise<void> {
+  const previous = state.sessions[assistantId];
+  if (!options.quiet) {
+    set((s) => ({
+      sessions: {
+        ...s.sessions,
+        [assistantId]: { sessions: previous?.sessions ?? [], defaultSessionId: previous?.defaultSessionId ?? DEFAULT_SESSION_ID, loading: true, error: null },
+      },
+    }));
+  }
+  try {
+    const list = await api.assistantSessions(assistantId);
+    set((s) => ({ sessions: { ...s.sessions, [assistantId]: { ...list, loading: false, error: null } } }));
+  } catch (e) {
+    set((s) => ({
+      sessions: {
+        ...s.sessions,
+        [assistantId]: { sessions: previous?.sessions ?? [], defaultSessionId: previous?.defaultSessionId ?? DEFAULT_SESSION_ID, loading: false, error: errText(e) },
+      },
+    }));
+  }
+}
+
+/** 新建一段空白会话（不复制历史），建完直接切过去。 */
+export async function createAssistantSession(assistantId: string): Promise<string | null> {
+  try {
+    const meta = await api.createAssistantSession(assistantId);
+    await loadAssistantSessions(assistantId, { quiet: true });
+    await switchAssistantSession(assistantId, meta.id);
+    return null;
+  } catch (e) {
+    return errText(e);
+  }
+}
+
+/** 切到某一段会话：null / default 是默认会话。只换上下文，助手记忆和技能不变。 */
+export async function switchAssistantSession(assistantId: string, sessionId: string | null): Promise<void> {
+  const sid = sessionId === DEFAULT_SESSION_ID ? null : sessionId;
+  set({ ssel: sid, sel: assistantId, gsel: null, tsel: null, newTopic: null, newTopicBusy: false, newTopicError: null, ...(isNarrow() ? { mobile: "chat" as MobilePage } : {}) });
+  const key = assistantSessionKey(assistantId, null, sid);
+  if (state.items[key] === undefined) await loadItems(assistantId, null, sid);
+}
+
+export async function renameAssistantSession(assistantId: string, sessionId: string, title: string): Promise<string | null> {
+  try {
+    await api.renameAssistantSession(assistantId, sessionId, title);
+    await loadAssistantSessions(assistantId, { quiet: true });
+    return null;
+  } catch (e) {
+    return errText(e);
+  }
+}
+
+/** 归档一段会话（软删除：历史还在，只是不能再发）。归档当前这段就切回默认会话。 */
+export async function archiveAssistantSession(assistantId: string, sessionId: string): Promise<string | null> {
+  try {
+    await api.archiveAssistantSession(assistantId, sessionId);
+    await loadAssistantSessions(assistantId, { quiet: true });
+    if (state.ssel === sessionId) await switchAssistantSession(assistantId, null);
+    return null;
+  } catch (e) {
+    return errText(e);
+  }
 }
 
 /**
@@ -2170,8 +2251,15 @@ function markAssistantTopicRead(assistantId: string, topicId: string): void {
   void api.readAssistantTopic(assistantId, topicId).catch(() => {});
 }
 
-export function assistantSessionKey(assistantId: string, topicId?: string | null): string {
-  return topicId ? `${assistantId}@${topicId}` : assistantId;
+export function assistantSessionKey(assistantId: string, topicId?: string | null, sessionId?: string | null): string {
+  if (topicId) return `${assistantId}@${topicId}`;
+  return sessionId && sessionId !== DEFAULT_SESSION_ID ? `${assistantId}#${sessionId}` : assistantId;
+}
+
+/** 一个助手的会话列表在 store 里的样子。 */
+export interface SessionListState extends SessionList {
+  loading: boolean;
+  error: string | null;
 }
 
 /** 当前正在查看的会话标识（与服务端 pushTarget 共用 shared/push-target.ts），未在看具体对话时为 null。 */
@@ -2434,11 +2522,11 @@ export async function groupQueueAction(groupId: string, action: "resume" | "disc
 }
 
 /** 群消息走自己的分页；发件箱和草稿按会话键分开存，群 id、助手主对话和助手话题不撞。 */
-export function pendingKeyOf(s: Pick<State, "gsel" | "sel" | "tsel" | "newTopic">): string | null {
+export function pendingKeyOf(s: Pick<State, "gsel" | "sel" | "tsel" | "ssel" | "newTopic">): string | null {
   if (s.gsel) return `group:${s.gsel}`;
   if (!s.sel) return null;
   if (s.newTopic) return `${s.sel}@new`;
-  return assistantSessionKey(s.sel, s.tsel);
+  return assistantSessionKey(s.sel, s.tsel, s.ssel);
 }
 
 /**
@@ -2446,7 +2534,7 @@ export function pendingKeyOf(s: Pick<State, "gsel" | "sel" | "tsel" | "newTopic"
  * 手机上点群先进话题列表，点话题才进对话。
  */
 export async function selectGroup(id: string, nav = true, keepStack = false, forceChat = false) {
-  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel) : null);
+  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   const group = state.groups.find((x) => x.id === id);
   const narrow = isNarrow();
   const opensTopics = !forceChat && narrow && Boolean(group && !group.parentId);
@@ -2568,17 +2656,20 @@ export function applyRoute(hash: string) {
     if (assistant) {
       const topic = route.topic ? state.assistantTopics.find((item) => item.id === route.topic && item.assistantId === route.sel) : undefined;
       const topicId = topic?.id ?? null;
-      const key = assistantSessionKey(route.sel, topicId);
+      // 地址里的会话：话题和会话互斥；没有就是默认会话（老地址照旧）
+      const sessionId = topicId ? null : route.session ?? null;
+      const key = assistantSessionKey(route.sel, topicId, sessionId);
       const panelStack = route.panel ? [route.panel] : [];
-      const alreadyHere = state.gsel === null && state.sel === route.sel && (state.tsel ?? null) === topicId && !state.newTopic && state.items[key] !== undefined;
+      const alreadyHere = state.gsel === null && state.sel === route.sel && (state.tsel ?? null) === topicId
+        && (state.ssel ?? null) === sessionId && !state.newTopic && state.items[key] !== undefined;
       if (alreadyHere) {
         set({ page: "main", viewer: null, sheet: false, panelStack, scrollTarget: null, sideHome: topicId ? false : !assistant.topics });
         if (topic && topic.unread > 0) markAssistantTopicRead(route.sel, topic.id);
-        else if (!topic && assistant.unread > 0) markAssistantRead(route.sel);
+        else if (!topic && !sessionId && assistant.unread > 0) markAssistantRead(route.sel);
       } else {
         set({ page: "main", viewer: null, sheet: false, panelStack, scrollTarget: null, newTopic: null, newTopicBusy: false, newTopicError: null });
         if (topic) void openAssistantTopic(route.sel, topic.id, true, true);
-        else void select(route.sel, true, true, true);
+        else void select(route.sel, true, true, true, sessionId);
       }
       loadRoutePanelData(route.panel, route.sel);
       return;
@@ -2592,16 +2683,17 @@ export function applyRoute(hash: string) {
   goHome();
 }
 
-export async function select(id: string, nav = true, keepStack = false, forceChat = false) {
+export async function select(id: string, nav = true, keepStack = false, forceChat = false, sessionId?: string | null) {
   const a = state.assistants.find((x) => x.id === id);
   const multiTopic = Boolean(a?.topics);
   const narrow = isNarrow();
   const opensTopics = !forceChat && narrow && multiTopic;
-  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel) : null);
+  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   set((s) => ({
     sel: id,
     gsel: null,
     tsel: null,
+    ssel: sessionId ?? null,
     newTopic: null,
     newTopicBusy: false,
     newTopicError: null,
@@ -2614,7 +2706,7 @@ export async function select(id: string, nav = true, keepStack = false, forceCha
   if (a && a.unread > 0 && !opensTopics) {
     markAssistantRead(id);
   }
-  await Promise.all([loadItems(id), loadProfile(id)]);
+  await Promise.all([loadItems(id, null, sessionId), loadProfile(id), loadAssistantSessions(id)]);
 }
 
 /** 手机上从多话题助手二级页进主对话：同 openGroupHome。 */
@@ -2624,13 +2716,14 @@ export async function openAssistantMain(id: string) {
 
 /** 打开多话题助手的某个话题。 */
 export async function openAssistantTopic(aid: string, tid: string, nav = true, keepStack = false) {
-  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel) : null);
+  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   const nextKey = assistantSessionKey(aid, tid);
   const topic = state.assistantTopics.find((t) => t.id === tid && t.assistantId === aid);
   set((s) => ({
     sel: aid,
     gsel: null,
     tsel: tid,
+    ssel: null,
     newTopic: null,
     newTopicBusy: false,
     newTopicError: null,
@@ -2651,12 +2744,13 @@ let newTopicSeq = 0;
 
 export function openNewAssistantTopic(aid: string) {
   newTopicSeq += 1;
-  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel) : null);
+  const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   const nextKey = `${aid}@new`;
   set((s) => ({
     sel: aid,
     gsel: null,
     tsel: null,
+    ssel: null,
     newTopic: { title: "", cwd: "" },
     newTopicBusy: false,
     newTopicError: null,
@@ -2723,8 +2817,8 @@ const itemEvents = new Map<string, HobEvent[]>();
 /** 拉时间线期间到的新条目/增量：拉完再按顺序合上，不然这一段就丢了。 */
 const groupEvents = new Map<string, HobEvent[]>();
 
-async function loadItems(id: string, topicId?: string | null) {
-  const key = assistantSessionKey(id, topicId);
+async function loadItems(id: string, topicId?: string | null, sessionId?: string | null) {
+  const key = assistantSessionKey(id, topicId, sessionId);
   const request = ++dataRequest;
   itemRequests.set(key, request);
   olderRequests.delete(key);
@@ -2733,7 +2827,9 @@ async function loadItems(id: string, topicId?: string | null) {
   const before = state.jobs;
   const knownLive = new Set(Object.keys(state.livePages));
   try {
-    const page = topicId ? await api.assistantTopicItems(id, topicId) : await api.items(id);
+    const page = topicId
+      ? await api.assistantTopicItems(id, topicId)
+      : sessionId ? await api.assistantSessionItems(id, sessionId) : await api.items(id);
     if (itemRequests.get(key) !== request) return;
     const events = itemEvents.get(key) ?? [];
     itemEvents.delete(key);
@@ -2762,8 +2858,8 @@ async function loadItems(id: string, topicId?: string | null) {
   }
 }
 
-export function loadOlderItems(id: string, retry = false, topicId?: string | null): Promise<void> {
-  const key = assistantSessionKey(id, topicId);
+export function loadOlderItems(id: string, retry = false, topicId?: string | null, sessionId?: string | null): Promise<void> {
+  const key = assistantSessionKey(id, topicId, sessionId);
   const existing = olderRequests.get(key);
   if (existing) return existing;
   const paging = state.itemPages[key];
@@ -2773,8 +2869,10 @@ export function loadOlderItems(id: string, retry = false, topicId?: string | nul
   set((s) => ({ itemPages: { ...s.itemPages, [key]: { ...paging, loading: true, error: null } } }));
   const work = (async () => {
     try {
-      const page = topicId ? await api.assistantTopicItems(id, topicId, before) : await api.items(id, before);
-      if (itemRequests.get(key) !== request || state.sel !== id || (state.tsel ?? null) !== (topicId ?? null)) return;
+      const page = topicId
+        ? await api.assistantTopicItems(id, topicId, before)
+        : sessionId ? await api.assistantSessionItems(id, sessionId, before) : await api.items(id, before);
+      if (itemRequests.get(key) !== request || state.sel !== id || (state.tsel ?? null) !== (topicId ?? null) || (!topicId && (state.ssel ?? null) !== (sessionId ?? null))) return;
       set((s) => {
         const current = s.items[key] ?? [];
         const known = new Set(current.map((item) => item.id));
@@ -2904,7 +3002,7 @@ export function setQuote(quote: ComposerDraft["quote"]) {
 
 type RewindEvent = Extract<HobEvent, { type: "conversation-rewound" }>;
 
-function refreshRewoundConversation({ target, id, topicId }: RewindEvent) {
+function refreshRewoundConversation({ target, id, topicId, sessionId }: RewindEvent) {
   if (target === "group") {
     set((s) => ({
       groups: s.groups.map((group) => group.id === id ? { ...group, busy: [], queue: undefined, activity: {} } : group),
@@ -2914,13 +3012,15 @@ function refreshRewoundConversation({ target, id, topicId }: RewindEvent) {
     return;
   }
 
-  const key = assistantSessionKey(id, topicId);
+  const key = assistantSessionKey(id, topicId, sessionId);
   if (topicId) {
     set((s) => ({ assistantTopics: s.assistantTopics.map((topic) => topic.id === topicId ? { ...topic, busy: false, activity: null } : topic) }));
-  } else {
+  } else if (!sessionId) {
+    // 默认会话的忙闲挂在助手摘要上；其它会话的忙闲在会话列表里，拉一遍就更新
     set((s) => ({ assistants: s.assistants.map((assistant) => assistant.id === id ? { ...assistant, busy: false, activity: null } : assistant) }));
   }
-  if (pendingKeyOf(state) === key || state.items[key] || itemEvents.has(key)) void loadItems(id, topicId);
+  if (sessionId) void loadAssistantSessions(id, { quiet: true });
+  if (pendingKeyOf(state) === key || state.items[key] || itemEvents.has(key)) void loadItems(id, topicId, sessionId);
 }
 
 export async function rewindConversation(conversation: ConversationRef, beforeItemId: string) {
@@ -2928,20 +3028,23 @@ export async function rewindConversation(conversation: ConversationRef, beforeIt
   const group = kind === "group";
   const topic = kind === "topic" ? state.assistantTopics.find((entry) => entry.id === id) : undefined;
   if (kind === "topic" && !topic) throw new Error(t("原消息已不在"));
+  const sessionId = !group && !topic && state.sel === id ? state.ssel ?? undefined : undefined;
   const event: RewindEvent = {
-    type: "conversation-rewound", target: group ? "group" : "assistant", id: topic?.assistantId ?? id, topicId: topic?.id,
+    type: "conversation-rewound", target: group ? "group" : "assistant", id: topic?.assistantId ?? id, topicId: topic?.id, ...(sessionId ? { sessionId } : {}),
   };
   // 只有同一会话的回退推送可以代替接口返回后的刷新。切回聊天也会触发普通历史加载。
   let received = false;
   const unsubscribe = subscribeEvents((ev) => {
-    if (ev.type === event.type && ev.target === event.target && ev.id === event.id && ev.topicId === event.topicId) received = true;
+    if (ev.type === event.type && ev.target === event.target && ev.id === event.id && ev.topicId === event.topicId && ev.sessionId === event.sessionId) received = true;
   });
   let result: RewindResult;
   try {
     if (group) {
       result = groupById(state, id)?.parentId ? await api.rewindGroupTopic(id, beforeItemId) : await api.rewindGroup(id, beforeItemId);
     } else {
-      result = topic ? await api.rewindAssistantTopic(topic.assistantId, topic.id, beforeItemId) : await api.rewindAssistant(id, beforeItemId);
+      result = topic
+        ? await api.rewindAssistantTopic(topic.assistantId, topic.id, beforeItemId)
+        : sessionId ? await api.rewindAssistant(id, beforeItemId, sessionId) : await api.rewindAssistant(id, beforeItemId);
     }
   } finally {
     unsubscribe();
@@ -2949,7 +3052,7 @@ export async function rewindConversation(conversation: ConversationRef, beforeIt
   if (!received) refreshRewoundConversation(event);
   const text = result.restoredText;
   if (text !== undefined) {
-    const key = group ? `group:${id}` : assistantSessionKey(event.id, event.topicId);
+    const key = group ? `group:${id}` : assistantSessionKey(event.id, event.topicId, event.sessionId);
     set((s) => ({ composerDrafts: updatedDrafts(s, { text, quote: null }, key) }));
     if (pendingKeyOf(state) === key && state.page === "main" && (!isNarrow() || state.mobile === "chat")) focusComposer();
   }
@@ -3118,7 +3221,7 @@ export function clearSharedInbox() {
 /** 等这条消息的附件都传好（失败过的重传），拿到服务器路径。 */
 async function uploadedPaths(p: PendingMessage): Promise<string[]> {
   const target = p.group ? { groupId: p.to } : { assistantId: p.to };
-  const key = p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId);
+  const key = p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId, p.sessionId);
   return Promise.all(p.attachments.map((a) => uploadPath(a, target, key)));
 }
 
@@ -3132,12 +3235,12 @@ function setPending(key: string, localId: string, patch: Partial<PendingMessage>
 
 async function deliver(p: PendingMessage) {
   const session = sessionGeneration;
-  const key = p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId);
+  const key = p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId, p.sessionId);
   setPending(key, p.localId, { status: "sending", error: undefined });
   try {
     const files = await uploadedPaths(p);
     if (session !== sessionGeneration) return;
-    const body = { clientMessageId: p.localId, text: p.text, quote: p.quote, files: files.length ? files : undefined };
+    const body = { clientMessageId: p.localId, text: p.text, quote: p.quote, files: files.length ? files : undefined, ...(!p.group && !p.topicId && p.sessionId ? { sessionId: p.sessionId } : {}) };
     // 服务端那条顶替待发的这条：不再播入场动画（已经在屏幕上了）
     if (p.group) {
       const sent = await api.sendGroupMessage(p.to, body);
@@ -3227,15 +3330,18 @@ export async function send(standaloneText?: string) {
     await sendNewAssistantTopic(id, state.newTopic, text, draft);
     return;
   }
-  await enqueueMessage((groupId ?? id)!, groupId, topicId, text, draft, standaloneText === undefined);
+  // 单聊里发到哪一段：当前选中的那段；话题、群、首页新建话题都不带
+  const sessionId = !groupId && !topicId && !state.newTopic ? state.ssel : null;
+  await enqueueMessage((groupId ?? id)!, groupId, topicId, text, draft, standaloneText === undefined, sessionId);
 }
 
-async function enqueueMessage(to: string, groupId: string | null, topicId: string | null, text: string, draft: ComposerDraft, clearDraft: boolean) {
-  const key = groupId ? `group:${groupId}` : assistantSessionKey(to, topicId);
+async function enqueueMessage(to: string, groupId: string | null, topicId: string | null, text: string, draft: ComposerDraft, clearDraft: boolean, sessionId?: string | null) {
+  const key = groupId ? `group:${groupId}` : assistantSessionKey(to, topicId, sessionId);
   const p: PendingMessage = {
     localId: `local-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`,
     to,
     ...(topicId ? { topicId } : {}),
+    ...(sessionId ? { sessionId } : {}),
     ...(groupId ? { group: true as const } : {}),
     at: new Date().toISOString(),
     text,
@@ -3264,12 +3370,12 @@ export function retryPending(p: PendingMessage) {
 }
 
 export function discardPending(p: PendingMessage) {
-  setPending(p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId), p.localId, null);
+  setPending(p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId, p.sessionId), p.localId, null);
 }
 
 /** 把未送达的消息退回输入框继续改：原有未发草稿保留在后面，不丢失。 */
 export function editPending(p: PendingMessage) {
-  const key = p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId);
+  const key = p.group ? `group:${p.to}` : assistantSessionKey(p.to, p.topicId, p.sessionId);
   set((s) => {
     const current = composerDraft(s, key);
     const list = (s.pending[key] ?? []).filter((item) => item.localId !== p.localId);
@@ -3286,9 +3392,9 @@ export function editPending(p: PendingMessage) {
 }
 
 /** 对话里要画的条目：服务端的列表 + 还没顶替掉的待发消息。 */
-export function chatItems(s: Pick<State, "items" | "pending">, assistantId: string | null, topicId?: string | null): Item[] {
+export function chatItems(s: Pick<State, "items" | "pending">, assistantId: string | null, topicId?: string | null, sessionId?: string | null): Item[] {
   if (!assistantId) return [];
-  const key = assistantSessionKey(assistantId, topicId);
+  const key = assistantSessionKey(assistantId, topicId, sessionId);
   const pending = s.pending[key] ?? [];
   const items = s.items[key] ?? [];
   return pending.length ? [...items, ...pending.map(pendingItem)] : items;
@@ -3308,7 +3414,7 @@ export function pendingOf(s: Pick<State, "pending">, key: string | null, localId
 
 export async function stopAssistant(id: string) {
   try {
-    await api.stopAssistant(id);
+    await (state.ssel ? api.stopAssistant(id, state.ssel) : api.stopAssistant(id));
   } catch (e) {
     set({ notice: t("停止失败：{error}", { error: errText(e) }) });
   }

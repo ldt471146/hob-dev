@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { SessionError } from "./sessions.ts";
 import type { Item, SendMessageBody } from "../../shared/types.ts";
 
 const REPLAY_MS = 10 * 60_000;
@@ -10,6 +11,7 @@ interface MessageRequest {
   quote?: { itemId?: unknown; text?: unknown } | null;
   clientMessageId?: unknown;
   idempotencyKey?: unknown;
+  sessionId?: unknown;
 }
 
 /** 三个发送接口共用同一份受理逻辑。只有显式带键才算重试，连续两句相同的话各自发送。 */
@@ -17,7 +19,7 @@ export function createChatMessageSender() {
   const sending = new Map<string, { payload: string; item: Promise<Item> }>();
   const completed = new Map<string, { payload: string; item: Item; expiresAt: number }>();
 
-  return async (c: Context, conversation: string[], send: (body: SendMessageBody) => Promise<Item>) => {
+  const handle = async (c: Context, conversation: string[], send: (body: SendMessageBody) => Promise<Item>) => {
     const raw = await c.req.json<MessageRequest>().catch(() => null);
     const keys = [c.req.header("Idempotency-Key"), raw?.clientMessageId, raw?.idempotencyKey].filter((key) => key !== undefined);
     if (keys.some((key) => typeof key !== "string" || !key.trim())) return c.json({ error: "幂等键必须是非空字符串" }, 400);
@@ -33,6 +35,12 @@ export function createChatMessageSender() {
       body.quote = { itemId: quote.itemId, text: quote.text };
     }
     if (files.length) body.files = files;
+    if (raw?.sessionId !== undefined) {
+      if (typeof raw.sessionId !== "string" || !raw.sessionId) return c.json({ error: "sessionId 必须是非空字符串" }, 400);
+      body.sessionId = raw.sessionId;
+      // 幂等键按「哪个会话 + 哪段对话」分开：同一个键发到两段对话是两件事
+      conversation = [...conversation, raw.sessionId];
+    }
     if (!keys.length) return c.json({ item: await send(body) }, 202);
 
     // 键和会话分段编码；正文按实际发给助手的字段比较，附件顺序也算在内。
@@ -61,6 +69,16 @@ export function createChatMessageSender() {
       return c.json({ item }, 202);
     } finally {
       sending.delete(key);
+    }
+  };
+
+  return async (c: Context, conversation: string[], send: (body: SendMessageBody) => Promise<Item>) => {
+    try {
+      return await handle(c, conversation, send);
+    } catch (error) {
+      // 会话不存在 / 已归档：按接口约定回 404 / 409，不当成服务器错误
+      if (error instanceof SessionError) return c.json({ error: error.message, code: error.code }, error.status as 400);
+      throw error;
     }
   };
 }
