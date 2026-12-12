@@ -1,0 +1,149 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createServer, type ViteDevServer } from "vite";
+import type { Browser, Page } from "playwright-core";
+import { launchTestBrowser } from "./browser.ts";
+
+let server: ViteDevServer;
+let cacheDir: string;
+let browser: Browser;
+let page: Page;
+let base: string;
+
+beforeAll(async () => {
+  cacheDir = mkdtempSync(join(tmpdir(), "hob-overview-vite-"));
+  server = await createServer({ cacheDir, server: { port: 0, host: "127.0.0.1" } });
+  await server.listen();
+  await server.transformRequest("/src/main.tsx");
+  const address = server.httpServer!.address();
+  if (!address || typeof address === "string") throw new Error("测试服务器没有端口");
+  base = `http://127.0.0.1:${address.port}`;
+  browser = await launchTestBrowser();
+  page = await browser.newPage({ locale: "zh-CN" });
+  page.setDefaultTimeout(60_000);
+});
+
+afterAll(async () => {
+  await page?.close();
+  await browser?.close();
+  await server?.close();
+  if (cacheDir) rmSync(cacheDir, { recursive: true, force: true });
+});
+
+async function dismissPushPrompt() {
+  const later = page.getByRole("button", { name: "暂不开启" });
+  // 推送提示是挂载后才出现的，手机上它正好压在批量条的位置上：等它出来再关掉
+  await later.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+  if (await later.isVisible().catch(() => false)) await later.click();
+}
+
+async function openOverview() {
+  await page.goto(`${base}/?mock=1&lang=zh-CN#/assistants`, { waitUntil: "load" });
+  await dismissPushPrompt();
+  await expect.poll(() => page.locator(".ov-row").count()).toBeGreaterThan(0);
+}
+
+describe("助手总览", () => {
+  it("桌面：一屏列出所有助手，行内改名、搜索、勾选后批量改模型", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openOverview();
+
+    // 标题和列头
+    await expect.poll(() => page.title()).toContain("助手总览");
+    for (const label of ["助手", "分类", "职责", "模型", "技能", "知识库", "最近活跃", "状态"]) {
+      expect(await page.locator(".ov-thead").innerText()).toContain(label);
+    }
+    // 演示数据里 6 位没收起的助手；收起的不出现在默认列表
+    expect(await page.locator(".ov-row").count()).toBe(6);
+    await expect.poll(() => page.locator(".fchip", { hasText: "收起的" }).innerText()).toContain("7");
+
+    // 行内改名：点名字变成输入框，回车保存，行上立刻是新名字
+    await page.locator(".ov-row", { hasText: "写作" }).locator(".ov-name").click();
+    const input = page.locator(".ov-name-input");
+    await expect.poll(() => input.isVisible()).toBe(true);
+    await input.fill("写作 2");
+    await input.press("Enter");
+    await expect.poll(() => page.locator(".ov-row .ov-name").allTextContents()).toContain("写作 2");
+    expect(await page.locator(".ov-name-input").count()).toBe(0);
+
+    // 搜索命中职责
+    await page.locator(".ov-search input").fill("NAS");
+    await expect.poll(() => page.locator(".ov-row").count()).toBe(1);
+    expect(await page.locator(".ov-row .ov-name").innerText()).toBe("家里 NAS");
+    await page.locator(".ov-search input").fill("");
+    await expect.poll(() => page.locator(".ov-row").count()).toBe(6);
+
+    // 勾选两位：底部浮出批量条，改模型后两行变、其余行仍跟随全局
+    await page.locator(".ov-row", { hasText: "行业动态" }).locator(".ov-cb").click();
+    await page.locator(".ov-row", { hasText: "记账" }).locator(".ov-cb").click();
+    const batch = page.locator(".ov-batch");
+    await expect.poll(() => batch.isVisible()).toBe(true);
+    expect(await batch.innerText()).toContain("已选 2 位");
+    await expect.poll(() => page.locator(".ov-row .ov-follow").count()).toBe(6);
+    await batch.getByRole("button", { name: "改模型" }).click();
+    const pane = page.locator(".ov-pane");
+    await expect.poll(() => pane.isVisible()).toBe(true);
+    await pane.getByRole("button", { name: "Faux Smart" }).click();
+    await expect.poll(() => page.locator(".ov-row .ov-follow").count()).toBe(4);
+    const models = await page.locator(".ov-row .ov-c-model").allTextContents();
+    expect(models.filter((text) => text.includes("Faux Smart"))).toHaveLength(2);
+    await expect.poll(() => page.locator(".ov-toast").innerText()).toContain("已把 2 位助手的对话模型改成");
+
+    // 批量改分类：新建一个分类，再把两位挪进去，筛选项跟着变
+    await page.locator(".fchip.ghost").click();
+    const dialog = page.getByRole("dialog", { name: "新建分类" });
+    await dialog.locator("input").fill("工程");
+    await dialog.getByRole("button", { name: "创建" }).click();
+    await expect.poll(() => page.locator(".fchip", { hasText: "工程" }).count()).toBe(1);
+    await batch.getByRole("button", { name: "分类" }).click();
+    await page.locator(".ov-pane").getByRole("button", { name: /^工程/ }).click();
+    await expect.poll(() => page.locator(".fchip", { hasText: "工程" }).innerText()).toContain("2");
+    await page.locator(".fchip", { hasText: "工程" }).click();
+    await expect.poll(() => page.locator(".ov-row").count()).toBe(2);
+
+    // 点名字以外的地方打开行菜单（置顶 / 收起 / 打开对话）
+    await page.locator(".fchip", { hasText: "全部" }).click();
+    await page.locator(".ov-row", { hasText: "记账" }).locator(".ov-c-more .hob-icon-btn").first().click();
+    const menu = page.locator(".ov-menu");
+    await expect.poll(() => menu.isVisible()).toBe(true);
+    expect(await menu.innerText()).toContain("打开对话");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => menu.isVisible()).toBe(false);
+
+    // 取消选择后批量条收起
+    await page.getByRole("button", { name: "取消选择" }).click();
+    await expect.poll(() => page.locator(".ov-batch").count()).toBe(0);
+  });
+
+  it("手机：列表分三段显示，勾选浮出批量条，名字仍可点开就改", { timeout: 90_000 }, async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openOverview();
+    await expect.poll(() => page.locator(".sethead").innerText()).toContain("助手总览");
+    expect(await page.locator(".ov-row").count()).toBe(6);
+
+    // 一行里名字、职责、时间都在
+    const row = page.locator(".ov-row", { hasText: "家里 NAS" });
+    expect(await row.locator(".ov-c-name").innerText()).toContain("家里 NAS");
+    expect(await row.locator(".ov-c-duty").innerText()).toContain("相册和备份");
+    expect(await row.locator(".ov-c-time").innerText()).toMatch(/今天|昨天|月/);
+
+    // 勾选 → 批量条在底部出现，弹层在批量条上方
+    await row.locator(".ov-cb").click();
+    await expect.poll(() => page.locator(".ov-batch").isVisible()).toBe(true);
+    await page.locator(".ov-batch").getByRole("button", { name: "技能" }).click();
+    await expect.poll(() => page.locator(".ov-pane").isVisible()).toBe(true);
+    const barBox = await page.locator(".ov-batch").boundingBox();
+    const paneBox = await page.locator(".ov-pane").boundingBox();
+    expect(paneBox!.y + paneBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+    await page.locator(".ov-pane").getByRole("button", { name: "关闭" }).click();
+
+    // 点名字进入改名
+    await page.locator(".ov-row", { hasText: "记账" }).locator(".ov-name").click();
+    await expect.poll(() => page.locator(".ov-name-input").isVisible()).toBe(true);
+    await page.locator(".ov-name-input").fill("记账 2");
+    await page.locator(".ov-name-input").press("Enter");
+    await expect.poll(() => page.locator(".ov-row .ov-name").allTextContents()).toContain("记账 2");
+  });
+});

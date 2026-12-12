@@ -191,7 +191,7 @@ export interface State {
   settings: SettingsFile;
   locale: Locale;
   globalRules: { rules: Rule[] | null; error: string | null; busy: boolean };
-  page: "main" | "settings" | "knowledge" | "plugins" | "stars";
+  page: "main" | "settings" | "knowledge" | "plugins" | "stars" | "assistants";
   pluginId: string | null;
   pluginPage: PluginPage;
   pluginInstall: Record<string, PluginInstallProgress>;
@@ -513,6 +513,12 @@ function applyUrlOverrides(state: State): State {
   }
   if (bootRoute.stars) state.page = "stars";
   if (bootRoute.knowledge) state.page = "knowledge";
+  if (bootRoute.assistants) {
+    state.page = "assistants";
+    state.sel = null;
+    state.gsel = null;
+    state.tsel = null;
+  }
   if (bootRoute.settings) {
     state.page = "settings";
     state.section = bootRoute.section;
@@ -2621,6 +2627,11 @@ export function applyRoute(hash: string) {
     openStars();
     return;
   }
+  if (route.assistants) {
+    set({ viewer: null, newTopic: null, newTopicBusy: false, newTopicError: null });
+    openAssistants();
+    return;
+  }
   if (route.knowledge) {
     set({ viewer: null, newTopic: null, newTopicBusy: false, newTopicError: null });
     openKnowledge();
@@ -4685,6 +4696,14 @@ export async function toggleStar(conversation: ConversationRef, itemId: string) 
 export function searchHistory(query: string) { return api.searchHistory(query); }
 
 export function openStars() { set({ page: "stars", panelStack: [], sheet: false, scrollTarget: null }); void loadStars(); }
+
+/** 助手总览：一屏看全所有助手（名字、分类、模型、技能、知识库、活跃、状态），批量改；入口在左栏顶部。 */
+export function openAssistants() {
+  // 总览是独立一页：先离开当前对话（右栏跟着收起），返回时回到首页
+  set({ page: "assistants", sel: null, gsel: null, tsel: null, ssel: null, sideHome: true, panelStack: [], sheet: false, viewer: null, scrollTarget: null, newTopic: null, newTopicBusy: false, newTopicError: null });
+}
+
+export function closeAssistants() { goHome(); }
 
 export function closeStars() {
   set({ page: "main", panelStack: [], sheet: false, viewer: null });

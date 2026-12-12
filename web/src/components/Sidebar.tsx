@@ -5,7 +5,7 @@ import { t } from "../../../shared/i18n.ts";
 import { conversations, pinList } from "../home.ts";
 import { Icon } from "../icons.tsx";
 import { rowId, useRows } from "../motion.ts";
-import { goHome, openKnowledge, openPlugins, openSettings, openStars, shallow, toggleSideCollapsed, useAppSelect, type State } from "../store.ts";
+import { goHome, openAssistants, openKnowledge, openPlugins, openSettings, openStars, shallow, toggleSideCollapsed, useAppSelect, type State } from "../store.ts";
 import { cmdkShortcut, triggerCommandPalette } from "./CommandPalette.tsx";
 import { HomeSections, pinLayout, Pin } from "./HomeSections.tsx";
 import { GroupPin } from "./Groups.tsx";
@@ -268,7 +268,7 @@ export const SidebarFooter = memo(function SidebarFooter() {
 
 const pickSidebar = (s: State) => ({
   assistants: s.assistants, groups: s.groups, groupPrefs: s.groupPrefs, approvals: s.approvals,
-  assistantTopics: s.assistantTopics, sel: s.sel, gsel: s.gsel, locale: s.locale,
+  assistantTopics: s.assistantTopics, sel: s.sel, gsel: s.gsel, locale: s.locale, page: s.page,
 });
 
 export const Sidebar = memo(function Sidebar() {
@@ -294,8 +294,16 @@ export const Sidebar = memo(function Sidebar() {
           <kbd className="search-kbd">{cmdkShortcut()}</kbd>
         </button>
         {s.sel || s.gsel ? <button className="hob-icon-btn" title={t("收起左栏")} aria-label={t("收起左栏")} onClick={toggleSideCollapsed}><Icon name="panel" size={18} style={{ transform: "scaleX(-1)" }} /></button> : null}
-        <button className={`hob-icon-btn side-home${!s.sel && !s.gsel ? " on" : ""}`} title={t("首页")} onClick={goHome}>
+        <button className={`hob-icon-btn side-home${!s.sel && !s.gsel && s.page !== "assistants" ? " on" : ""}`} title={t("首页")} onClick={goHome}>
           <Icon name="home" size={18} />
+        </button>
+        <button
+          className={`hob-icon-btn side-all-btn${s.page === "assistants" ? " on" : ""}`}
+          title={t("助手总览")}
+          aria-label={t("助手总览")}
+          onClick={openAssistants}
+        >
+          <Icon name="table" size={18} />
         </button>
         <PlusButton />
       </div>
@@ -318,6 +326,11 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           ))}
         </div>
+        <button type="button" className="side-all" onClick={openAssistants}>
+          <Icon name="table" size={15} />
+          <span>{t("全部助手")}</span>
+          <span className="cnt">{s.assistants.filter((a) => !a.hidden).length}</span>
+        </button>
         <HomeSections size={42} markSel />
       </div>
       <SidebarFooter />

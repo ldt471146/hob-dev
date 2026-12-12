@@ -37,6 +37,7 @@ const Plugins = lazy(() => import("./components/Plugins.tsx").then((module) => (
 const SettingsPage = lazy(() => import("./components/Settings.tsx").then((module) => ({ default: module.SettingsPage })));
 const Stars = lazy(() => import("./components/Stars.tsx").then((module) => ({ default: module.Stars })));
 const DesktopOnboarding = lazy(() => import("./components/DesktopOnboarding.tsx").then((module) => ({ default: module.DesktopOnboarding })));
+const AssistantOverview = lazy(() => import("./components/AssistantOverview.tsx").then((module) => ({ default: module.AssistantOverview })));
 
 /** 右栏的页一层层盖上去：新页从右边滑进来，下面的页不动也不隐藏；退掉的页滑出去以后再卸。换了助手直接换，不滑。 */
 function useLayers(stack: PanelPage[], owner: string | null) {
@@ -523,6 +524,23 @@ export function App() {
     Boolean(!s.gsel && !s.tsel && s.assistants.find((a) => a.id === panelAssistant(s.panelStack, s.sel))?.topics),
   ).running;
 
+  // 手机上助手总览是一整页（左栏列表留在下面）；桌面把它放在中间那块，左栏照常显示
+  if (narrow && s.page === "assistants") {
+    return (
+      <>
+        <LazyPageBoundary key="AssistantOverview">
+          <AssistantOverview narrow />
+        </LazyPageBoundary>
+        {drop}
+        {offline}
+        {toast}
+        {pushPrompt}
+        {loginOverlay}
+        {dialogs}
+      </>
+    );
+  }
+
   if (narrow) {
     const vw = typeof window !== "undefined" ? window.innerWidth || 390 : 390;
     const chatDrag = edgeDrag?.target === "chat" ? edgeDrag.dx : 0;
@@ -616,7 +634,11 @@ export function App() {
           />
         ) : null}
       </div>
-      {home ? <Home /> : <Chat />}
+      {s.page === "assistants" ? (
+        <LazyPageBoundary key="AssistantOverview">
+          <AssistantOverview narrow={false} />
+        </LazyPageBoundary>
+      ) : home ? <Home /> : <Chat />}
       {!fullPage && (widePage || (!home && !s.collapsed)) ? (
         <div
           className="panel-scrim"

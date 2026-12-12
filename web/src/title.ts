@@ -174,6 +174,7 @@ export function pageTitleBase(s: TitleState, narrow: boolean, max = MAX_TITLE): 
     return join([community ? t("助手与群") : t("插件"), "Hob"], max);
   }
   if (s.page === "stars") return join([t("收藏"), "Hob"], max);
+  if (s.page === "assistants") return join([t("助手总览"), "Hob"], max);
   // 手机停在列表页：就算上次打开过对话，标题也回首页
   if (narrow && s.mobile === "list") return "Hob";
   if (s.gsel) {
