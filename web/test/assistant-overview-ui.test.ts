@@ -149,4 +149,85 @@ describe("助手总览", () => {
     await page.locator(".ov-name-input").press("Enter");
     await expect.poll(() => page.locator(".ov-row .ov-name").allTextContents()).toContain("记账 2");
   });
+
+  // 用户 2026-12-12 的反馈：右边几列被窗口切掉、表格底下挂着横向滚动条。
+  // 这里把「不溢出」变成断言：每一档宽度都量一遍，顺便量关键列的宽度够不够放真实内容。
+  it("1440 / 1280 / 1024 / 390 都不横向溢出，名字、模型、最近活跃完整可见", { timeout: 120_000 }, async () => {
+    const sizes: Array<[number, number]> = [[1440, 900], [1280, 800], [1024, 768], [390, 844]];
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await openOverview();
+      const metrics = await page.evaluate(() => {
+        const doc = document.documentElement;
+        const find = (selector: string) => document.querySelector(selector) as HTMLElement | null;
+        const table = find(".ov-table");
+        if (!table) throw new Error("没有表格");
+        const card = table.getBoundingClientRect();
+        const cell = (selector: string) => {
+          const element = find(`.ov-row ${selector}`);
+          if (!element) return null;
+          if (getComputedStyle(element).display === "none") return { visible: false, width: 0, inside: true, ellipsis: false };
+          const box = element.getBoundingClientRect();
+          return {
+            visible: true,
+            width: Math.round(box.width),
+            inside: box.right <= card.right + 1,
+            ellipsis: getComputedStyle(element).textOverflow === "ellipsis",
+          };
+        };
+        const overflow = (selector: string) => {
+          const element = find(selector);
+          return element ? element.scrollWidth - element.clientWidth : 0;
+        };
+        return {
+          doc: doc.scrollWidth - doc.clientWidth,
+          ov: overflow(".ov"),
+          table: overflow(".ov-table"),
+          tbody: overflow(".ov-tbody"),
+          row: overflow(".ov-row"),
+          name: cell(".ov-c-name"),
+          model: cell(".ov-c-model"),
+          time: cell(".ov-c-time"),
+          duty: cell(".ov-c-duty"),
+        };
+      });
+      const where = `${width}x${height}`;
+      // 整页、表格、列表、行都不许有横向溢出（列表里更不许出横向滚动条）
+      expect(metrics.doc, `${where} 整页横向溢出`).toBe(0);
+      expect(metrics.ov, `${where} .ov 横向溢出`).toBe(0);
+      expect(metrics.table, `${where} 表格横向溢出`).toBe(0);
+      expect(metrics.tbody, `${where} 列表横向溢出（会出横向滚动条）`).toBe(0);
+      expect(metrics.row, `${where} 行横向溢出`).toBe(0);
+      // 名字、最近活跃每一档都要在卡片里，并且是省略号截断而不是被窗口切掉
+      expect(metrics.name?.inside, `${where} 名字列超出卡片`).toBe(true);
+      expect(metrics.time?.inside, `${where} 最近活跃列超出卡片`).toBe(true);
+      expect(metrics.time?.ellipsis).toBe(true);
+      // 模型：手机那一版不显示；桌面每一档都要在卡片里，而且宽到放得下 "deepseek-v4.1-flash-1017"（约 152px + 跟随点）
+      if (width > 390) {
+        expect(metrics.model?.inside, `${where} 模型列超出卡片`).toBe(true);
+        expect(metrics.model!.width, `${where} 模型列太窄，真实模型名会被切`).toBeGreaterThanOrEqual(160);
+      }
+      // 职责是唯一的伸缩列：窄的时候收成一行 + 省略号
+      expect(metrics.duty?.ellipsis, `${where} 职责列没有省略号`).toBe(true);
+    }
+
+    // 分档：宽的时候分类、技能、知识库各自一列；窄一点把技能数和知识库并成一列
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openOverview();
+    expect(await page.locator(".ov-thead").innerText()).toContain("技能");
+    expect(await page.locator(".ov-thead").innerText()).toContain("知识库");
+    expect(await page.locator(".ov-row .ov-c-cat").first().isVisible()).toBe(true);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openOverview();
+    expect(await page.locator(".ov-thead").innerText()).toContain("技能 / 知识库");
+    expect(await page.locator(".ov-row .ov-c-skills").first().isVisible()).toBe(true);
+    expect(await page.locator(".ov-row .ov-c-skills").first().innerText()).toContain("·");
+    expect(await page.locator(".ov-row .ov-c-cat").first().isVisible()).toBe(false);
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await openOverview();
+    expect(await page.locator(".ov-row .ov-c-skills").first().isVisible()).toBe(false);
+    expect(await page.locator(".ov-row .ov-c-model").first().isVisible()).toBe(true);
+  });
 });

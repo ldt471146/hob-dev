@@ -14,6 +14,8 @@ export const assistantOverviewEn: Record<string, TranslationEntry> = {
   "按分类": "By category",
   "最近活跃": "Recently active",
   "状态": "Status",
+  "技能 / 知识库": "Skills / Knowledge",
+  "技能 {n} 个 · 知识库 {know}": "{n} skills · knowledge {know}",
   "现在": "Now",
   "没写职责": "No duty yet",
   "点一下改名字": "Click to rename",

@@ -301,6 +301,8 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
           <span className="ov-c-model">{t("模型")}</span>
           {!narrow ? <span className="ov-c-skill ov-num">{t("技能")}</span> : null}
           {!narrow ? <span className="ov-c-know">{t("知识库")}</span> : null}
+          {/* 窄一点时技能数和知识库并成一列，宽的时候这列不显示 */}
+          {!narrow ? <span className="ov-c-skills">{t("技能 / 知识库")}</span> : null}
           <span className="ov-c-time ov-num">{t("最近活跃")}</span>
           <span className="ov-c-state">{t("状态")}</span>
           <span className="ov-c-more" />
@@ -556,10 +558,18 @@ function OverviewRowView({
       {!narrow ? <span className="ov-c-cat">{row.category ? <span className="ov-tag">{row.category.name}</span> : <span className="ov-dim">{t("未分类")}</span>}</span> : null}
       <span className="ov-c-duty" title={a.dutyLong || a.duty}>{(a.dutyLong || a.duty) || t("没写职责")}</span>
       <span className="ov-c-model" title={model.follow ? t("跟随全局 · {name}", { name: modelName(model.ref) }) : modelName(model.ref)}>
-        {modelName(model.ref)}{model.follow ? <i className="ov-follow" aria-hidden="true" /> : null}
+        <span className="ov-model-name">{modelName(model.ref)}</span>
+        {model.follow ? <i className="ov-follow" aria-hidden="true" /> : null}
       </span>
       {!narrow ? <span className="ov-c-skill ov-num">{skillCount === null ? "…" : skillCount}</span> : null}
       {!narrow ? <span className="ov-c-know ov-num" title={knowledge}>{knowledge || "—"}</span> : null}
+      {!narrow ? (
+        <span className="ov-c-skills ov-num" title={t("技能 {n} 个 · 知识库 {know}", { n: skillCount ?? "…", know: knowledge || "—" })}>
+          <span className="ov-skills-n">{skillCount === null ? "…" : skillCount}</span>
+          <span className="ov-skills-sep" aria-hidden="true">·</span>
+          <span className="ov-skills-know">{knowledge || "—"}</span>
+        </span>
+      ) : null}
       <span className="ov-c-time ov-num">{overviewActiveText(a, busy)}</span>
       <span className="ov-c-state">
         <span className={`ov-state${busy ? " busy" : ""}`}>

@@ -14304,6 +14304,8 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   color: var(--text);
   /* 右栏打开时中间这块会变窄：按自己的宽度决定藏哪几列，不看窗口宽度 */
   container-type: inline-size;
+  /* 兜底：这一页再怎么算错也不会把 .app 撑出横向可滚动区（clip 不会变成滚动容器） */
+  overflow-x: clip;
 }
 .ov.narrow {
   position: fixed;
@@ -14377,6 +14379,7 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
 .ov-table {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   margin: 0 26px 18px;
   display: flex;
   flex-direction: column;
@@ -14385,10 +14388,24 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   box-shadow: inset 0 0 0 0.5px var(--surface-hairline), var(--shadow-xs);
   overflow: hidden;
 }
+/* 列宽：每一档的轨道数都等于这一档实际显示的格子数（少一个就是隐式 auto 列，长内容会把行撑出容器）。
+   名字、模型、活跃、状态给足内容宽度，只有「职责」伸缩——窄的时候先收它，收成一行 + 省略号，
+   再窄就把技能数和知识库并成一列，再窄依次去掉分类、合并列、状态。
+   这样轨道总和永远小于容器宽度，不会有列被窗口切掉，也不会出横向滚动条。 */
 .ov-thead,
 .ov-row {
   display: grid;
-  grid-template-columns: 30px minmax(150px, 208px) 84px minmax(0, 1fr) 116px 48px 82px 104px 84px 62px;
+  grid-template-columns:
+    30px                  /* 勾选 */
+    minmax(150px, 208px)  /* 名字 */
+    84px                  /* 分类 */
+    minmax(0, 1fr)        /* 职责：唯一的伸缩列 */
+    168px                 /* 模型 */
+    48px                  /* 技能数 */
+    84px                  /* 知识库 */
+    104px                 /* 最近活跃 */
+    84px                  /* 状态 */
+    56px;                 /* 更多 */
   align-items: center;
   gap: 8px;
   padding: 0 12px 0 8px;
@@ -14402,7 +14419,7 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   background: color-mix(in srgb, var(--text) 1.5%, transparent);
   letter-spacing: 0.02em;
 }
-.ov-tbody { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.ov-tbody { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; }
 .ov-row {
   min-height: 40px;
   font-size: 12.5px;
@@ -14473,15 +14490,23 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ov-c-cat, .ov-c-duty, .ov-c-model, .ov-c-know, .ov-c-time, .ov-c-state { min-width: 0; }
+.ov-c-cat, .ov-c-duty, .ov-c-model, .ov-c-know, .ov-c-skills, .ov-c-time, .ov-c-state { min-width: 0; }
+/* 每格自己裁掉溢出的内容：长名字、长模型名不会把行撑宽 */
+.ov-c-name, .ov-c-cat, .ov-c-duty, .ov-c-model, .ov-c-know, .ov-c-skills, .ov-c-time, .ov-c-state { overflow: hidden; }
 .ov-thead > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-c-cat { display: flex; }
 .ov-c-duty, .ov-c-model, .ov-c-know { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-c-duty { color: var(--text2); }
 .ov-c-model { color: var(--text2); display: flex; align-items: center; gap: 5px; }
+/* 模型名单独一个块：flex 容器上的 text-overflow 不生效，截断会变成硬切 */
+.ov-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 技能数和知识库合并后的那一列：`1 · 全部 4` */
+.ov-c-skills { display: none; align-items: center; gap: 5px; white-space: nowrap; }
+.ov-skills-sep { color: var(--text3); }
+.ov-skills-know { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text2); }
 .ov-follow { width: 5px; height: 5px; border-radius: 50%; background: var(--text3); flex: none; }
 .ov-num { font-variant-numeric: tabular-nums; }
-.ov-c-time { color: var(--text3); white-space: nowrap; }
+.ov-c-time { color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ov-dim { color: var(--text3); }
 .ov-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text2); white-space: nowrap; }
 .ov-state.busy { color: var(--accent); }
@@ -14584,13 +14609,22 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
 }
 .side-all .cnt { margin-left: auto; font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
 @media (hover: hover) { .side-all:hover { background: var(--hover); color: var(--text); } }
-@container (max-width: 960px) {
-  .ov-thead, .ov-row { grid-template-columns: 30px minmax(140px, 190px) minmax(0, 1fr) 112px 92px 84px 58px; }
-  .ov-c-cat, .ov-c-skill, .ov-c-know { display: none; }
+/* 只在桌面版（.ov 不是 narrow）按容器宽度换档：手机那一版有自己的分行排布 */
+@container (max-width: 1099px) {
+  /* 收起「分类」；技能数和知识库并成一列 */
+  .ov:not(.narrow) .ov-thead, .ov:not(.narrow) .ov-row { grid-template-columns: 30px 150px minmax(0, 1fr) 168px 110px 100px 84px 56px; }
+  .ov:not(.narrow) :is(.ov-c-cat, .ov-c-skill, .ov-c-know) { display: none; }
+  .ov:not(.narrow) .ov-c-skills { display: flex; }
 }
-@container (max-width: 720px) {
-  .ov-thead, .ov-row { grid-template-columns: 30px minmax(120px, 1fr) 96px 84px 58px; }
-  .ov-c-model, .ov-c-cat, .ov-c-skill, .ov-c-know { display: none; }
+@container (max-width: 959px) {
+  /* 合并列也收起来，只留名字、职责、模型、活跃、状态 */
+  .ov:not(.narrow) .ov-thead, .ov:not(.narrow) .ov-row { grid-template-columns: 30px 150px minmax(0, 1fr) 168px 100px 84px 56px; }
+  .ov:not(.narrow) .ov-c-skills { display: none; }
+}
+@container (max-width: 759px) {
+  /* 最窄：只剩名字、职责、模型、活跃 */
+  .ov:not(.narrow) .ov-thead, .ov:not(.narrow) .ov-row { grid-template-columns: 30px minmax(120px, 1fr) minmax(0, 1fr) 140px 96px 52px; }
+  .ov:not(.narrow) .ov-c-state { display: none; }
 }
 @media (max-width: 900px) {
   .ov-head { padding: 18px 18px 0; }
@@ -14619,6 +14653,8 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
 .ov.narrow .ov-c-time { grid-column: 4; grid-row: 2; justify-self: end; }
 .ov.narrow .ov-row .ov-c-more { opacity: 1; }
 .ov.narrow .ov-c-more .ov-open { display: none; }
+/* 手机这一版一行分三段，模型不占位置（要看模型在抽屉里） */
+.ov.narrow .ov-c-model { display: none; }
 .ov.narrow .ov-batchwrap { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); width: calc(100vw - 24px); }
 .ov.narrow .ov-batch { padding: 7px 8px; }
 .ov.narrow .ov-pane { width: 100%; max-height: 52vh; }
