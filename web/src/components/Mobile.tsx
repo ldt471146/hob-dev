@@ -77,7 +77,7 @@ export const MobileList = memo(function MobileList() {
       </div>
       <div className="mlist">
         <AwayDigest compact />
-        <HomeSections size={36} />
+        <HomeSections size={36} allEntry />
       </div>
     </>
   );

@@ -13,7 +13,7 @@ import { assistantStatus } from "../sidebar-data.ts";
 import { Icon } from "../icons.tsx";
 import { AssistantAvatar, type AvatarMark } from "../sprites.tsx";
 import { rowId, useRows } from "../motion.ts";
-import { assistantSessionKey, closePanelPages, getState, openAssistant, openAssistantTopic, openJob, openJobs, openRoutine, select, selectGroup, setHomeFilter, setHomeFolded, setHomeOrder, shallow, useAppSelect, type State } from "../store.ts";
+import { assistantSessionKey, closePanelPages, getState, openAssistant, openAssistantTopic, openAssistants, openJob, openJobs, openRoutine, select, selectGroup, setHomeFilter, setHomeFolded, setHomeOrder, shallow, useAppSelect, type State } from "../store.ts";
 import { cronText, fmtElapsed, fmtList } from "../util.ts";
 import { useAssistantMenu } from "./AssistantMenu.tsx";
 import { useRowToPin, type PinDragTarget } from "./PinDrag.ts";
@@ -134,6 +134,9 @@ export function pinLayout(count: number): { cls: string; size: number } {
 }
 
 const ROW_DEFAULT_LOOK = [11, -7] as const;
+
+/** 桌面左栏「最近」只放这么多位；全部助手在总览页里。 */
+export const SIDEBAR_RECENT = 5;
 
 export function AssistantRow({
   a,
@@ -387,7 +390,7 @@ function OrderBar({ order, editing, onEdit }: { order: HomeOrder; editing: boole
  * 行高（size）按各边的列表来：手机 36，桌面左栏 42。
  * markSel 只在桌面用：高亮当前打开的助手或群。
  */
-export const HomeSections = memo(function HomeSections({ size = 42, markSel = false }: { size?: number; markSel?: boolean }) {
+export const HomeSections = memo(function HomeSections({ size = 42, markSel = false, recentOnly = false, allEntry = false }: { size?: number; markSel?: boolean; recentOnly?: boolean; allEntry?: boolean }) {
   const s = useAppSelect(markSel ? pickHomeMarked : pickHome, shallow);
   const [folded, setFolded] = useState(true);
   // 分类小组各自收起/展开（key 是「类型:id」）；只记在这次打开里，和两节的折叠同一套交互
@@ -473,6 +476,16 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
   };
   // 助手一节收起时不再挂「最近活跃 / 编辑」：行都不在，那几个控件没东西可作用
   const assistantsFolded = !g.searching && Boolean(remembered.assistants);
+  // 桌面左栏只放最近用的几个（全部在「助手总览」里）；搜索时照旧列出所有命中的
+  const recentRows = recentOnly && !g.searching ? g.rows.slice(0, SIDEBAR_RECENT) : g.rows;
+  const showHiddenRows = !recentOnly && Boolean(g.hidden.length) && !g.searching;
+  const allAssistantsEntry = (recentOnly || allEntry) && !g.searching ? (
+    <button type="button" className="side-all" onClick={openAssistants}>
+      <Icon name="table" size={15} />
+      <span>{t("全部助手")}</span>
+      <span className="cnt">{s.assistants.filter((a) => !a.hidden).length}</span>
+    </button>
+  ) : null;
 
   // 上下文占用：只盯看得见的助手行（最近活跃的前几个，见 home.ts 的 contextWatchIds），
   // 群里没有这个说法；取数在 ContextBadge 那边统一排队（60 秒内不重复取）
@@ -513,13 +526,13 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
 
       {(filter === "all" || filter === "assistants") && (g.rows.length || g.hidden.length) ? (
         <Section
-          title={t("助手")}
-          more={headMore("assistant", assistantsFolded ? undefined : orderBar)}
-          fold={foldOf("assistants", g.rows.length + g.hidden.length)}
+          title={recentOnly ? t("最近") : t("助手")}
+          more={headMore("assistant", assistantsFolded || recentOnly ? undefined : orderBar)}
+          fold={foldOf("assistants", recentRows.length + (showHiddenRows ? g.hidden.length : 0))}
           onContextMenu={blankMenu("assistant")}
         >
-          {renderCategorized("assistant", g.assistantGroups, g.rows)}
-          {g.hidden.length && !g.searching ? (
+          {recentOnly && !g.searching ? renderRows(recentRows) : renderCategorized("assistant", g.assistantGroups, g.rows)}
+          {showHiddenRows ? (
             <button className="fold" onClick={() => setFolded((v) => !v)}>
               <span>{t("收起的助手")}</span>
               <span>
@@ -530,9 +543,10 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
           ) : null}
           <div className={`expand${showHidden ? " open" : ""}`} inert={!showHidden}>
             <div>
-              {g.hidden.map((a) => <AssistantRow key={a.id} a={a} size={size} sel={markSel && a.id === s.sel} reorder={order === "custom" && editing} />)}
+              {showHiddenRows ? g.hidden.map((a) => <AssistantRow key={a.id} a={a} size={size} sel={markSel && a.id === s.sel} reorder={order === "custom" && editing} />) : null}
             </div>
           </div>
+          {allAssistantsEntry}
         </Section>
       ) : null}
 

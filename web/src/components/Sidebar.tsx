@@ -326,12 +326,7 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           ))}
         </div>
-        <button type="button" className="side-all" onClick={openAssistants}>
-          <Icon name="table" size={15} />
-          <span>{t("全部助手")}</span>
-          <span className="cnt">{s.assistants.filter((a) => !a.hidden).length}</span>
-        </button>
-        <HomeSections size={42} markSel />
+        <HomeSections size={42} markSel recentOnly />
       </div>
       <SidebarFooter />
     </aside>
