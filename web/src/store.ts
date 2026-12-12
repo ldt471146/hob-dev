@@ -93,6 +93,7 @@ import { currentSubscription, deviceLabel, subscribePush } from "./push.ts";
 import { mergeStep, mergeSteps } from "./steps.ts";
 import { applyPalette, flashThemeSwitch, readStoredPalette, storePalette, type Palette } from "./palette.ts";
 import { isNarrow, resolveTheme, updateManifest, updateStatusColor } from "./theme.ts";
+import { applyAppearance, loadAppearance, saveAppearance, type AppearanceSettings } from "./appearance.ts";
 import { popPage, pushPage, removeMissingLivePages, replacePage, selectPanelStack, type PanelPage } from "./panel-stack.ts";
 import { FOLDABLE_SECTIONS, foldedForFilter, type FoldableSection, type HomeFolded } from "./home.ts";
 import { EMPTY_CATEGORIES } from "./categories.ts";
@@ -236,6 +237,8 @@ export interface State {
   nowWide: boolean; // 右栏「正在做」展开成宽栏
   theme: Theme;
   palette: Palette;
+  /** 背景与外观：只存在这台设备的浏览器里（见 appearance.ts）。 */
+  appearance: AppearanceSettings;
   query: string;
   homeFilter: "all" | "assistants" | "groups" | "jobs" | "routines";
   homeOrder: "recent" | "custom";
@@ -600,6 +603,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     nowWide: false,
     theme: storedTheme() ?? "system",
     palette: readStoredPalette() ?? "default",
+    appearance: loadAppearance(),
     query: "",
     homeFilter: storedHomeFilter(),
     homeOrder: storedHomeOrder(),
@@ -1402,6 +1406,11 @@ function statusOf(error: unknown): number | undefined {
 
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
+/** 现在是不是深色：背景的纱按这个取不同下限（深色要更浓才压得住亮图）。 */
+function isDarkTheme(): boolean {
+  return resolveTheme(state.theme, darkQuery.matches).dark;
+}
+
 function applyTheme(theme: Theme) {
   void desktopBridge()?.setTheme(theme).catch(() => {});
   const { dark } = resolveTheme(theme, darkQuery.matches);
@@ -1424,9 +1433,19 @@ function applyLook(theme: Theme, palette: Palette) {
 export function setTheme(theme: Theme) {
   flashThemeSwitch();
   applyLook(theme, state.palette);
+  applyAppearance(state.appearance, resolveTheme(theme, darkQuery.matches).dark);
   set({ theme });
   localStorage.setItem(THEME_KEY, theme); // 只是下次打开时先按它刷一下，避免闪白
   void saveSettings({ general: { theme } });
+}
+
+/** 换背景 / 暗化 / 模糊 / 动效：立刻应用到页面，再存这台设备。 */
+export function setAppearance(patch: Partial<AppearanceSettings>): string | null {
+  const next: AppearanceSettings = { ...state.appearance, ...patch };
+  const failure = saveAppearance(next);
+  applyAppearance(next, isDarkTheme());
+  set({ appearance: next });
+  return failure;
 }
 
 /** 换配色只改这台浏览器：只写 localStorage，不调 saveSettings，服务端的设置一个字都不动。 */
@@ -1443,6 +1462,7 @@ export function setPalette(palette: Palette) {
 darkQuery.addEventListener("change", () => {
   flashThemeSwitch();
   applyLook(state.theme, state.palette);
+  applyAppearance(state.appearance, isDarkTheme());
 });
 
 /* ---------------- 启动与事件 ---------------- */
@@ -1516,6 +1536,7 @@ export async function start() {
   const session = sessionGeneration;
   started = true;
   applyLook(state.theme, state.palette);
+  applyAppearance(state.appearance, isDarkTheme());
   if (MOCK) {
     const mod = await import("./mock.ts");
     if (session !== sessionGeneration) return;

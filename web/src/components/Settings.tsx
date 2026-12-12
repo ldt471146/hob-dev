@@ -106,7 +106,8 @@ import { DialogShell } from "./DialogShell.tsx";
 import { DesktopGeneralCard, DesktopUpdaterCard } from "./DesktopSettingsCards.tsx";
 import { desktopBridge, desktopUpdateBridge } from "../desktop-bridge.ts";
 import { useDesktopEnvironment } from "../desktop-state.ts";
-import { PageHead, Group, PalettePicker, Seg, LinkRow, SetNavHead, UpdateDot, useUpdateVersion } from "./SettingsParts.tsx";
+import { PageHead, Group, PalettePicker, Seg, LinkRow, SetNavHead, UpdateDot, useUpdateVersion, paletteItems, themeItems } from "./SettingsParts.tsx";
+import { AppearanceSection } from "./AppearanceSection.tsx";
 import { PairSection } from "./PairPhone.tsx";
 import { UsageSection } from "./Usage.tsx";
 import { MemoryInspector } from "./MemoryInspector.tsx";
@@ -172,7 +173,7 @@ function AutoField({ value, placeholder, multiline, onSave }: { value: string; p
 }
 
 const SECTION_GROUPS: { id: "basics" | "capabilities" | "workspace" | "usage"; items: SettingsSection[] }[] = [
-  { id: "basics", items: ["general", "rules", "push", "pair"] },
+  { id: "basics", items: ["general", "appearance", "rules", "push", "pair"] },
   { id: "capabilities", items: ["providers", "memory", "image", "knowledge", "search"] },
   { id: "workspace", items: ["skills", "desktop", "work"] },
   { id: "usage", items: ["usage", "about"] },
@@ -190,6 +191,7 @@ function sectionGroupLabel(id: (typeof SECTION_GROUPS)[number]["id"]): string {
 function sectionLabel(id: SettingsSection): string {
   switch (id) {
     case "general": return t("通用设置");
+    case "appearance": return t("外观");
     case "rules": return t("规则");
     case "providers":
     case "models": return t("模型服务");
@@ -210,6 +212,7 @@ function sectionLabel(id: SettingsSection): string {
 function sectionIcon(id: SettingsSection): IconName {
   switch (id) {
     case "general": return "gear";
+    case "appearance": return "image";
     case "rules": return "rule";
     case "push": return "bell";
     case "providers":
@@ -233,28 +236,6 @@ function sectionGroups(): { id: string; label: string; items: { id: SettingsSect
     label: sectionGroupLabel(group.id),
     items: group.items.map((id) => ({ id, label: sectionLabel(id), icon: sectionIcon(id) })),
   }));
-}
-
-function themeItems(): { key: Theme; label: string }[] {
-  return [
-    { key: "system", label: t("跟随系统") },
-    { key: "light", label: t("浅色") },
-    { key: "dark", label: t("深色") },
-  ];
-}
-
-/**
- * 配色的中文名：放在这里而不是 shared/theme.ts，页面照常用 t() 翻。
- * 顺序和 shared/theme.ts 的 PALETTE_IDS 一致。
- */
-function paletteItems(): { key: Palette; label: string }[] {
-  return [
-    { key: "default", label: t("默认") },
-    { key: "ocean", label: t("海盐") },
-    { key: "forest", label: t("森林") },
-    { key: "dusk", label: t("暮紫") },
-    { key: "rose", label: t("玫瑰") },
-  ];
 }
 
 function timezones(): string[] {
@@ -402,7 +383,9 @@ export function SettingsPage({ narrow, leaving }: { narrow: boolean; leaving: bo
       )}
       <div className="setmain" ref={main}>
         <div className={`setmain-view${isModelServices ? " wide" : ""}`} key={isModelServices ? "model-services" : `${current}:${s.sub?.kind ?? ""}`}>
-          {current === "rules" ? (
+          {current === "appearance" ? (
+            <AppearanceSection />
+          ) : current === "rules" ? (
             <RulesSection />
           ) : isModelServices ? (
             <ModelServicesSection initialTab={current === "models" ? "defaults" : "providers"} narrow={narrow} />
@@ -632,23 +615,7 @@ function GeneralSection() {
 
   return (
     <>
-      <PageHead title={t("通用设置")} desc={t("主题、时区、网络代理、个人信息、登录密码和账号。")} />
-      <Group>
-        <div className="lbl">{t("主题")}</div>
-        <Seg items={themes} value={s.theme} disabled={themeFeedback.busy} onChange={(theme) => void themeFeedback.save({ general: { theme } })} />
-        <SaveFeedback message={themeFeedback.message} />
-      </Group>
-
-      <Group>
-        <div className="lbl">{t("配色")}</div>
-        <PalettePicker
-          items={paletteItems()}
-          value={s.palette}
-          dark={s.theme === "dark" || (s.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)}
-          onChange={setPalette}
-        />
-        <div className="note">{t("深色和浅色各有一套颜色，配色不影响深浅；选了只存在这台设备的浏览器里，不跟着账号同步。")}</div>
-      </Group>
+      <PageHead title={t("通用设置")} desc={t("时区、网络代理、个人信息、登录密码和账号。主题和配色在「外观」里。")} />
 
       <Group>
         <div className="lbl">{t("界面语言")}</div>

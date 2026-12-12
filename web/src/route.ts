@@ -2,7 +2,7 @@
 // #/group/<群 id>[/<右栏的页>]、#/settings[/<分栏>]。首页没有 hash。
 import type { PanelPage } from "./panel-stack.ts";
 
-export const SETTINGS_SECTIONS = ["general", "rules", "providers", "models", "memory", "image", "knowledge", "search", "skills", "desktop", "work", "usage", "push", "pair", "about"] as const;
+export const SETTINGS_SECTIONS = ["general", "appearance", "rules", "providers", "models", "memory", "image", "knowledge", "search", "skills", "desktop", "work", "usage", "push", "pair", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 type RouteState = { page: "main" | "settings" | "knowledge" | "plugins" | "stars" | "assistants"; pluginId?: string | null; pluginPage?: "installed" | "market" | "new" | "hobpack" | "community" | "communityInstalled"; section: SettingsSection | null; sel: string | null; gsel?: string | null; tsel?: string | null; /** 单聊里选中的那一段会话；null 是默认会话（老地址） */ ssel?: string | null; mobile: "list" | "topics" | "chat"; panelStack?: PanelPage[] };

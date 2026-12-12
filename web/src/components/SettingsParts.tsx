@@ -1,7 +1,7 @@
 // 设置页的公共外壳：页头、分组、几选一的分段控件。设置里的各分栏共用，尺寸和间距照 docs/design/v2。
 import type { CSSProperties, ReactNode } from "react";
 import { t } from "../../../shared/i18n.ts";
-import type { UpdateCheck } from "../../../shared/types.ts";
+import type { Theme, UpdateCheck } from "../../../shared/types.ts";
 import { desktopUpdateBridge } from "../desktop-bridge.ts";
 import { desktopUpdateVersion, useDesktopUpdate } from "../desktop-state.ts";
 import { Icon, type IconName } from "../icons.tsx";
@@ -131,4 +131,24 @@ export function SetNavHead({ title, onBack }: { title: string; onBack: () => voi
     </button>
     <span className="setnav-title">{title}</span>
   </div>;
+}
+
+/** 深浅三档：跟随系统 / 浅色 / 深色。设置 → 外观用。 */
+export function themeItems(): { key: Theme; label: string }[] {
+  return [
+    { key: "system", label: t("跟随系统") },
+    { key: "light", label: t("浅色") },
+    { key: "dark", label: t("深色") },
+  ];
+}
+
+/** 配色的中文名：放在这里而不是 shared/theme.ts，页面照常用 t() 翻。顺序和 shared/theme.ts 的 PALETTE_IDS 一致。 */
+export function paletteItems(): { key: Palette; label: string }[] {
+  return [
+    { key: "default", label: t("默认") },
+    { key: "ocean", label: t("海盐") },
+    { key: "forest", label: t("森林") },
+    { key: "dusk", label: t("暮紫") },
+    { key: "rose", label: t("玫瑰") },
+  ];
 }

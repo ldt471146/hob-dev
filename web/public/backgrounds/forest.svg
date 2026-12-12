@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2b26"/>
+      <stop offset="0.6" stop-color="#22332b"/>
+      <stop offset="1" stop-color="#182420"/>
+    </linearGradient>
+    <radialGradient id="mist" cx="0.5" cy="0.62" r="0.62">
+      <stop offset="0" stop-color="#6f9a86" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#6f9a86" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tree" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f4a3d"/>
+      <stop offset="1" stop-color="#1c2c25"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <rect width="1600" height="900" fill="url(#mist)"/>
+  <g fill="url(#tree)">
+    <path d="M120 900 L210 360 L300 900 Z"/>
+    <path d="M300 900 L400 250 L500 900 Z"/>
+    <path d="M520 900 L610 400 L700 900 Z"/>
+    <path d="M760 900 L870 300 L980 900 Z"/>
+    <path d="M1030 900 L1120 420 L1210 900 Z"/>
+    <path d="M1240 900 L1340 280 L1440 900 Z"/>
+    <path d="M1420 900 L1500 460 L1580 900 Z"/>
+  </g>
+  <rect y="720" width="1600" height="180" fill="#16211c" opacity="0.65"/>
+</svg>

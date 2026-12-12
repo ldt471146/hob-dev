@@ -14713,3 +14713,118 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) {
   .drawer, .drwrap.narrow .drawer, .dr-scrim { animation: none; }
 }
+
+/* ---------------- 背景与外观 ----------------
+ * 背景层在 .app / 整页（设置、知识库、总览）下面：这些外壳在开了背景时变透明，
+ * 左栏、右栏、卡片用半透明磨砂，背景从缝里透出来但不抢字。
+ * 可读性：.hob-bg::after 是「主题底色 + 不透明度」的纱，颜色跟当前主题走，深色主题下压住纯白图仍有 4.5:1。
+ */
+.hob-bg {
+  position: fixed;
+  inset: -40px;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--hob-bg-fill, transparent);
+  background-image: var(--hob-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  filter: blur(var(--hob-bg-blur, 0px));
+  will-change: transform;
+}
+.hob-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  opacity: var(--hob-bg-veil, 0.8);
+}
+html[data-hob-motion] .hob-bg { animation: hob-bg-drift 48s var(--ease-soft) infinite alternate; }
+html[data-hob-bg-paused] .hob-bg { animation-play-state: paused; }
+@keyframes hob-bg-drift {
+  from { transform: scale(1.04) translate3d(0, 0, 0); }
+  to { transform: scale(1.12) translate3d(-2%, -1.6%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-hob-motion] .hob-bg { animation: none; }
+}
+/* 外壳透明：背景层透出来 */
+html[data-hob-bg] .app,
+html[data-hob-bg] .setpage,
+html[data-hob-bg] .mpane,
+html[data-hob-bg] .mfull,
+html[data-hob-bg] .ov { background: transparent; }
+html[data-hob-bg] .home {
+  background:
+    radial-gradient(ellipse 68% 44% at 50% 18%, color-mix(in srgb, var(--accent) 7.5%, transparent), transparent 72%);
+}
+/* 左栏、右栏、设置导航、抽屉：半透明磨砂 */
+html[data-hob-bg] .side,
+html[data-hob-bg] .setnav {
+  background: color-mix(in srgb, var(--side) 80%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(22px) saturate(1.15);
+}
+html[data-hob-bg] .panel {
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(22px) saturate(1.15);
+}
+html[data-hob-bg] .drawer {
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.15);
+  backdrop-filter: blur(24px) saturate(1.15);
+}
+/* 卡片和列表容器：半透明磨砂，不整片盖住背景 */
+html[data-hob-bg] :is(.ov-table, .group-card, .settings-card, .knowledge-card, .amenu, .gcreate-card) {
+  background: color-mix(in srgb, var(--card) 84%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
+}
+/* 输入框和输入区：磨砂更明显一点，但保留描边 */
+html[data-hob-bg] .comp,
+html[data-hob-bg] .mcomp,
+html[data-hob-bg] .ov-search,
+html[data-hob-bg] .dr-fld input,
+html[data-hob-bg] .dr-fld textarea {
+  background: color-mix(in srgb, var(--field) 70%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+/* 外观设置：预设缩略图、滑杆 */
+.ap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.ap-swatch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: none;
+  text-align: left;
+}
+.ap-swatch-thumb {
+  height: 58px;
+  border-radius: var(--r-sm);
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+  transition: box-shadow var(--t-fast) var(--ease-soft);
+}
+.ap-swatch.on .ap-swatch-thumb { box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 0.5px var(--surface-hairline); }
+.ap-swatch-name { font-size: 12px; color: var(--text2); padding: 0 2px; }
+.ap-swatch.on .ap-swatch-name { color: var(--text); }
+@media (hover: hover) { .ap-swatch:hover .ap-swatch-thumb { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--text) 30%, transparent); } .ap-swatch.on:hover .ap-swatch-thumb { box-shadow: 0 0 0 2px var(--accent); } }
+.ap-thumb-none {
+  background:
+    linear-gradient(135deg, transparent 46%, color-mix(in srgb, var(--text) 22%, transparent) 46%, color-mix(in srgb, var(--text) 22%, transparent) 54%, transparent 54%),
+    var(--field);
+}
+.ap-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.ap-range { flex: 1; accent-color: var(--accent); min-width: 0; }
+.ap-value { flex: none; width: 48px; text-align: right; font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.ap-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text2); }
+.ap-check.ok { color: var(--ok); }
+.ap-check.bad { color: var(--danger); }
+.ap-upload { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.ap-note { font-size: 11.5px; color: var(--text3); line-height: 1.55; margin-top: 6px; }

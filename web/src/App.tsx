@@ -1,4 +1,5 @@
 import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n.ts";
 import { desktopBridge, desktopPrefsBridge, desktopTrayBridge } from "./desktop-bridge.ts";
 import { watchDesktopState } from "./desktop-state.ts";
@@ -39,6 +40,12 @@ const Stars = lazy(() => import("./components/Stars.tsx").then((module) => ({ de
 const DesktopOnboarding = lazy(() => import("./components/DesktopOnboarding.tsx").then((module) => ({ default: module.DesktopOnboarding })));
 const AssistantOverview = lazy(() => import("./components/AssistantOverview.tsx").then((module) => ({ default: module.AssistantOverview })));
 const AssistantDrawer = lazy(() => import("./components/AssistantDrawer.tsx").then((module) => ({ default: module.AssistantDrawer })));
+
+/** 背景层：挂在 body 下、z-index 为负，铺在所有页面外壳下面。没开背景时不渲染。 */
+function BackgroundLayer() {
+  const on = useAppSelect((s: State) => s.appearance.background.kind !== "none", (a, b) => a === b);
+  return on ? createPortal(<div className="hob-bg" aria-hidden="true" />, document.body) : null;
+}
 
 /** 右栏的页一层层盖上去：新页从右边滑进来，下面的页不动也不隐藏；退掉的页滑出去以后再卸。换了助手直接换，不滑。 */
 function useLayers(stack: PanelPage[], owner: string | null) {
@@ -463,6 +470,7 @@ export function App() {
 
   const pushPrompt = desktopBridge() ? null : <PushPrompt />;
   const dialogs = <>
+    <BackgroundLayer />
     <CommandPalette />
     <LazyPageBoundary key="AssistantDrawer"><AssistantDrawer narrow={narrow} /></LazyPageBoundary>
     <HobpackExportDialog />
