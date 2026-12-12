@@ -21,6 +21,7 @@ import type { MemoryProvider } from "../../shared/types.ts";
 import type { ThinkingLevel } from "./config.ts";
 import { MEMORY_TOOL_PATTERNS } from "./memory.ts";
 import { limitToolCalls } from "./tool-timeout.ts";
+import { retryModelCall, type ModelRetryInfo } from "./model-retry.ts";
 import { retryStalledModel } from "./model-stall.ts";
 import { protectedFileTools } from "./write-protection.ts";
 import { checkDangerousBashCommand } from "./bash-guard.ts";
@@ -34,8 +35,8 @@ export interface PiHostOptions {
   nativeProviders?: Provider[];
   /** 服务商套进引擎（设 Key、注册兼容接口），引擎建好、拿到之前调一次 */
   configure?: (runtime: ModelRuntime) => Promise<void>;
-  /** 引擎的重试预算：不给就是三次、间隔 2 秒起；测试把间隔调小，失败用例不用干等 */
-  retry?: { maxRetries?: number; baseDelayMs?: number };
+  /** 模型调用自动重试的预算：不给就是重试三次（1s、3s、8s）；测试把间隔调小，失败用例不用干等 */
+  retry?: { maxRetries?: number; baseDelayMs?: number; enabled?: boolean };
 }
 
 export interface OpenSessionOptions {
@@ -70,6 +71,8 @@ export interface OpenSessionOptions {
   };
   /** 工具和模型各自的无响应时限；每次调用时读取当前设置。 */
   stall?: { milliseconds: () => number; bashMaxMs?: number; onRetry: () => void };
+  /** 模型调用自动重试：enabled 每次调用前现读，设置里关掉就立刻停。 */
+  retry?: { enabled?: () => boolean; maxRetries?: number; baseDelayMs?: number; onRetry?: (info: ModelRetryInfo) => void };
 }
 
 export interface OpenedSession {
@@ -472,7 +475,9 @@ export class PiHost {
     mkdirSync(dirname(options.file), { recursive: true });
     const model = await this.model(options.model);
     const manager = SessionManager.open(options.file, dirname(options.file), options.cwd);
-    const settingsManager = SettingsManager.inMemory({ cacheWarming: "streaming", compaction: { enabled: true }, retry: { enabled: true, ...(this.options.retry ?? {}) } });
+    // 引擎自带的重试不再用：它认不出 521 这类错误，也不给界面看进度。
+    // maxRetries 设 0 是给 setAutoRetryEnabled(false) 留一个开关（测试和用户都能关掉整层重试）。
+    const settingsManager = SettingsManager.inMemory({ cacheWarming: "streaming", compaction: { enabled: true }, retry: { enabled: true, maxRetries: 0 } });
     const resourceLoader = await this.resourceLoader(options, settingsManager);
     const memoryTools = MEMORY_TOOL_PATTERNS[options.memory ?? "off"];
     const customTools = toolFailureText([
@@ -524,11 +529,23 @@ export class PiHost {
         },
       });
       agentState.tools = agentState.tools;
+    }
+    {
       const originalStream = session.agent.streamFunction;
-      const retryStream = retryStalledModel(originalStream, stall.milliseconds, stall.onRetry);
+      const retryPolicy = {
+        enabled: () => session.autoRetryEnabled && (options.retry?.enabled?.() ?? this.options.retry?.enabled ?? true),
+        maxRetries: options.retry?.maxRetries ?? this.options.retry?.maxRetries,
+        baseDelayMs: options.retry?.baseDelayMs ?? this.options.retry?.baseDelayMs,
+        onRetry: options.retry?.onRetry,
+      };
+      // 对话回合额外套一层“没响应”重试；压缩摘要这类不经过对话回合的调用也照常自动重试。
+      const agentStream = options.stall
+        ? retryModelCall(retryStalledModel(originalStream, options.stall.milliseconds, options.stall.onRetry), retryPolicy)
+        : retryModelCall(originalStream, retryPolicy);
+      const otherStream = retryModelCall(originalStream, retryPolicy);
       session.agent.streamFunction = (model, context, request) => request?.sessionId === session.agent.sessionId
-        ? retryStream(model, context, request)
-        : originalStream(model, context, request);
+        ? agentStream(model, context, request)
+        : otherStream(model, context, request);
       // 保留 SDK 对运行时鉴权的标记：压缩摘要不应预解析凭据再传回同一运行时。
       // 1.5.2 的公开入口没有导出这个标记函数，只能使用固定版本的内部文件。
       const sdkPackage = requireFromHere.resolve.paths("@earendil-works/pi-coding-agent")?.map(path => join(path, "@earendil-works/pi-coding-agent/package.json")).find(existsSync);

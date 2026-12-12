@@ -1410,12 +1410,39 @@ function RosterModelDialog({
 function WorkSection() {
   const s = useApp();
   const work = s.settings.settings.work;
+  const retry = s.settings.settings.retry ?? { enabled: true, autoContinue: true };
   const feedback = useSaveFeedback();
+  const retryFeedback = useSaveFeedback();
   const save = (patch: Partial<typeof work>) => feedback.save({ work: patch });
+  const saveRetry = (patch: Partial<typeof retry>) => retryFeedback.save({ retry: patch });
 
   return (
     <>
-      <PageHead title={t("任务")} desc={t("任务并行数、无响应判定时间，以及全部任务的任务记录。")} />
+      <PageHead title={t("任务")} desc={t("任务并行数、无响应判定时间、模型调用重试，以及全部任务的任务记录。")} />
+
+      <Group>
+        <div className="lbl">{t("模型调用自动重试")}</div>
+        <button
+          type="button"
+          className={`tog${retry.enabled ? "" : " off"}`}
+          aria-label={t("模型调用自动重试")}
+          aria-pressed={retry.enabled}
+          disabled={retryFeedback.busy}
+          onClick={() => void saveRetry({ enabled: !retry.enabled })}
+        />
+        <SaveFeedback message={retryFeedback.message} />
+        <div className="note">{t("模型调用遇到网络错误、超时、5xx、429 或空响应时自动重试 3 次（1 秒、3 秒、8 秒），重试进度显示在对话里。关掉后失败立即报错。")}</div>
+        <div className="lbl sub">{t("重试失败后自动继续")}</div>
+        <button
+          type="button"
+          className={`tog${retry.autoContinue ? "" : " off"}`}
+          aria-label={t("重试失败后自动继续")}
+          aria-pressed={retry.autoContinue}
+          disabled={retryFeedback.busy}
+          onClick={() => void saveRetry({ autoContinue: !retry.autoContinue })}
+        />
+        <div className="note">{t("重试全部失败后，过 30 秒自动接着跑一次；还是失败就停下来等你，不会一直转圈。")}</div>
+      </Group>
 
       <Group>
         <div className="lbl">{t("最大并行任务数")}</div>

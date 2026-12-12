@@ -6,6 +6,7 @@ import type { Approval, ApprovalOption, AssistantSummary, Delegation, Draft, Gro
 import { attachmentName, isImagePath } from "../../../shared/media.ts";
 import { plainText as plain } from "../../../shared/plain-text.ts";
 import { isRoutineDueNote } from "../../../shared/routine-note.ts";
+import { isModelFailureNote } from "../../../shared/model-failure.ts";
 import { visibleLiveCards } from "../page-live.ts";
 import { Markdown } from "./Markdown.tsx";
 import { splitTables } from "../markdown.ts";
@@ -43,6 +44,7 @@ import {
   openJob,
   replyJob,
   retryDelegation,
+  continueTurn,
   saveLoginEntry,
   select,
   selectGroup,
@@ -1083,6 +1085,17 @@ function ItemContent({ item, historical, inlineDraft, fresh, tools, mentions, qu
           ? () => void openAssistantTopic(s.sel!, item.targetTopicId!)
           : undefined
       : undefined;
+    // 上一轮模型调用失败：最后一条给一个「继续」，不用把用户消息再发一遍
+    if (!historical && isModelFailureNote(item.text)) {
+      const speaker = "speaker" in item ? (item as GroupItem).speaker : undefined;
+      return (
+        <div className={`sys sys-retry${fresh ? " enter-fade" : ""}`} data-item-id={item.id}>
+          <Icon name={NOTE_ICON[item.icon]} size={14} />
+          <span className="sys-retry-text">{item.text}</span>
+          <button type="button" className="sys-group sys-continue" onClick={() => void continueTurn(speaker === "user" ? undefined : speaker)}>{t("继续")}</button>
+        </div>
+      );
+    }
     // 长原因或长汇报用统一展开行；一两行能看完的原文直接显示
     if (item.detail) return <NoteWithDetail icon={item.icon} text={item.text} detail={item.detail} fresh={fresh} itemId={item.id} onOpenTarget={openTarget} />;
     return (
@@ -1415,7 +1428,7 @@ export const GroupItemList = memo(function GroupItemList({ g, items: all, onDial
       rows.push(
         <Fragment key={item.id}>
           {divider}
-          <ItemView item={item} fresh={fresh} toolsFor={toolsFor} mentions={names} quoteWho={"quote" in item && item.quote ? quoteWho(item.quote.itemId) : undefined} forwarded={item.forwardedFrom} groupPos={bubbleGroupPos(prevForBubble, item, nextForBubble)} />
+          <ItemView item={item} historical={item !== items.at(-1)} fresh={fresh} toolsFor={toolsFor} mentions={names} quoteWho={"quote" in item && item.quote ? quoteWho(item.quote.itemId) : undefined} forwarded={item.forwardedFrom} groupPos={bubbleGroupPos(prevForBubble, item, nextForBubble)} />
         </Fragment>,
       );
       continue;

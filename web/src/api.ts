@@ -391,6 +391,7 @@ export interface HobApi {
   profile(assistantId: string): Promise<Profile>;
   sendMessage(assistantId: string, body: SendMessageBody): Promise<{ item: Item }>;
   stopAssistant(assistantId: string, sessionId?: string): Promise<void>;
+  continueAssistant(assistantId: string, sessionId?: string): Promise<void>;
   rewindAssistant(assistantId: string, beforeItemId: string, sessionId?: string): Promise<RewindResult>;
   markRead(assistantId: string, sessionId?: string): Promise<void>;
   createAssistant(body: CreateAssistantBody): Promise<{ assistant: AssistantSummary }>;
@@ -406,6 +407,7 @@ export interface HobApi {
   sendAssistantTopicMessage(assistantId: string, topicId: string, body: SendMessageBody): Promise<{ item: Item }>;
   readAssistantTopic(assistantId: string, topicId: string): Promise<void>;
   stopAssistantTopic(assistantId: string, topicId: string): Promise<void>;
+  continueAssistantTopic(assistantId: string, topicId: string): Promise<void>;
   rewindAssistantTopic(assistantId: string, topicId: string, beforeItemId: string): Promise<RewindResult>;
   enableAssistantTopics(assistantId: string): Promise<AssistantSummary>;
   assistantTopicConfig(assistantId: string, topicId: string): Promise<TopicConfigView>;
@@ -487,6 +489,7 @@ export interface HobApi {
   sendGroupMessage(groupId: string, body: SendMessageBody): Promise<{ item: GroupItem }>;
   markGroupRead(groupId: string): Promise<void>;
   stopGroup(groupId: string): Promise<void>;
+  continueGroupMember(groupId: string, assistantId: string): Promise<void>;
   groupQueueAction(groupId: string, action: "resume" | "discard"): Promise<{ ok: true; applied: boolean }>;
   rewindGroup(groupId: string, beforeItemId: string): Promise<RewindResult>;
   rewindGroupTopic(topicId: string, beforeItemId: string): Promise<RewindResult>;
@@ -703,6 +706,8 @@ export const realApi: HobApi = {
     req<{ item: Item }>(`/api/assistants/${encodeURIComponent(assistantId)}/messages`, messageRequest(body)),
   stopAssistant: (assistantId, sessionId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/stop`, json(sessionId ? { sessionId } : {})),
+  continueAssistant: (assistantId, sessionId) =>
+    req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/continue`, json(sessionId ? { sessionId } : {})),
   rewindAssistant: (assistantId, beforeItemId, sessionId) =>
     req<RewindResult>(`/api/assistants/${encodeURIComponent(assistantId)}/rewind`, json({ beforeItemId, ...(sessionId ? { place: { sessionId } } : {}) })),
   markRead: (assistantId, sessionId) =>
@@ -749,6 +754,11 @@ export const realApi: HobApi = {
   stopAssistantTopic: (assistantId, topicId) =>
     req<void>(
       `/api/assistants/${encodeURIComponent(assistantId)}/topics/${encodeURIComponent(topicId)}/stop`,
+      { method: "POST" },
+    ),
+  continueAssistantTopic: (assistantId, topicId) =>
+    req<void>(
+      `/api/assistants/${encodeURIComponent(assistantId)}/topics/${encodeURIComponent(topicId)}/continue`,
       { method: "POST" },
     ),
   rewindAssistantTopic: (assistantId, topicId, beforeItemId) =>
@@ -893,6 +903,8 @@ export const realApi: HobApi = {
     req<{ item: GroupItem }>(`/api/groups/${encodeURIComponent(groupId)}/messages`, messageRequest(body)),
   markGroupRead: (groupId) => req<void>(`/api/groups/${encodeURIComponent(groupId)}/read`, { method: "POST" }),
   stopGroup: (groupId) => req<void>(`/api/groups/${encodeURIComponent(groupId)}/stop`, { method: "POST" }),
+  continueGroupMember: (groupId, assistantId) =>
+    req<void>(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(assistantId)}/continue`, { method: "POST" }),
   groupQueueAction: (groupId, action) =>
     req<{ ok: true; applied: boolean }>(`/api/groups/${encodeURIComponent(groupId)}/queue`, json({ action })),
   rewindGroup: (groupId, beforeItemId) =>

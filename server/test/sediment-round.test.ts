@@ -99,8 +99,8 @@ describe("回顾是原任务的又一轮", () => {
       hob.runtime.jobs.startSediment("t-sed");
       await hob.runtime.jobs.waitIdle();
       expect(listAssistantSkills(hob.home, "hob")).toMatchObject([{ name: "record-check", version: 1 }]);
-      expect(hob.runtime.store.job("t-sed")?.sediment).toEqual({ status: "failed", reason: "API error (400): bad request" });
-      expect(notify).toHaveBeenCalledWith("hob", "任务「整理」（t-sed）沉淀完了：沉淀失败，API error (400): bad request。");
+      expect(hob.runtime.store.job("t-sed")?.sediment).toEqual({ status: "failed", reason: "hob-faux: API error (400): bad request" });
+      expect(notify).toHaveBeenCalledWith("hob", "任务「整理」（t-sed）沉淀完了：沉淀失败，hob-faux: API error (400): bad request。");
     } finally { hob.close(); }
   });
 

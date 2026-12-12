@@ -192,6 +192,8 @@ export const conversationEn: Record<string, TranslationEntry> = {
   "提交": "Submit",
   "发送": "Send",
   "重试": "Retry",
+  "继续": "Continue",
+  "继续失败：{error}": "Couldn't continue: {error}",
   "未送达，重试": "Not delivered, retry",
   "正在发送": "Sending",
   "从综合转来": "Forwarded from General",

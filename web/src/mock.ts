@@ -86,6 +86,7 @@ import { addEnglish, currentLocale, t } from "../../shared/i18n.ts";
 import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, assistantSlugBase, manualAssistantSprite } from "../../shared/assistant-create.ts";
 import { artifactNameKey, MAX_ARTIFACT_BYTES, normalizeArtifactName } from "../../shared/group-artifact.ts";
 import { allowAlwaysRuleText, matchesRememberRule } from "../../shared/rules.ts";
+import { isModelFailureNote } from "../../shared/model-failure.ts";
 import { formatConversationMarkdown, itemsToExportMessages, safeExportFilename } from "../../shared/export-markdown.ts";
 import { normalizeThinkingMap, thinkingPlan } from "../../shared/thinking.ts";
 import { newerPluginVersion } from "../../shared/plugin-version.ts";
@@ -5102,6 +5103,20 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return { item };
     },
     stopAssistant: async (assistantId) => setAssistant(assistantId, { busy: false }),
+    continueAssistant: async (assistantId) => {
+      const items = db.items[assistantId] ?? [];
+      const last = items.at(-1);
+      if (!last || last.kind !== "note" || !isModelFailureNote(last.text)) throw new ApiError(409, "没有可继续的失败回复");
+      setAssistant(assistantId, { busy: true });
+      const epoch = rewindEpochs.get(`assistant:${assistantId}`);
+      setTimeout(() => {
+        if (rewindEpochs.get(`assistant:${assistantId}`) !== epoch) return;
+        const reply: Item = { kind: "assistant", id: uid("mock-a"), at: new Date().toISOString(), text: "接着做完了。" };
+        pushItem(assistantId, reply);
+        touch(assistantId, reply.text);
+        setAssistant(assistantId, { busy: false });
+      }, 320);
+    },
     rewindAssistant: async (assistantId, beforeItemId) => {
       if (!assistant(assistantId)) throw new ApiError(404, "助手不存在。");
       const items = db.items[assistantId] ??= [];
@@ -5285,6 +5300,26 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       if (!topic) return;
       topic.busy = false;
       emit({ type: "assistant_topic", topic: clone(topic) });
+    },
+    continueAssistantTopic: async (assistantId, topicId) => {
+      const topic = db.assistantTopics.find((t) => t.id === topicId && t.assistantId === assistantId);
+      if (!topic) throw new ApiError(404, "话题不存在");
+      const key = `${assistantId}@${topicId}`;
+      const items = db.items[key] ?? [];
+      const last = items.at(-1);
+      if (!last || last.kind !== "note" || !isModelFailureNote(last.text)) throw new ApiError(409, "没有可继续的失败回复");
+      topic.busy = true;
+      emit({ type: "assistant_topic", topic: clone(topic) });
+      const epoch = rewindEpochs.get(`assistant:${assistantId}:${topicId}`);
+      setTimeout(() => {
+        if (rewindEpochs.get(`assistant:${assistantId}:${topicId}`) !== epoch) return;
+        const reply: Item = { kind: "assistant", id: uid("mock-a"), at: new Date().toISOString(), text: "接着做完了。" };
+        (db.items[key] ??= []).push(reply);
+        emit({ type: "item", assistantId, topicId, item: clone(reply) });
+        topic.last = { at: reply.at, text: reply.text };
+        topic.busy = false;
+        emit({ type: "assistant_topic", topic: clone(topic) });
+      }, 320);
     },
     rewindAssistantTopic: async (assistantId, topicId, beforeItemId) => {
       const topic = db.assistantTopics.find((item) => item.id === topicId && item.assistantId === assistantId);
@@ -5930,6 +5965,26 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       (db.groupItems[groupId] ??= []).push(note);
       emit({ type: "group-item", groupId, item: clone(note) });
       for (const speaker of stopped) emit({ type: "group-activity", groupId, speaker, activity: null });
+    },
+    continueGroupMember: async (groupId, assistantId) => {
+      const group = db.groups.find((g) => g.id === groupId);
+      if (!group) throw new ApiError(404, "群不存在。");
+      const items = db.groupItems[groupId] ?? [];
+      const last = items.findLast((item) => item.speaker === assistantId);
+      if (!last || last.kind !== "note" || !isModelFailureNote(last.text)) throw new ApiError(409, "没有可继续的失败回复");
+      group.busy = [...new Set([...group.busy, assistantId])];
+      group.activity = { ...(group.activity ?? {}), [assistantId]: { state: "thinking", label: "正在思考…" } };
+      emitGroup(groupId);
+      const epoch = rewindEpochs.get(`group:${groupId}`);
+      setTimeout(() => {
+        if (rewindEpochs.get(`group:${groupId}`) !== epoch) return;
+        const reply: GroupItem = { kind: "assistant", id: uid("mock-a"), at: new Date().toISOString(), speaker: assistantId, text: "接着做完了。" };
+        (db.groupItems[groupId] ??= []).push(reply);
+        emit({ type: "group-item", groupId, item: clone(reply) });
+        group.busy = group.busy.filter((id) => id !== assistantId);
+        if (group.activity) delete group.activity[assistantId];
+        emitGroup(groupId);
+      }, 320);
     },
     groupQueueAction: async (groupId, action) => {
       const group = db.groups.find((item) => item.id === groupId);

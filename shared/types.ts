@@ -1347,6 +1347,14 @@ export interface GeneralSettings {
   aboutYou: { name: string; language: string; notes: string }; // 空字符串 = 没填，提示词里就不出这一节
 }
 
+/** 设置 → 模型调用：失败自动重试。 */
+export interface RetrySettings {
+  /** 可恢复错误（网络、超时、5xx、429、空响应）自动重试；默认开。 */
+  enabled: boolean;
+  /** 重试全失败后，过一会儿自动接着跑一次（只一次）；默认开。 */
+  autoContinue: boolean;
+}
+
 /** 设置 → 工作。 */
 export interface WorkSettings {
   maxJobs: number; // 最大并行任务数，1–8
@@ -1443,6 +1451,8 @@ export interface Settings {
   desktop?: { url: string; enabled: boolean };
   /** 停用的技能，键为来源和技能名。 */
   skills?: { disabled: string[] };
+  /** 模型调用失败自动重试；旧设置缺省 = 开。 */
+  retry?: RetrySettings;
   work: WorkSettings;
   push: PushSettings;
   /** 知识库二期：向量模型（Key 在 secrets.json 的 embedding）；缺省 = 关闭，只按关键词查 */
@@ -1503,6 +1513,7 @@ export interface SettingsPatch {
   models?: Partial<ModelSettings>;
   skills?: { disabled: string[] };
   work?: Partial<WorkSettings>;
+  retry?: Partial<RetrySettings>;
   push?: Partial<PushSettings>;
 }
 

@@ -96,6 +96,7 @@ export function defaultSettings(timezone = systemTimezone(), models: ModelSettin
     image: { source: "off" },
     search: defaultSearch(),
     desktop: { url: "", enabled: false },
+    retry: { enabled: true, autoContinue: true },
     work: { maxJobs: 2, jobStallMinutes: 15, routerStallMinutes: 6 },
     push: { email: "" },
   };
@@ -224,6 +225,7 @@ function normalize(raw: unknown, base: Settings): Settings {
   const general = (input.general ?? {}) as Partial<Settings["general"]>;
   const about = (general.aboutYou ?? {}) as Partial<Settings["general"]["aboutYou"]>;
   const work = (input.work ?? {}) as Partial<Settings["work"]>;
+  const retry = (input.retry ?? {}) as Partial<NonNullable<Settings["retry"]>>;
   const push = (input.push ?? {}) as Partial<Settings["push"]>;
   const theme = text(general.theme, base.general.theme) as Theme;
   const prices = normalizePrices(input.usage?.prices);
@@ -252,6 +254,10 @@ function normalize(raw: unknown, base: Settings): Settings {
       enabled: typeof input.desktop?.enabled === "boolean" ? input.desktop.enabled : (base.desktop?.enabled ?? false),
     },
     skills: { disabled: Array.isArray(input.skills?.disabled) ? input.skills.disabled.filter((v): v is string => typeof v === "string") : (base.skills?.disabled ?? []) },
+    retry: {
+      enabled: typeof retry.enabled === "boolean" ? retry.enabled : (base.retry?.enabled ?? true),
+      autoContinue: typeof retry.autoContinue === "boolean" ? retry.autoContinue : (base.retry?.autoContinue ?? true),
+    },
     work: {
       maxJobs: int(work.maxJobs, base.work.maxJobs, 1, 8),
       jobStallMinutes: int(work.jobStallMinutes, base.work.jobStallMinutes, 1, 24 * 60),
@@ -416,6 +422,7 @@ export class SettingsStore {
         desktop: current.desktop,
         skills: patch.skills ?? current.skills,
         providers: current.providers,
+        retry: { ...(current.retry ?? { enabled: true, autoContinue: true }), ...(patch.retry ?? {}) },
         work: { ...current.work, ...(patch.work ?? {}) },
         push: { ...current.push, ...(patch.push ?? {}) },
         usage: current.usage,

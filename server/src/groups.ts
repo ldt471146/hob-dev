@@ -28,6 +28,7 @@ import { nowBlock } from "./now.ts";
 import { cardHistoryLine } from "./cards.ts";
 import { checkAssistantModels } from "./models.ts";
 import { detectGroupControl } from "./group-control.ts";
+import { isModelFailureNote } from "../../shared/model-failure.ts";
 import { decideGroupTargets } from "./group-router.ts";
 import { listGroupArtifacts } from "./group-artifacts.ts";
 import { rewindSession, writeRewindFiles } from "./rewind.ts";
@@ -919,6 +920,32 @@ export class GroupManager {
     this.runtime.router.clearSuggestions(target.ownerId, { groupId: gid });
     this.epochs.set(gid, (this.epochs.get(gid) ?? 0) + 1);
     await Promise.all(target.members.map((id) => this.runtime.router.stop(id, { groupId: gid })));
+  }
+
+  /**
+   * 群里某个成员上一轮模型调用失败后点「继续」：让它接着那一轮往下做。
+   * 只有它最后一条确实是失败提示时才允许，避免把已经答完的成员再叫一遍。
+   */
+  async continueMember(gid: string, assistantId: string): Promise<boolean> {
+    const group = this.group(gid);
+    if (group.closedAt || !group.members.includes(assistantId)) return false;
+    const last = this.timeline(gid).findLast((item) => item.speaker === assistantId);
+    if (!last || last.kind !== "note" || !isModelFailureNote(last.text)) return false;
+    const wave: Wave = {
+      turns: 0,
+      stopped: false,
+      pending: 0,
+      epoch: this.epochs.get(gid) ?? 0,
+      userInitiated: true,
+      bypassBusy: true,
+      routeQueue: [],
+      started: new Set<string>(),
+    };
+    this.trackWave(gid, wave);
+    // 走群里的正常回合：它把回复写进时间线；接口先回，不在这里等模型
+    void this.schedule(gid, assistantId, wave, "", undefined, true, false, undefined, t("继续（上一轮没有答完）"))
+      .catch((error) => console.error("群成员继续失败：", error));
+    return true;
   }
 
   async resumeQueue(gid: string): Promise<boolean> {

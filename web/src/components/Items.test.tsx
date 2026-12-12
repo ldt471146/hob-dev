@@ -6,10 +6,11 @@ import { ROUTINE_DUE_TEXT_LEGACY } from "../../../shared/routine-note.ts";
 const state = vi.hoisted(() => ({ sediment: undefined as SedimentStatus | undefined, status: "done" as JobStatus, statusReason: undefined as string | undefined, approvals: {} as Record<string, Approval>, drafts: {} as Record<string, Draft> }));
 
 vi.mock("../store.ts", () => {
-  const useApp = () => ({ assistants: [], approvals: state.approvals, drafts: state.drafts, delegations: {}, livePages: {}, sel: "hob", jobs: { "t-1": { id: "t-1", title: "测试任务", status: state.status, statusReason: state.statusReason, sediment: state.sediment, assistantId: "hob", createdAt: "2026-01-01T00:00:00Z", stats: { reads: 0, commands: 0, edits: 0 } } } });
+  const useApp = () => ({ assistants: [], approvals: state.approvals, drafts: state.drafts, delegations: {}, livePages: {}, stars: [], sel: "hob", jobs: { "t-1": { id: "t-1", title: "测试任务", status: state.status, statusReason: state.statusReason, sediment: state.sediment, assistantId: "hob", createdAt: "2026-01-01T00:00:00Z", stats: { reads: 0, commands: 0, edits: 0 } } } });
   return {
     useApp, useAppSelect: (pick: (s: ReturnType<typeof useApp>) => unknown) => pick(useApp()), shallow: Object.is,
     photoUrl: (path: string) => path, fileUrl: (path: string) => path,
+    continueTurn: vi.fn(),
   };
 });
 vi.mock("./ImageGen.tsx", () => ({ ImageGenCard: ({ itemId }: { itemId: string }) => <div data-item-id={itemId}>生成的图片</div> }));
@@ -225,3 +226,34 @@ describe("对话里只放用户要看的", () => {
     expect(visibleItems(items).map((item) => item.id)).toEqual(["b0", "u", "a2"]);
   });
 });
+describe("模型失败后的继续", () => {
+  const note = (text: string, id = "n1"): Item => ({ kind: "note", id, at: "2026-01-01T00:00:00Z", icon: "info", text });
+
+  it("最后一条是失败提示时给一个「继续」按钮", () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    try {
+      const html = renderToStaticMarkup(<ItemList items={[note("未能回复：模型调用失败（gpt：521 status code (no body)）。可重新发送。")]} />);
+      expect(html).toContain("sys-continue");
+      expect(html).toContain("继续");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("普通提示和已经翻过去的失败提示不加按钮", () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    try {
+      const plain = renderToStaticMarkup(<ItemList items={[note("已修改群")]} />);
+      expect(plain).not.toContain("sys-continue");
+      const old = renderToStaticMarkup(<ItemList items={[note("未能回复：模型调用失败（gpt：521 status code (no body)）。可重新发送。", "n1"), { kind: "assistant", id: "a-1", at: "2026-01-01T00:00:01Z", text: "后来答上了" }]} />);
+      expect(old).not.toContain("sys-continue");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("英文提示也认", () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    try {
+      const html = renderToStaticMarkup(<ItemList items={[note("No reply: the model call failed (gpt: 521 status code (no body)). Send again to retry.")]} />);
+      expect(html).toContain("sys-continue");
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+

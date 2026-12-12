@@ -58,6 +58,8 @@ import { cardInteractive, cardSummary, cardTitle } from "./cards.ts";
 import { browserShellEnv, DesktopToolSession } from "./desktop-tools.ts";
 import { textOfContent } from "./transcript.ts";
 import { briefModelError } from "./text.ts";
+import { classifyModelError } from "./model-retry.ts";
+import { isModelFailureNote } from "../../shared/model-failure.ts";
 import { mayBeNoReply, saysNoReply, stripNoReply } from "../../shared/no-reply.ts";
 import { stripThinking, ThinkingStream } from "../../shared/thinking-tags.ts";
 import { openHandedOverTopics, reactionsList, type AssistantState } from "./store.ts";
@@ -299,6 +301,10 @@ interface RouterState {
   callSubjects?: Map<string, string>;
   /** 这一轮有副作用、还没办成的调用：对象 → 提示行要写的名字和原因 */
   turnCalls?: Map<string, { label: string; error: string }>;
+  /** 重试全失败后自动继续的定时器；用户又说话/按停止/点继续时取消。 */
+  autoContinueTimer?: NodeJS.Timeout;
+  /** 同一条用户消息已经自动继续过几次（最多一次）；成功或新消息后归零。 */
+  autoContinueCount?: number;
 }
 
 function readEntries(file: string): SessionEntry[] {
@@ -542,9 +548,13 @@ function buildResumePrompt(inspection: InterruptedInspection): string {
  * 有的服务商出错时把报错原文写进回复内容（如「API Error: Connection dropped」）：这条不是助手说的话，
  * 只留「回复失败」那行。断流前已经写出来的正文照常保留。
  */
-function errorEcho(message: { stopReason?: string; errorMessage?: string; content: unknown }): boolean {
+function errorEcho(message: { stopReason?: string; errorMessage?: string; content: unknown; provider?: string }): boolean {
   const error = message.errorMessage?.trim();
-  return (message.stopReason === "error" || message.stopReason === "aborted") && !!error && messageText(message.content).includes(error);
+  if (!error) return false;
+  // 自动重试会在错误前面加服务商（`gpt: …`）；原来那半截正文里只有原始错误，两边都比一下
+  const raw = message.provider && error.startsWith(`${message.provider}: `) ? error.slice(message.provider.length + 2) : error;
+  const text = messageText(message.content);
+  return (message.stopReason === "error" || message.stopReason === "aborted") && (text.includes(error) || text.includes(raw));
 }
 
 function messageText(content: unknown): string {
@@ -609,6 +619,9 @@ function silentEventTexts(entries: SessionEntry[]): Set<number> {
  * 返回值里的 lead 是“下一条该不该标”，实时推送的条目用它，和刷新后推导的一致。
  */
 function walk(entries: SessionEntry[], sources?: Map<string, number>): { items: Item[]; lead: boolean } {
+  // 被 context_edit 从模型上下文里拿掉的条目（重试前失败的半截）也不该出现在对话里
+  const edits = new Map<string, unknown>();
+  for (const entry of entries) if (entry.type === "context_edit") edits.set(entry.targetId, entry.replacement);
   const items: Item[] = [];
   const silent = silentEventTexts(entries);
   let assistantIndex = 0;
@@ -620,6 +633,7 @@ function walk(entries: SessionEntry[], sources?: Map<string, number>): { items: 
     lead = false;
   };
   for (const [source, entry] of entries.entries()) {
+    if (edits.get(entry.id) === null) continue;
     if (entry.type === "custom" && entry.customType === USER_TYPE) {
       const data = (entry.data ?? {}) as { text?: string; quote?: { itemId: string; text: string }; files?: string[]; from?: { assistantId: string; name: string; delegationId: string }; forwardedFrom?: { assistantId: string; itemId?: string } };
       const item: Item = {
@@ -1037,6 +1051,10 @@ export class RouterManager {
       customTools: tools,
       toolSearch,
       stall: { milliseconds: () => this.stallMs(), bashMaxMs: 30_000, onRetry: () => this.setActivity(state, { state: "thinking", label: t("模型没有响应，正在重试") }) },
+      retry: {
+        enabled: () => this.runtime.settings.settings.retry?.enabled !== false,
+        onRetry: (info) => this.setActivity(state, { state: "thinking", label: t("正在重试（第 {attempt} 次，共 {total} 次）", { attempt: info.attempt, total: info.maxAttempts }) }),
+      },
       bashSpawnHook: ({ command, cwd, env }) => {
         const credential = this.runtime.scriptTools.issue({
           tools: async () => {
@@ -1405,6 +1423,9 @@ export class RouterManager {
   /** 看门狗中断以后，等会话停下来的时间；过了还停不下就丢掉这份会话。测试里调短。 */
   stallReleaseMs = 10_000;
 
+  /** 重试全失败后隔多久自动继续；测试调小。 */
+  autoContinueDelayMs = 30_000;
+
   private stallMs(): number {
     return this.stallOverrideMs ?? this.runtime.settings.settings.work.routerStallMinutes * 60_000;
   }
@@ -1458,6 +1479,7 @@ export class RouterManager {
   private close(state: RouterState): void {
     if (state.idleTimer) clearTimeout(state.idleTimer);
     state.idleTimer = undefined;
+    this.clearAutoContinue(state);
     state.scriptRevokes?.forEach((revoke) => revoke());
     state.scriptRevokes?.clear();
     state.session?.dispose();
@@ -2424,6 +2446,8 @@ export class RouterManager {
     state.turnUserItem = undefined;
     state.turnLastText = undefined;
     state.turnCardTitle = undefined;
+    if (error) this.scheduleAutoContinue(state, error);
+    else state.autoContinueCount = 0;
     return outcome;
   }
 
@@ -2465,6 +2489,59 @@ export class RouterManager {
     const message = error instanceof Error ? error.message : String(error);
     state.turnFailure ??= message;
     await this.note(state, "info", t("发生错误：{error}", { error: message }));
+  }
+
+  /** 取消还没到点的自动继续（用户又说话了、按了停止、或已经手动继续）。 */
+  private clearAutoContinue(state: RouterState): void {
+    if (state.autoContinueTimer) clearTimeout(state.autoContinueTimer);
+    state.autoContinueTimer = undefined;
+  }
+
+  /**
+   * 重试全失败：可恢复的错误隔一会儿自动接着跑一次，免得用户每次手动点继续。
+   * 只自动一次；再失败就停下来写失败说明，等用户决定。
+   */
+  private scheduleAutoContinue(state: RouterState, error: string): void {
+    if (state.place.groupId || state.stalled || state.disposed || this.disposed) return;
+    if (this.runtime.settings.settings.retry?.autoContinue === false) return;
+    if (classifyModelError(error) !== "retryable") return;
+    if ((state.autoContinueCount ?? 0) >= 1) return;
+    state.autoContinueCount = (state.autoContinueCount ?? 0) + 1;
+    this.clearAutoContinue(state);
+    const timer = setTimeout(() => {
+      state.autoContinueTimer = undefined;
+      if (this.disposed || state.disposed || this.routers.get(state.key) !== state) return;
+      if (state.running > 0 || state.session?.isStreaming || state.stalled) return;
+      const items = this.derived(state.assistantId, state.place).result.items;
+      const last = items.at(-1);
+      if (!last || last.kind !== "note" || !isModelFailureNote(last.text)) return;
+      void this.deliver(state, t("继续（上一轮没有答完）"), { workDone: true, userInitiated: true, bypassBusy: true })
+        .catch((error) => console.error("自动继续失败：", error));
+    }, this.autoContinueDelayMs);
+    timer.unref?.();
+    state.autoContinueTimer = timer;
+  }
+
+  /**
+   * 上一轮模型调用失败后点「继续」：不重新发一遍用户消息，直接接着这一轮往下做。
+   * 只有最后一条确实是失败提示时才允许，避免把已经答完的会话又跑一遍。
+   */
+  async continueLast(assistantId: string, place?: Place): Promise<boolean> {
+    const target = placeOf(place);
+    if (target.groupId) return false;
+    this.checkSession(assistantId, target);
+    const key = sessionKey(assistantId, target);
+    const existing = this.routers.get(key);
+    if (existing?.running || existing?.session?.isStreaming) return false;
+    const last = this.derived(assistantId, target).result.items.at(-1);
+    if (!last || last.kind !== "note" || !isModelFailureNote(last.text)) return false;
+    const state = await this.ensure(assistantId, target);
+    if (state.running > 0 || state.session?.isStreaming) return false;
+    this.clearAutoContinue(state);
+    // 手动继续过就不再自动继续：再失败就停下来，不自己转圈
+    state.autoContinueCount = 1;
+    void this.deliver(state, t("继续（上一轮没有答完）"), { workDone: true, userInitiated: true, bypassBusy: true });
+    return true;
   }
 
   // ---------- 对话操作 ----------
@@ -2541,6 +2618,9 @@ export class RouterManager {
       await this.rewinding.get(key);
       state = await this.ensure(assistantId, target);
     }
+    // 用户又说话了：这一轮重新算，之前排着的自动继续作废
+    this.clearAutoContinue(state);
+    state.autoContinueCount = 0;
     const data = {
       text: body.text,
       ...(body.quote ? { quote: body.quote } : {}),
@@ -2765,6 +2845,7 @@ export class RouterManager {
     this.cancelPendingResume(assistantId, place);
     const state = this.routers.get(sessionKey(assistantId, place));
     if (state) {
+      this.clearAutoContinue(state);
       state.stalled = true;
       this.setActivity(state, null);
     }

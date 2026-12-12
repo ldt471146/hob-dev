@@ -699,6 +699,18 @@ export class JobManager {
           this.bus.emit({ type: "activity", jobId: job.id, line, stats: current.stats });
         },
       },
+      retry: {
+        enabled: () => this.runtime.settings.settings.retry?.enabled !== false,
+        onRetry: (info) => {
+          const worker = this.workers.get(job.id);
+          const current = this.store.job(job.id);
+          if (!worker || !current) return;
+          worker.lastActivityAt = Date.now();
+          const line: ActivityLine = { at: new Date().toISOString(), verb: "说", text: t("正在重试（第 {attempt} 次，共 {total} 次）", { attempt: info.attempt, total: info.maxAttempts }) };
+          this.store.saveJob({ ...current, activity: [...current.activity, line].slice(-ACTIVITY_LIMIT) });
+          this.bus.emit({ type: "activity", jobId: job.id, line, stats: current.stats });
+        },
+      },
       bashSpawnHook: ({ command, cwd, env }) => {
         const credential = this.runtime.scriptTools.issue({
           tools: async () => {

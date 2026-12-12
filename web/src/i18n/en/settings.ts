@@ -550,4 +550,8 @@ export const settingsEn: Record<string, TranslationEntry> = {
   "已换到「{to}」：改了 {n} 处，跳过 {k} 处": "Switched to “{to}”: {n} changed, {k} skipped",
   "撤回失败：名单没写回去": "Undo failed: the model list wasn't written back",
   "已撤回上次换站": "Undid the last provider switch",
+  "模型调用自动重试": "Retry model calls automatically",
+  "重试失败后自动继续": "Continue automatically after retries fail",
+  "模型调用遇到网络错误、超时、5xx、429 或空响应时自动重试 3 次（1 秒、3 秒、8 秒），重试进度显示在对话里。关掉后失败立即报错。": "When a model call hits a network error, timeout, 5xx, 429 or an empty response, retry up to 3 times (after 1s, 3s and 8s) and show the progress in the conversation. Turn this off to fail immediately.",
+  "重试全部失败后，过 30 秒自动接着跑一次；还是失败就停下来等你，不会一直转圈。": "After every retry fails, continue once automatically 30 seconds later. If that also fails, stop and wait for you instead of looping.",
 };

@@ -213,6 +213,13 @@ describe("GroupThinking 群成员实时活动", () => {
     expect(renderToStaticMarkup(<ChatPage />)).toContain("服务器：正在读取：downloads");
   });
 
+  it("自动重试时显示第几次、共几次", () => {
+    state.groupActivity["g-home"] = {
+      server: { state: "thinking", label: "正在重试（第 2 次，共 3 次）" },
+    };
+    expect(renderToStaticMarkup(<Chat />)).toContain("服务器：正在重试（第 2 次，共 3 次）");
+  });
+
   it("英文界面按英文格式显示活动与默认思考", () => {
     setLocale("en");
     state.assistants[1]!.name = "Ops";

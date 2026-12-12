@@ -102,6 +102,7 @@ export function makeHob(overrides: Partial<HobConfig> = {}, options: MakeHobOpti
     providers: options.providers ?? [],
     models: options.settings?.models ? { ...seedModels, ...options.settings.models } : seedModels,
     work: { ...settings.work, ...(options.settings?.work ?? {}) },
+    retry: { ...(settings.retry ?? { enabled: true, autoContinue: true }), ...(options.settings?.retry ?? {}) },
   };
   mkdirSync(join(home, "system"), { recursive: true });
   writeFileSync(join(home, "system", "config.json"), JSON.stringify(config));
@@ -118,7 +119,8 @@ export function makeHob(overrides: Partial<HobConfig> = {}, options: MakeHobOpti
   const pi = new PiHost({
     engineDir: join(home, "system", "engine"),
     nativeProviders: [faux.provider],
-    ...(options.retry ? { retry: options.retry } : {}),
+    // 测试里不干等重试：间隔默认 1ms；要验次数/退避的用例自己传 retry
+    retry: { baseDelayMs: 1, ...(options.retry ?? {}) },
   });
   const runtime = createRuntime({
     home,

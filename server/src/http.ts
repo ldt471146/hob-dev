@@ -1494,6 +1494,21 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     return c.json({ ok: true });
   });
 
+  // 上一轮模型调用失败后点「继续」：不重新发用户消息，直接接着那一轮做
+  app.post("/api/assistants/:id/continue", async (c) => {
+    const id = c.req.param("id");
+    if (!store.assistant(id)) return c.json({ error: "助手不存在" }, 404);
+    const body = (await c.req.json().catch(() => null)) as { sessionId?: unknown } | null;
+    const sessionId = typeof body?.sessionId === "string" && body.sessionId ? body.sessionId : undefined;
+    try {
+      const ok = await router.continueLast(id, sessionId ? { sessionId } : undefined);
+      return ok ? c.json({ ok: true }, 202) : c.json({ error: "没有可继续的失败回复" }, 409);
+    } catch (error) {
+      if (error instanceof SessionError) return c.json({ error: error.message, code: error.code }, error.status as 400);
+      throw error;
+    }
+  });
+
   app.post("/api/assistants/:id/rewind", async (c) => {
     const body = await c.req.json().catch(() => null) as { beforeItemId?: unknown; place?: unknown } | null;
     if (typeof body?.beforeItemId !== "string" || !body.beforeItemId.trim()) return c.json({ error: "beforeItemId 不能为空" }, 400);
@@ -1650,6 +1665,18 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
       runtime.assistantTopics.requireTopic(id, tid);
       await router.stop(id, { topicId: tid });
       return c.json({ ok: true });
+    } catch (error) {
+      return topicErr(c, error);
+    }
+  });
+
+  app.post("/api/assistants/:id/topics/:tid/continue", async (c) => {
+    const id = c.req.param("id");
+    const tid = c.req.param("tid");
+    try {
+      runtime.assistantTopics.requireTopic(id, tid);
+      const ok = await router.continueLast(id, { topicId: tid });
+      return ok ? c.json({ ok: true }, 202) : c.json({ error: "没有可继续的失败回复" }, 409);
     } catch (error) {
       return topicErr(c, error);
     }
@@ -2086,6 +2113,17 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     if (!store.group(id)) return c.json({ error: "群不存在" }, 404);
     await runtime.groups.stop(id);
     return c.json({ ok: true });
+  });
+
+  app.post("/api/groups/:id/members/:aid/continue", async (c) => {
+    const gid = c.req.param("id");
+    if (!store.group(gid)) return c.json({ error: "群不存在" }, 404);
+    try {
+      const ok = await runtime.groups.continueMember(gid, c.req.param("aid"));
+      return ok ? c.json({ ok: true }, 202) : c.json({ error: "没有可继续的失败回复" }, 409);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
   });
 
   app.post("/api/groups/:id/queue", async (c) => {

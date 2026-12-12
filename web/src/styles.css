@@ -2124,6 +2124,13 @@ svg.i {
 @media (hover: hover) {
   .sys-group:hover { color: var(--text); }
 }
+.sys-retry { flex-wrap: wrap; }
+.sys-retry-text { min-width: 0; overflow-wrap: anywhere; }
+.sys-continue {
+  color: var(--text2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .sys-memory {
   max-width: min(360px, calc(100vw - 80px));
   overflow: hidden;

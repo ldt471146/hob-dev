@@ -796,6 +796,7 @@ function mergeSettings(base: Settings, patch: SettingsPatch): Settings {
     image: base.image,
     search: base.search,
     providers: base.providers,
+    retry: { ...(base.retry ?? { enabled: true, autoContinue: true }), ...(patch.retry ?? {}) },
     work: { ...base.work, ...(patch.work ?? {}) },
     push: { ...base.push, ...(patch.push ?? {}) },
   };
@@ -3459,6 +3460,21 @@ export async function stopAssistant(id: string) {
     await (state.ssel ? api.stopAssistant(id, state.ssel) : api.stopAssistant(id));
   } catch (e) {
     set({ notice: t("停止失败：{error}", { error: errText(e) }) });
+  }
+}
+
+/** 上一轮模型调用失败后点「继续」：让服务端接着那一轮做，不重新发一遍消息。 */
+export async function continueTurn(speaker?: string) {
+  try {
+    if (state.gsel) {
+      if (speaker) await api.continueGroupMember(state.gsel, speaker);
+    } else if (state.tsel && state.sel) {
+      await api.continueAssistantTopic(state.sel, state.tsel);
+    } else if (state.sel) {
+      await api.continueAssistant(state.sel, state.ssel ?? undefined);
+    }
+  } catch (e) {
+    set({ notice: t("继续失败：{error}", { error: errText(e) }) });
   }
 }
 
