@@ -245,6 +245,8 @@ export interface State {
   awayDismissedAt: string;
   sharedInbox: SharedInboxPayload | null;
   assistantCreateOpen: boolean;
+  /** 抽屉里正在编辑的助手；null = 抽屉关着（见 components/AssistantDrawer.tsx）。 */
+  assistantEdit: string | null;
   composerModelPicker: boolean;
   availableModels: ModelInfo[];
   composerDrafts: Map<string, ComposerDraft>; // 和发件箱共用会话键，只在当前页面保留
@@ -606,6 +608,7 @@ function initial(ui?: MockSceneUi, restore = true): State {
     awayDismissedAt: loadAwayDismissedAt(),
     sharedInbox: null,
     assistantCreateOpen: false,
+    assistantEdit: null,
     availableModels: [],
     composerModelPicker: localStorage.getItem(COMPOSER_MODEL_KEY) === "1",
     composerDrafts: restore && !MOCK ? loadComposerDrafts() : new Map(),
@@ -4492,6 +4495,15 @@ export function openMemberPanel(id: string) {
 
 export function openGroupSettings(id: string) {
   set((s) => ({ panelStack: pushPage(s.panelStack, { kind: "groupSettings", id }) }));
+}
+
+/** 打开助手抽屉（右侧滑出 / 手机底部弹层）。 */
+export function openAssistantEdit(id: string) {
+  set({ assistantEdit: id, menu: null });
+}
+
+export function closeAssistantEdit() {
+  if (state.assistantEdit) set({ assistantEdit: null });
 }
 
 export function openAssistantPanel() {

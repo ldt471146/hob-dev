@@ -9,7 +9,7 @@ import type { Assistant, AssistantSummary, ModelsView } from "../../../shared/ty
 import type { KnowledgeCollection } from "../../../shared/knowledge.ts";
 import {
   archiveAssistant, changeAssistantSkill, closeAssistants, loadAssistantSkills, loadKnowledge, loadModels,
-  moveToCategory, openAssistant, patchAssistant, setAssistantCreateOpen, shallow, useAppSelect, type State,
+  moveToCategory, openAssistant, openAssistantEdit, patchAssistant, setAssistantCreateOpen, shallow, useAppSelect, type State,
 } from "../store.ts";
 import { candidateCollections } from "../knowledge-collections.ts";
 import { fitThinking, modelName, rosterOptions } from "../model-list.ts";
@@ -320,6 +320,7 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
               onRename={() => setRenaming(row.a.id)}
               onRenameDone={() => setRenaming(null)}
               onOpen={() => { closeAssistants(); openAssistant(row.a.id); }}
+              onEdit={() => openAssistantEdit(row.a.id)}
               menu={menu}
             />
           )) : (
@@ -336,6 +337,7 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
             return (
               <>
                 <button role="menuitem" onClick={() => { menu.close(); closeAssistants(); openAssistant(a.id); }}>{t("打开对话")}</button>
+                <button role="menuitem" onClick={() => { menu.close(); openAssistantEdit(a.id); }}>{t("编辑资料")}</button>
                 <button role="menuitem" onClick={() => { menu.close(); setRenaming(a.id); }}>{t("改名字")}</button>
                 <button role="menuitem" onClick={() => { menu.close(); void patchAssistant(a.id, { pinned: !a.pinned }); }}>{a.pinned ? t("取消置顶") : t("放在顶部")}</button>
                 {!a.primary ? <button role="menuitem" className="danger" onClick={() => { menu.close(); void patchAssistant(a.id, { hidden: !a.hidden }); }}>{a.hidden ? t("放回列表") : t("收起这个助手")}</button> : null}
@@ -468,7 +470,7 @@ function SkillPane({ choices, onPick }: { choices: ReturnType<typeof overviewSki
 }
 
 function OverviewRowView({
-  row, narrow, selected, renaming, skillCount, knowledge, model, modelName, status, busy, onToggle, onRename, onRenameDone, onOpen, menu,
+  row, narrow, selected, renaming, skillCount, knowledge, model, modelName, status, busy, onToggle, onRename, onRenameDone, onOpen, onEdit, menu,
 }: {
   row: OverviewRow;
   narrow: boolean;
@@ -484,6 +486,7 @@ function OverviewRowView({
   onRename: () => void;
   onRenameDone: () => void;
   onOpen: () => void;
+  onEdit: () => void;
   menu: ReturnType<typeof useMenu>;
 }) {
   const a = row.a;
@@ -503,7 +506,15 @@ function OverviewRowView({
     onRenameDone();
   };
   return (
-    <div className={`ov-row${selected ? " is-check" : ""}${a.hidden ? " is-hidden" : ""}`} role="listitem">
+    <div
+      className={`ov-row${selected ? " is-check" : ""}${a.hidden ? " is-hidden" : ""}`}
+      role="listitem"
+      onClick={(event) => {
+        // 行上的按钮、输入框各管各的；点行本身开抽屉
+        if ((event.target as HTMLElement).closest("button, input, textarea, a, [role=checkbox]")) return;
+        onEdit();
+      }}
+    >
       <span className="ov-c-check">
         <button
           type="button"
@@ -540,7 +551,7 @@ function OverviewRowView({
         {a.primary ? <span className="ov-tag">{t("主助手")}</span> : null}
       </span>
       {!narrow ? <span className="ov-c-cat">{row.category ? <span className="ov-tag">{row.category.name}</span> : <span className="ov-dim">{t("未分类")}</span>}</span> : null}
-      <span className="ov-c-duty" title={a.dutyLong || a.duty}>{a.duty || t("没写职责")}</span>
+      <span className="ov-c-duty" title={a.dutyLong || a.duty}>{(a.dutyLong || a.duty) || t("没写职责")}</span>
       <span className="ov-c-model" title={model.follow ? t("跟随全局 · {name}", { name: modelName(model.ref) }) : modelName(model.ref)}>
         {modelName(model.ref)}{model.follow ? <i className="ov-follow" aria-hidden="true" /> : null}
       </span>

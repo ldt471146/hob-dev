@@ -14622,3 +14622,94 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
 .ov.narrow .ov-batchwrap { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); width: calc(100vw - 24px); }
 .ov.narrow .ov-batch { padding: 7px 8px; }
 .ov.narrow .ov-pane { width: 100%; max-height: 52vh; }
+
+/* ---------------- 助手抽屉（右侧滑出 / 手机底部弹层） ----------------
+ * 改名字、职责、分类、模型、技能、知识库、头像都在这里；保存后立刻生效并提示。
+ * 桌面 420px 从右边滑进来；手机上从底部弹上来，高度最多 88vh。
+ */
+.drwrap { position: fixed; inset: 0; z-index: 62; display: flex; justify-content: flex-end; }
+.dr-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.3); animation: enter-fade var(--t-mid) var(--ease-soft); }
+.drwrap.leaving .dr-scrim { opacity: 0; transition: opacity var(--t-exit) var(--ease-out); }
+.drwrap.leaving .drawer { animation: drawer-out var(--t-exit) var(--ease-out) forwards; }
+.drawer {
+  position: relative;
+  width: min(420px, 100vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  animation: drawer-in var(--t-slow) var(--ease-in);
+}
+.drwrap.narrow { align-items: flex-end; }
+.drwrap.narrow .drawer {
+  width: 100%;
+  height: auto;
+  max-height: 88vh;
+  border-left: 0;
+  border-top: 1px solid var(--line);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  animation: sheet-up var(--t-slow) var(--ease-in);
+}
+.drwrap.narrow.leaving .drawer { animation: sheet-out var(--t-exit) var(--ease-out) forwards; }
+.dr-top { display: flex; align-items: center; gap: 12px; padding: 16px 16px 14px 18px; border-bottom: 1px solid var(--line); flex: none; }
+.dr-avwrap { position: relative; flex: none; display: inline-flex; }
+.dr-cam {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--field);
+  color: var(--text2);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+@media (hover: hover) { .dr-cam:hover { color: var(--text); background: var(--hover-strong); } }
+.dr-id { flex: 1; min-width: 0; }
+.dr-name { font-size: 16px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-sub { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--text2); }
+.dr-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; scrollbar-gutter: stable; }
+.dr-fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dr-fld .lbl { font-size: 12px; color: var(--text2); }
+.dr-fld input, .dr-fld textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.dr-fld input:focus, .dr-fld textarea:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, var(--line)), var(--focus-ring); }
+.dr-fld textarea { resize: vertical; min-height: 58px; }
+.dr-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.dr-sec { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.dr-sec-h { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.dr-sec-h > span:first-child { font-size: 13px; font-weight: 550; color: var(--text); }
+.dr-sec-h b { font-size: 12px; font-weight: 400; color: var(--text3); }
+.dr-grow { flex: 1; }
+.dr-skills { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; }
+.dr-skill { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 2px; }
+.dr-skill-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text); }
+.dr-skill.off .dr-skill-name { color: var(--text3); }
+.dr-know { display: flex; flex-direction: column; gap: 2px; }
+.dr-kb { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 4px; border-radius: 8px; font-size: 13px; color: var(--text); text-align: left; }
+@media (hover: hover) { .dr-kb:hover { background: var(--hover); } }
+.dr-kb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-kb small { flex: none; font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
+.dr-empty { font-size: 12.5px; color: var(--text3); line-height: 1.6; }
+.dr-note { font-size: 11.5px; color: var(--text3); line-height: 1.55; }
+.dr-avatar { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 2px; }
+.dr-error { font-size: 12.5px; color: var(--danger); }
+.dr-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.dr-foot .hob-btn { flex: none; }
+.dr-danger { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) {
+  .drawer, .drwrap.narrow .drawer, .dr-scrim { animation: none; }
+}

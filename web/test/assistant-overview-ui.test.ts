@@ -39,8 +39,11 @@ async function dismissPushPrompt() {
   if (await later.isVisible().catch(() => false)) await later.click();
 }
 
+let visit = 0;
 async function openOverview() {
-  await page.goto(`${base}/?mock=1&lang=zh-CN#/assistants`, { waitUntil: "load" });
+  // 每次整页重开：只改 hash 的 goto 不会重新加载，上一页的状态会留到下一个用例
+  visit += 1;
+  await page.goto(`${base}/?mock=1&lang=zh-CN&t=${visit}#/assistants`, { waitUntil: "load" });
   await dismissPushPrompt();
   await expect.poll(() => page.locator(".ov-row").count()).toBeGreaterThan(0);
 }

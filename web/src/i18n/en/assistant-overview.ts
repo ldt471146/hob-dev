@@ -49,4 +49,17 @@ export const assistantOverviewEn: Record<string, TranslationEntry> = {
   "归档选中的助手？": "Archive the selected assistants?",
   "会从列表和所在的群里移除，对话移进归档。": "They are removed from the list and their groups; conversations move to the archive.",
   "主助手不能归档，会自动跳过。": "The main assistant can't be archived and is skipped.",
+  // 抽屉
+  "编辑 {name}": "Edit {name}",
+  "换头像": "Change avatar",
+  "上次活跃 {when}": "Last active {when}",
+  "一句话，左栏名字下面显示。": "One line shown under the name in the sidebar.",
+  "管理": "Manage",
+  "启用「{name}」": "Enable “{name}”",
+  "还没有技能。助手会把完成的任务沉淀成技能。": "No skills yet. The assistant turns finished jobs into skills.",
+  "可查 {n} 个": "{n} accessible",
+  "上传的图片": "Uploaded image",
+  "换一张": "Change",
+  "编辑资料": "Edit details",
+  "最近": "Recent",
 };
