@@ -260,7 +260,10 @@ export function SessionMenu({ assistantId, mobile }: { assistantId: string; mobi
       {open
         ? createPortal(
             <>
-              {mobile ? <div className="sess-scrim" aria-hidden="true" onPointerDown={close} /> : null}
+              {/* 按下时不要让 document 提前收起遮罩，否则抬手后的 click 会点到下面的话题行。 */}
+              {mobile ? (
+                <div className="sess-scrim" aria-hidden="true" onPointerDown={(event) => event.stopPropagation()} onClick={close} />
+              ) : null}
               <div
               ref={panel}
               className={`sess-pop${mobile ? " sheet" : ""}`}
