@@ -1,20 +1,57 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#22262f"/>
-      <stop offset="1" stop-color="#1b1f27"/>
+      <stop offset="0" stop-color="#232a35"/>
+      <stop offset="0.55" stop-color="#28303c"/>
+      <stop offset="1" stop-color="#2d3644"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.3" cy="0.25" r="0.6">
-      <stop offset="0" stop-color="#4f6f8a" stop-opacity="0.4"/>
-      <stop offset="1" stop-color="#4f6f8a" stop-opacity="0"/>
+    <radialGradient id="glow1" cx="0.26" cy="0.2" r="0.58">
+      <stop offset="0" stop-color="#6d7f9c" stop-opacity="0.7"/>
+      <stop offset="0.55" stop-color="#6d7f9c" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#6d7f9c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.82" cy="0.78" r="0.5">
+      <stop offset="0" stop-color="#8a7aa0" stop-opacity="0.56"/>
+      <stop offset="0.6" stop-color="#8a7aa0" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#8a7aa0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="beam" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#9aa8bd" stop-opacity="0.16"/>
+      <stop offset="0.6" stop-color="#9aa8bd" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#9aa8bd" stop-opacity="0"/>
     </radialGradient>
     <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
-      <path d="M64 0H0V64" fill="none" stroke="#8aa3bb" stroke-opacity="0.1" stroke-width="1"/>
+      <path d="M64 0H0V64" fill="none" stroke="#9aa8bd" stroke-opacity="0.3" stroke-width="1"/>
+    </pattern>
+    <pattern id="grid2" width="256" height="256" patternUnits="userSpaceOnUse">
+      <path d="M256 0H0V256" fill="none" stroke="#9aa8bd" stroke-opacity="0.42" stroke-width="1.5"/>
     </pattern>
   </defs>
   <rect width="1600" height="900" fill="url(#bg)"/>
+  <rect width="1600" height="900" fill="url(#glow1)"/>
+  <rect width="1600" height="900" fill="url(#glow2)"/>
+
+  <!-- 斜向的柔光带：把网格从左上到右下串起来 -->
+  <ellipse cx="700" cy="380" rx="560" ry="190" fill="url(#beam)" transform="rotate(-38 700 380)"/>
+
   <rect width="1600" height="900" fill="url(#grid)"/>
-  <rect width="1600" height="900" fill="url(#glow)"/>
-  <circle cx="1180" cy="640" r="320" fill="#6d5a8a" opacity="0.18"/>
-  <circle cx="1220" cy="600" r="120" fill="#9a86b8" opacity="0.12"/>
+  <rect width="1600" height="900" fill="url(#grid2)"/>
+
+  <!-- 网格交点上的几个亮点，像网络里的节点 -->
+  <g fill="#9aa8bd">
+    <circle cx="256" cy="192" r="4.5" opacity="0.62"/>
+    <circle cx="768" cy="448" r="3.5" opacity="0.5"/>
+    <circle cx="1280" cy="192" r="4" opacity="0.55"/>
+    <circle cx="1024" cy="704" r="5" opacity="0.6"/>
+    <circle cx="512" cy="640" r="3" opacity="0.42"/>
+    <circle cx="1408" cy="512" r="3" opacity="0.4"/>
+    <circle cx="256" cy="704" r="3.5" opacity="0.45"/>
+  </g>
+  <!-- 节点之间的连线 -->
+  <g fill="none" stroke="#9aa8bd" stroke-width="1.2" opacity="0.26">
+    <path d="M256 192 L768 448 L1280 192"/>
+    <path d="M768 448 L1024 704 L1408 512"/>
+    <path d="M512 640 L768 448"/>
+    <path d="M256 704 L512 640"/>
+  </g>
 </svg>

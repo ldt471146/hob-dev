@@ -1,9 +1,14 @@
-// 背景与外观：预设（纯色 / 渐变 / 图片）、自己的图、暗化与模糊强度、动效开关。
+// 背景与外观：预设（纯色 / 渐变 / 图片）、自己的图、背景浓度与模糊强度、动效开关。
 // 只存在这台设备的浏览器里（和配色一样，不跟账号同步，也不写服务端设置）。
 //
 // 可读性靠一层「主题底色 + 不透明度」的纱：纱越浓，背景越淡。纱的颜色就是当前主题的底色，
 // 所以无论背景图多亮多暗，正文和输入框的对比度和不铺背景时基本一致。
-// 纱的下限按 WCAG AA 反推：深色主题下正文 #ececed 压在纯白图上，纱 ≥ 0.64 时对比度仍 ≥ 4.5:1。
+//
+// 纱的下限按 WCAG AA 反推，分两档：
+// - 内置预设（纯色 / 渐变 / 四张 SVG）：图是我们画的，最亮像素受控（实测见 IMAGE_PRESETS 的 peak），
+//   深色主题纱可以淡到 0.45，最坏情况正文仍有 4.89:1。
+// - 上传自己的图：不知道最亮像素，按纯白图算，深色主题纱 ≥ 0.64（#ececed 对 #151516 实测 4.65:1）。
+// 浅色主题一律 ≥ 0.52：压住纯黑图时正文仍有 4.5:1（默认正文 #18181a 实测 4.75:1，最暗的配色 4.6:1）。
 import { t } from "../../shared/i18n.ts";
 
 export type BackgroundChoice =
@@ -15,8 +20,8 @@ export type BackgroundChoice =
 
 export interface AppearanceSettings {
   background: BackgroundChoice;
-  /** 暗化强度 0–1：0 最淡（纱 64%），1 最浓（纱 94%） */
-  dim: number;
+  /** 背景浓度 0–1：0 最淡（纱最浓），1 最明显（纱到这张图的下限） */
+  strength: number;
   /** 模糊强度，px */
   blur: number;
   /** 动效：默认关；开了才有缓慢移动 */
@@ -25,7 +30,15 @@ export interface AppearanceSettings {
 
 export interface SolidPreset { id: string; label: () => string; color: string }
 export interface GradientPreset { id: string; label: () => string; css: string }
-export interface ImagePreset { id: string; label: () => string; url: string }
+export interface ImagePreset {
+  id: string;
+  label: () => string;
+  url: string;
+  /** 最亮像素的上限（按实测最亮值留了余量）：深色主题按它算最坏情况对比度 */
+  peak: string;
+  /** 最暗像素的下限：浅色主题按它算 */
+  trough: string;
+}
 
 /** 纯色预设：中等明度，深浅主题下都压得住文字。 */
 export const SOLID_PRESETS: SolidPreset[] = [
@@ -43,36 +56,51 @@ export const GRADIENT_PRESETS: GradientPreset[] = [
   { id: "tide", label: () => t("潮汐"), css: "linear-gradient(135deg, #1f2f3d 0%, #24404a 50%, #1d3330 100%)" },
 ];
 
-/** 图片预设：public/backgrounds 下的 SVG，低对比、抽象，压暗后不抢文字。 */
+/** 图片预设：public/backgrounds 下的 SVG，明暗对比做得出来，但最亮/最暗像素都有上限，压上纱以后不抢文字。 */
 export const IMAGE_PRESETS: ImagePreset[] = [
-  { id: "dune", label: () => t("沙丘"), url: "/backgrounds/dune.svg" },
-  { id: "forest", label: () => t("林间"), url: "/backgrounds/forest.svg" },
-  { id: "mesh", label: () => t("网格"), url: "/backgrounds/mesh.svg" },
-  { id: "waves", label: () => t("波纹"), url: "/backgrounds/waves.svg" },
+  // 实测（1440×900）：最亮 #a89477，最暗 #221e1b；声明值留了余量
+  { id: "dune", label: () => t("沙丘"), url: "/backgrounds/dune.svg", peak: "#b09a7c", trough: "#201c19" },
+  // 实测：最亮 #809a8b，最暗 #101b16；声明值留了余量
+  { id: "forest", label: () => t("林间"), url: "/backgrounds/forest.svg", peak: "#94ad9f", trough: "#101a15" },
+  // 实测：最亮 #8d9cb0，最暗 #272e3a；声明值留了余量
+  { id: "mesh", label: () => t("网格"), url: "/backgrounds/mesh.svg", peak: "#9aa8bd", trough: "#252c37" },
+  // 实测：最亮 #6c8e99，最暗 #1d2b34；声明值留了余量
+  { id: "waves", label: () => t("波纹"), url: "/backgrounds/waves.svg", peak: "#8fa6b0", trough: "#1b2830" },
 ];
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   background: { kind: "none" },
-  // 默认纱：深色 76%、浅色 64%，背景看得见又不压字；想更明显可以往下调（有下限）
-  dim: 0.4,
-  blur: 10,
+  // 默认 65%：深色纱 62%、浅色纱 63%，选一张图就能明显看到，又不压字
+  strength: 0.65,
+  blur: 3,
   motion: false,
 };
 
 const STORAGE_KEY = "hob.appearance";
-/** 纱的下限：深色主题下压住纯白背景图，正文仍有 4.5:1。 */
-export const VEIL_MIN = 0.64;
+/** 纱的上限：最淡的一档，深色 94%、浅色 86%。 */
 export const VEIL_MAX = 0.94;
+export const VEIL_MAX_LIGHT = 0.86;
+/** 纱的下限：内置预设的最亮像素受控，深色可以淡到 45%；自己的图按纯白图算，要 64%。 */
+export const VEIL_FLOOR_PRESET = 0.45;
+export const VEIL_FLOOR_CUSTOM = 0.64;
+/** 浅色主题压住纯黑图的下限（50% 会因为取整差一点点，52% 留一点余量）。 */
+export const VEIL_FLOOR_LIGHT = 0.52;
+
+/** 这张背景的纱下限：内置预设可以更淡，上传的图保守。 */
+export function veilFloor(dark: boolean, choice: BackgroundChoice): number {
+  if (!dark) return VEIL_FLOOR_LIGHT;
+  return choice.kind === "custom" ? VEIL_FLOOR_CUSTOM : VEIL_FLOOR_PRESET;
+}
 
 /**
- * 暗化强度换算成纱的不透明度。深色主题要压住纯白图（≥64%），浅色主题压住纯黑图就够（≥51%），
- * 所以浅色下背景能透得更明显一点，又都满足正文 4.5:1。
+ * 背景浓度换算成纱的不透明度：0 最淡（纱到上限），1 最明显（纱到这张图的下限）。
+ * 内置预设的下限比自己的图低，因为预设的最亮像素是我们量过的。
  */
-export function veilOf(dim: number, dark = true): number {
-  const value = Math.min(1, Math.max(0, Number.isFinite(dim) ? dim : DEFAULT_APPEARANCE.dim));
-  // 浅色下限 51%：纯黑图上正文刚好 4.5:1 以上（50% 会因为取整差一点点）
-  const [min, max] = dark ? [VEIL_MIN, VEIL_MAX] : [0.51, 0.86];
-  return min + (max - min) * value;
+export function veilOf(strength: number, dark = true, choice: BackgroundChoice = { kind: "none" }): number {
+  const value = Math.min(1, Math.max(0, Number.isFinite(strength) ? strength : DEFAULT_APPEARANCE.strength));
+  const max = dark ? VEIL_MAX : VEIL_MAX_LIGHT;
+  const min = veilFloor(dark, choice);
+  return max - (max - min) * value;
 }
 
 export function backgroundStyle(choice: BackgroundChoice): string {
@@ -100,9 +128,13 @@ export function parseAppearance(raw: unknown): AppearanceSettings {
   if (!raw || typeof raw !== "object") return DEFAULT_APPEARANCE;
   const value = raw as Record<string, unknown>;
   const background = parseBackground(value.background);
-  const dim = typeof value.dim === "number" && Number.isFinite(value.dim) ? Math.min(1, Math.max(0, value.dim)) : DEFAULT_APPEARANCE.dim;
+  // 旧版字段叫 dim（暗化强度）：越大越淡，和现在的「背景浓度」正好相反，读的时候翻过来
+  const legacy = typeof value.dim === "number" && Number.isFinite(value.dim) ? 1 - Math.min(1, Math.max(0, value.dim)) : undefined;
+  const strength = typeof value.strength === "number" && Number.isFinite(value.strength)
+    ? Math.min(1, Math.max(0, value.strength))
+    : legacy ?? DEFAULT_APPEARANCE.strength;
   const blur = typeof value.blur === "number" && Number.isFinite(value.blur) ? Math.min(30, Math.max(0, value.blur)) : DEFAULT_APPEARANCE.blur;
-  return { background, dim, blur, motion: value.motion === true };
+  return { background, strength, blur, motion: value.motion === true };
 }
 
 function parseBackground(raw: unknown): BackgroundChoice {
@@ -179,11 +211,36 @@ export function composite(top: string, bottom: string, opacity: number): string 
 /**
  * 最坏情况的正文对比度：背景图取最亮（深色主题）或最暗（浅色主题）的像素，
  * 盖上「主题底色 + 纱」以后，正文色和它的对比度。达标说明任何图都不会糊字。
+ * pixel 不填就按纯白/纯黑算（上传的图只能这么保守）；内置预设传实测值。
  */
-export function worstCaseContrast(themeBg: string, textColor: string, veil: number): number {
+export function worstCaseContrast(themeBg: string, textColor: string, veil: number, pixel?: string): number {
   const dark = relativeLuminance(themeBg) < 0.5;
-  const extreme = dark ? "#ffffff" : "#000000";
+  const extreme = pixel ?? (dark ? "#ffffff" : "#000000");
   return contrastRatio(textColor, composite(themeBg, extreme, veil));
+}
+
+/** 这张背景最坏的那个像素：自己的图按纯白/纯黑，内置预设按实测的峰值/谷值。 */
+export function worstPixel(choice: BackgroundChoice, dark: boolean): string {
+  const fallback = dark ? "#ffffff" : "#000000";
+  if (choice.kind === "custom" || choice.kind === "none") return fallback;
+  if (choice.kind === "solid") return SOLID_PRESETS.find((item) => item.id === choice.preset)?.color ?? fallback;
+  if (choice.kind === "gradient") {
+    const css = GRADIENT_PRESETS.find((item) => item.id === choice.preset)?.css ?? "";
+    const colors = css.match(/#[0-9a-f]{3,6}\b/gi) ?? [];
+    let best: string | null = null;
+    let bestLum = dark ? -1 : 2;
+    for (const color of colors) {
+      const value = relativeLuminance(color);
+      if (dark ? value > bestLum : value < bestLum) {
+        best = color;
+        bestLum = value;
+      }
+    }
+    return best ?? fallback;
+  }
+  const preset = IMAGE_PRESETS.find((item) => item.id === choice.preset);
+  if (!preset) return fallback;
+  return dark ? preset.peak : preset.trough;
 }
 
 /* ---------------- 应用到页面 ---------------- */
@@ -218,11 +275,12 @@ export function applyAppearance(settings: AppearanceSettings, dark = true): void
     return;
   }
   const style = backgroundStyle(settings.background);
-  // 渐变和图片都走 background-image，纯色走 background-color
+  // 渐变和图片都走 background-image，纯色走 background-color。
+  // 图片还没加载完时先铺主题底色，避免 html/body 让出底色以后闪一下白（深色主题尤其明显）。
   const solid = style.startsWith("#") || style.startsWith("rgb");
   root.style.setProperty("--hob-bg-image", solid ? "none" : style);
-  root.style.setProperty("--hob-bg-fill", solid ? style : "transparent");
-  root.style.setProperty("--hob-bg-veil", String(veilOf(settings.dim, dark)));
+  root.style.setProperty("--hob-bg-fill", solid ? style : "var(--bg)");
+  root.style.setProperty("--hob-bg-veil", String(veilOf(settings.strength, dark, settings.background)));
   root.style.setProperty("--hob-bg-blur", `${Math.round(settings.blur)}px`);
   attr("data-hob-motion", settings.motion);
   if (settings.motion) watchVisibility();

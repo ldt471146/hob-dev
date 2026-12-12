@@ -1439,7 +1439,7 @@ export function setTheme(theme: Theme) {
   void saveSettings({ general: { theme } });
 }
 
-/** 换背景 / 暗化 / 模糊 / 动效：立刻应用到页面，再存这台设备。 */
+/** 换背景 / 浓度 / 模糊 / 动效：立刻应用到页面，再存这台设备。 */
 export function setAppearance(patch: Partial<AppearanceSettings>): string | null {
   const next: AppearanceSettings = { ...state.appearance, ...patch };
   const failure = saveAppearance(next);

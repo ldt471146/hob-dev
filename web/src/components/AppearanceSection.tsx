@@ -1,9 +1,9 @@
-// 设置 → 外观：主题、配色、背景（纯色 / 渐变 / 图片 / 自己的图）、暗化与模糊、动效。
+// 设置 → 外观：主题、配色、背景（纯色 / 渐变 / 图片 / 自己的图）、浓度与模糊、动效。
 // 背景只存在这台设备的浏览器里；可读性靠「主题底色 + 不透明度」的纱，最坏情况的正文对比度在下面实时算给用户看。
 import { useRef, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
 import {
-  GRADIENT_PRESETS, IMAGE_PRESETS, SOLID_PRESETS, backgroundStyle, readBackgroundFile, veilOf, worstCaseContrast,
+  GRADIENT_PRESETS, IMAGE_PRESETS, SOLID_PRESETS, backgroundStyle, readBackgroundFile, veilOf, worstCaseContrast, worstPixel,
   type BackgroundChoice,
 } from "../appearance.ts";
 import { setAppearance, setPalette, setTheme, useApp } from "../store.ts";
@@ -23,9 +23,9 @@ export function AppearanceSection() {
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const dark = s.theme === "dark" || (s.theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const veil = veilOf(appearance.dim, dark);
+  const veil = veilOf(appearance.strength, dark, appearance.background);
   const colors = themeColors();
-  const ratio = worstCaseContrast(colors.bg, colors.text, veil);
+  const ratio = worstCaseContrast(colors.bg, colors.text, veil, worstPixel(appearance.background, dark));
   const current = appearance.background;
   const is = (choice: BackgroundChoice) => {
     if (current.kind !== choice.kind) return false;
@@ -108,7 +108,7 @@ export function AppearanceSection() {
       </Group>
 
       <Group>
-        <div className="lbl">{t("暗化强度")}</div>
+        <div className="lbl">{t("背景浓度")}</div>
         <div className="ap-row">
           <input
             className="ap-range"
@@ -116,11 +116,11 @@ export function AppearanceSection() {
             min={0}
             max={100}
             step={1}
-            value={Math.round(appearance.dim * 100)}
-            aria-label={t("暗化强度")}
-            onChange={(event) => setAppearance({ dim: Number(event.target.value) / 100 })}
+            value={Math.round(appearance.strength * 100)}
+            aria-label={t("背景浓度")}
+            onChange={(event) => setAppearance({ strength: Number(event.target.value) / 100 })}
           />
-          <span className="ap-value">{Math.round(appearance.dim * 100)}%</span>
+          <span className="ap-value">{Math.round(appearance.strength * 100)}%</span>
         </div>
         <div className="lbl sub">{t("模糊强度")}</div>
         <div className="ap-row">
@@ -140,7 +140,7 @@ export function AppearanceSection() {
           <Icon name={ratio >= 4.5 ? "check" : "alert"} size={14} />
           {t("正文对比度（最坏情况） {ratio}:1 · {state}", { ratio: ratio.toFixed(1), state: ratio >= 4.5 ? t("达到 AA") : t("低于 AA") })}
         </div>
-        <div className="ap-note">{t("背景图取最亮（深色主题）或最暗（浅色主题）的像素算：正文和输入框任何时候都不低于 4.5:1。卡片和输入框用半透明磨砂，不整片盖住背景。")}</div>
+        <div className="ap-note">{t("内置预设按实测的最亮（深色主题）或最暗（浅色主题）像素、留一点余量算；自己的图按纯白/纯黑算：正文和输入框任何时候都不低于 4.5:1。卡片和输入框用半透明磨砂，不整片盖住背景。")}</div>
       </Group>
 
       <Group>

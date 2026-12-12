@@ -14789,9 +14789,22 @@ html[data-hob-bg] .setpage,
 html[data-hob-bg] .mpane,
 html[data-hob-bg] .mfull,
 html[data-hob-bg] .ov { background: transparent; }
-html[data-hob-bg] .home {
+/* 桌面布局给对话区也铺了 var(--bg)，优先级比上面那条高，单独让出来 */
+html[data-hob-bg] .app > .chat { background: transparent; }
+/* 背景层在 html/body 的底色下面，开着背景时要把这两层让出来，否则整张图被盖住 */
+html[data-hob-bg],
+html[data-hob-bg] body { background: transparent; }
+/* 桌面首页的 .app > .home / .dark .app > .home 优先级更高，自带一块底色；
+   这里按同样的形状重新写一遍，只留光晕、不留底色 */
+html[data-hob-bg] .app > .home {
   background:
-    radial-gradient(ellipse 68% 44% at 50% 18%, color-mix(in srgb, var(--accent) 7.5%, transparent), transparent 72%);
+    radial-gradient(ellipse 62% 38% at 50% 14%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 72%),
+    radial-gradient(ellipse 46% 32% at 50% 24%, color-mix(in srgb, var(--text) 3%, transparent), transparent 76%);
+}
+html[data-hob-bg] .dark .app > .home {
+  background:
+    radial-gradient(ellipse 64% 40% at 50% 14%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%),
+    radial-gradient(ellipse 52% 36% at 50% 28%, color-mix(in srgb, #ffffff 3%, transparent), transparent 76%);
 }
 /* 左栏、右栏、设置导航、抽屉：半透明磨砂 */
 html[data-hob-bg] .side,

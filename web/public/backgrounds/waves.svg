@@ -1,20 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1c2a33"/>
-      <stop offset="1" stop-color="#17232b"/>
+      <stop offset="0" stop-color="#1d2b34"/>
+      <stop offset="0.6" stop-color="#22343d"/>
+      <stop offset="1" stop-color="#27414a"/>
     </linearGradient>
+    <radialGradient id="moon" cx="0.78" cy="0.16" r="0.5">
+      <stop offset="0" stop-color="#8fa6b0" stop-opacity="0.55"/>
+      <stop offset="0.4" stop-color="#8fa6b0" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#8fa6b0" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="w1" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#2c4a55"/>
-      <stop offset="1" stop-color="#243b46"/>
+      <stop offset="0" stop-color="#3d5f6b"/>
+      <stop offset="0.5" stop-color="#466a76"/>
+      <stop offset="1" stop-color="#4d7480"/>
     </linearGradient>
     <linearGradient id="w2" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#35616a"/>
-      <stop offset="1" stop-color="#284a52"/>
+      <stop offset="0" stop-color="#466a76"/>
+      <stop offset="1" stop-color="#5d8894"/>
+    </linearGradient>
+    <linearGradient id="w3" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2c4650"/>
+      <stop offset="1" stop-color="#3a5a66"/>
     </linearGradient>
   </defs>
   <rect width="1600" height="900" fill="url(#bg)"/>
-  <path d="M0 300 C 200 260 380 340 560 340 C 760 340 900 260 1100 270 C 1300 280 1460 340 1600 320 L1600 900 L0 900 Z" fill="url(#w1)" opacity="0.55"/>
-  <path d="M0 470 C 220 420 400 500 620 500 C 840 500 980 420 1180 430 C 1360 440 1500 500 1600 480 L1600 900 L0 900 Z" fill="url(#w1)" opacity="0.75"/>
-  <path d="M0 640 C 240 590 460 670 700 670 C 940 670 1080 590 1280 600 C 1420 608 1520 650 1600 640 L1600 900 L0 900 Z" fill="url(#w2)" opacity="0.8"/>
+  <rect width="1600" height="900" fill="url(#moon)"/>
+
+  <!-- 一层层浪：越靠前越亮，浪脊上有一条高光 -->
+  <path d="M0 330 C 200 282 380 372 570 368 C 770 364 910 286 1110 296 C 1310 306 1470 372 1600 350 L1600 900 L0 900 Z" fill="url(#w3)" opacity="0.6"/>
+  <path d="M0 470 C 220 414 410 510 630 506 C 850 502 990 420 1190 430 C 1370 440 1510 506 1600 484 L1600 900 L0 900 Z" fill="url(#w1)" opacity="0.72"/>
+  <path d="M0 618 C 240 560 460 660 700 656 C 940 652 1080 566 1280 578 C 1430 588 1530 636 1600 622 L1600 900 L0 900 Z" fill="url(#w2)" opacity="0.78"/>
+  <path d="M0 772 C 260 718 500 806 760 800 C 1020 794 1180 716 1380 728 C 1480 734 1550 762 1600 754 L1600 900 L0 900 Z" fill="url(#w3)"/>
+
+  <!-- 浪脊高光 -->
+  <g fill="none" stroke="#8fa6b0" stroke-width="3" opacity="0.38">
+    <path d="M0 470 C 220 414 410 510 630 506 C 850 502 990 420 1190 430 C 1370 440 1510 506 1600 484"/>
+    <path d="M0 618 C 240 560 460 660 700 656 C 940 652 1080 566 1280 578 C 1430 588 1530 636 1600 622"/>
+  </g>
+  <!-- 水面细纹 -->
+  <g fill="none" stroke="#8fa6b0" stroke-width="1.2" opacity="0.16">
+    <path d="M80 540 C 260 500 420 560 600 558 C 780 556 900 506 1080 512 C 1240 518 1380 560 1520 546"/>
+    <path d="M120 690 C 300 650 480 700 660 698 C 840 696 980 648 1160 654 C 1320 660 1460 700 1580 688"/>
+    <path d="M180 838 C 360 800 540 846 720 844 C 900 842 1040 800 1220 806 C 1380 812 1500 842 1600 832"/>
+  </g>
 </svg>

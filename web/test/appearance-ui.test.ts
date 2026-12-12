@@ -51,8 +51,8 @@ async function openAppearance(extra = "") {
 
 const rootVar = (name: string) => page.evaluate((key) => getComputedStyle(document.documentElement).getPropertyValue(key).trim(), name);
 
-describe("设置 → 外观：背景、暗化、模糊、动效", () => {
-  it("选渐变立刻生效、刷新后还在；暗化滑杆改变纱的浓度", async () => {
+describe("设置 → 外观：背景、浓度、模糊、动效", () => {
+  it("选渐变立刻生效、刷新后还在；背景浓度滑杆改变纱的浓度", async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openAppearance();
 
@@ -66,13 +66,20 @@ describe("设置 → 外观：背景、暗化、模糊、动效", () => {
     expect(await page.evaluate(() => document.documentElement.hasAttribute("data-hob-bg"))).toBe(true);
     expect(await rootVar("--hob-bg-image")).toContain("gradient");
     const defaultVeil = Number(await rootVar("--hob-bg-veil"));
-    expect(defaultVeil).toBeGreaterThan(0.5);
-    expect(defaultVeil).toBeLessThan(0.9);
+    // 默认 65%：浅色纱 63%，背景看得出来
+    expect(defaultVeil).toBeCloseTo(0.639, 2);
 
-    // 暗化拉到最低：纱变到浅色主题的下限，仍然达到 AA
+    // 浓度拉到最低：纱变浓（背景最淡），仍然达到 AA
     await page.locator(".ap-range").first().fill("0");
-    await expect.poll(async () => Number(await rootVar("--hob-bg-veil"))).toBeLessThan(defaultVeil);
+    await expect.poll(async () => Number(await rootVar("--hob-bg-veil"))).toBeGreaterThan(defaultVeil);
+    expect(Number(await rootVar("--hob-bg-veil"))).toBeCloseTo(0.86, 2);
     expect(await page.locator(".ap-check").innerText()).toContain("达到 AA");
+
+    // 浓度拉到最高：纱到内置预设的下限 52%，正文对比度仍达标
+    await page.locator(".ap-range").first().fill("100");
+    await expect.poll(async () => Number(await rootVar("--hob-bg-veil"))).toBeCloseTo(0.52, 2);
+    expect(await page.locator(".ap-check").innerText()).toContain("达到 AA");
+    await page.locator(".ap-range").first().fill("65");
 
     // 模糊滑杆
     await page.locator(".ap-range").nth(1).fill("24");
@@ -125,22 +132,51 @@ describe("设置 → 外观：背景、暗化、模糊、动效", () => {
     expect(await page.evaluate(() => document.documentElement.hasAttribute("data-hob-bg"))).toBe(false);
   });
 
-  it("深色主题下纱更浓（同一暗化档位），正文对比度仍达标", async () => {
+  it("深色主题的纱按自己的上下限走，正文对比度仍达标", async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openAppearance("&dark=1");
     await page.locator(".ap-swatch", { hasText: "晨雾" }).click();
     await expect.poll(() => page.locator(".hob-bg").count()).toBe(1);
-    // 前面用例把暗化拉到过 0，这里先拉回 50%
+    // 前面用例把浓度拉到过 65%，这里先定到 50%
     await page.locator(".ap-range").first().fill("50");
     const darkVeil = Number(await rootVar("--hob-bg-veil"));
     expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
-    expect(darkVeil).toBeGreaterThan(0.75);
+    // 深色：94% → 45%，50% 时 69.5%
+    expect(darkVeil).toBeCloseTo(0.695, 2);
     expect(await page.locator(".ap-check").innerText()).toContain("达到 AA");
 
-    // 同一暗化档位，深色要更浓：切回浅色主题看纱变小
+    // 切回浅色主题：86% → 52%，同一浓度下纱略淡一点
     await page.getByRole("radio", { name: "浅色" }).click();
-    await expect.poll(async () => Number(await rootVar("--hob-bg-veil"))).toBeLessThan(darkVeil);
+    await expect.poll(async () => Number(await rootVar("--hob-bg-veil"))).toBeCloseTo(0.69, 2);
     expect(await page.locator(".ap-check").innerText()).toContain("达到 AA");
+  });
+
+  it("背景层真的露出来：html/body/首页的底色都不盖住它", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openAppearance();
+    await page.locator(".ap-swatch", { hasText: "沙丘" }).click();
+    await expect.poll(() => page.locator(".hob-bg").count()).toBe(1);
+    visit += 1;
+    await page.goto(`${base}/?mock=1&scene=home-attention&lang=zh-CN&t=${visit}#/`, { waitUntil: "load" });
+    await dismissPushPrompt();
+    // 根元素和 body 的底色让位给 .hob-bg，否则整张图被盖住（以前就是这样）
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    // 桌面首页自己也有一块底色，开背景时只留光晕
+    const home = await page.evaluate(() => {
+      const el = document.querySelector("main.home");
+      return el ? getComputedStyle(el).backgroundColor : "missing";
+    });
+    expect(home).toBe("rgba(0, 0, 0, 0)");
+    // 对话区在桌面布局里也铺了一块底色
+    visit += 1;
+    await page.goto(`${base}/?mock=1&lang=zh-CN&t=${visit}#/`, { waitUntil: "load" });
+    await dismissPushPrompt();
+    const chat = await page.evaluate(() => {
+      const el = document.querySelector(".chat");
+      return el ? getComputedStyle(el).backgroundColor : "missing";
+    });
+    expect(chat).toBe("rgba(0, 0, 0, 0)");
   });
 
   it("手机：外观设置能打开、选了背景铺满整页", { timeout: 90_000 }, async () => {
