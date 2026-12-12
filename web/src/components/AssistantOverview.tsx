@@ -75,8 +75,11 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
 
   // 技能数、知识库数量都要先读一遍；技能接口按助手取，这里一次把全部助手的都排进队列（每个只读一个目录）
   useEffect(() => {
-    for (const a of s.assistants) void loadAssistantSkills(a.id);
-  }, [s.assistants]);
+    for (const a of s.assistants) {
+      const state = s.assistantSkills[a.id];
+      if (!state?.loaded && !state?.loading) void loadAssistantSkills(a.id);
+    }
+  }, [s.assistants, s.assistantSkills]);
   useEffect(() => {
     if (!s.collectionsLoaded) void loadKnowledge();
   }, [s.collectionsLoaded]);
@@ -365,7 +368,7 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
                   <button type="button" className="ov-pick" onClick={() => void batchModel(null)}>
                     <span className="ov-pick-name">{t("跟随全局（{name}）", { name: nameOf(globalConversation) })}</span>
                   </button>
-                  {rosterOptions(s.settings.settings.models.roster, undefined, nameOf).map((option) => (
+                  {rosterOptions(s.settings.settings.models.roster.filter((entry) => !(entry as { unavailable?: boolean }).unavailable), undefined, nameOf).map((option) => (
                     <button key={option.value} type="button" className="ov-pick" onClick={() => void batchModel(option.value)}>
                       <span className="ov-pick-name">{option.label}</span>
                     </button>

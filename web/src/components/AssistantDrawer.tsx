@@ -58,6 +58,7 @@ export function AssistantDrawer({ narrow }: { narrow: boolean }) {
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarMode, setAvatarMode] = useState<"sprite" | "image">("sprite");
   const [busy, setBusy] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
 
@@ -75,6 +76,11 @@ export function AssistantDrawer({ narrow }: { narrow: boolean }) {
     setAvatarMode(a.avatarImage ? "image" : "sprite");
     setImageError(null);
   }, [a?.id, open]);
+  // 打开就把焦点放进名字框，Tab 不跑到抽屉后面去
+  useEffect(() => {
+    if (!open) return;
+    bodyRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+  }, [open, a?.id]);
   useEffect(() => {
     if (!open) return;
     void loadModels().then(setModelsView);
@@ -158,6 +164,16 @@ export function AssistantDrawer({ narrow }: { narrow: boolean }) {
         role="dialog"
         aria-modal="true"
         aria-label={t("编辑 {name}", { name: a.name })}
+        onKeyDown={(event) => {
+          if (event.key !== "Tab" || event.defaultPrevented) return;
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href], [tabindex]"))
+            .filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length);
+          const first = controls[0];
+          const last = controls.at(-1);
+          if (event.target !== (event.shiftKey ? first : last)) return;
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }}
       >
         <div className="dr-top">
           <span className="dr-avwrap">
@@ -178,7 +194,7 @@ export function AssistantDrawer({ narrow }: { narrow: boolean }) {
           </button>
         </div>
 
-        <div className="dr-body">
+        <div className="dr-body" ref={bodyRef}>
           <label className="dr-fld">
             <span className="lbl">{t("名字")}</span>
             <input value={name} maxLength={40} onChange={(event) => { setName(event.target.value); setError(null); }} />
@@ -207,7 +223,7 @@ export function AssistantDrawer({ narrow }: { narrow: boolean }) {
                 aria-label={t("模型")}
                 value={model}
                 onChange={setModel}
-                options={[{ value: "", label: t("跟随全局（{name}）", { name: nameOf(globalRef) }) }, ...rosterOptions(s.settings.settings.models.roster, model, nameOf)]}
+                options={[{ value: "", label: t("跟随全局（{name}）", { name: nameOf(globalRef) }) }, ...rosterOptions(s.settings.settings.models.roster.filter((entry) => !(entry as { unavailable?: boolean }).unavailable), model, nameOf)]}
               />
             </label>
           </div>
