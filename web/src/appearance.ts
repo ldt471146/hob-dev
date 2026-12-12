@@ -200,11 +200,18 @@ function watchVisibility() {
 }
 
 export function applyAppearance(settings: AppearanceSettings, dark = true): void {
-  const root = document.documentElement;
+  // 单测里 document 常常只是个空壳：没有 documentElement.style 就什么都不做
+  const root = typeof document === "undefined" ? undefined : document.documentElement;
+  if (!root?.style?.setProperty) return;
   const on = isBackgroundOn(settings.background);
-  root.toggleAttribute("data-hob-bg", on);
+  const attr = (name: string, value: boolean) => {
+    if (value) root.setAttribute(name, "");
+    else root.removeAttribute(name);
+  };
+  attr("data-hob-bg", on);
   if (!on) {
     root.style.removeProperty("--hob-bg-image");
+    root.style.removeProperty("--hob-bg-fill");
     root.style.removeProperty("--hob-bg-veil");
     root.style.removeProperty("--hob-bg-blur");
     root.removeAttribute("data-hob-motion");
@@ -217,7 +224,7 @@ export function applyAppearance(settings: AppearanceSettings, dark = true): void
   root.style.setProperty("--hob-bg-fill", solid ? style : "transparent");
   root.style.setProperty("--hob-bg-veil", String(veilOf(settings.dim, dark)));
   root.style.setProperty("--hob-bg-blur", `${Math.round(settings.blur)}px`);
-  root.toggleAttribute("data-hob-motion", settings.motion);
+  attr("data-hob-motion", settings.motion);
   if (settings.motion) watchVisibility();
 }
 

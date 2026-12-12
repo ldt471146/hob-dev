@@ -546,9 +546,10 @@ export const HomeSections = memo(function HomeSections({ size = 42, markSel = fa
               {showHiddenRows ? g.hidden.map((a) => <AssistantRow key={a.id} a={a} size={size} sel={markSel && a.id === s.sel} reorder={order === "custom" && editing} />) : null}
             </div>
           </div>
-          {allAssistantsEntry}
         </Section>
       ) : null}
+      {/* 「全部助手」入口不跟着这一节折叠：收起了最近，也还能进总览 */}
+      {(filter === "all" || filter === "assistants") && (g.rows.length || g.hidden.length) ? allAssistantsEntry : null}
 
       {/* 群聊单独一节：头像、成员数、最后活动时间、未读/待处理标记都和置顶那排一致，行高和助手行一样 */}
       {(filter === "all" || filter === "groups") && g.groupRows.length ? (

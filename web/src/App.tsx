@@ -43,7 +43,7 @@ const AssistantDrawer = lazy(() => import("./components/AssistantDrawer.tsx").th
 
 /** 背景层：挂在 body 下、z-index 为负，铺在所有页面外壳下面。没开背景时不渲染。 */
 function BackgroundLayer() {
-  const on = useAppSelect((s: State) => s.appearance.background.kind !== "none", (a, b) => a === b);
+  const on = useAppSelect((s: State) => s.appearance?.background?.kind !== "none" && Boolean(s.appearance), (a, b) => a === b);
   return on ? createPortal(<div className="hob-bg" aria-hidden="true" />, document.body) : null;
 }
 
