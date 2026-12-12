@@ -44,6 +44,42 @@ describe("右栏状态切换", () => {
     expect(store.getState()).toMatchObject({ page: "main", sel: "hob", tsel: null, panelStack: [] });
   });
 
+  it("总览进入已有话题、新话题或单聊会话时切回主界面", async () => {
+    const store = await import("../src/store.ts");
+    const empty = { items: [], approvals: [], jobs: [], drafts: [], hasMore: false };
+    vi.spyOn(realApi, "assistantTopicItems").mockResolvedValue(empty);
+    vi.spyOn(realApi, "assistantSessionItems").mockResolvedValue({ ...empty, sessionId: "s-a" });
+    store.openAssistants();
+    await store.openAssistantTopic("hob", "tp-a");
+    expect.soft(store.getState()).toMatchObject({ page: "main", sel: "hob", tsel: "tp-a" });
+    store.openAssistants();
+    store.openNewAssistantTopic("hob");
+    expect.soft(store.getState()).toMatchObject({ page: "main", sel: "hob", newTopic: { title: "" } });
+    store.openAssistants();
+    await store.switchAssistantSession("hob", "s-a");
+    expect(store.getState()).toMatchObject({ page: "main", sel: "hob", ssel: "s-a" });
+  });
+
+  it("总览直接打开任务记录或独立任务时离开总览，设置内打开任务仍留在设置", async () => {
+    const store = await import("../src/store.ts");
+    vi.spyOn(realApi, "jobs").mockResolvedValue({ jobs: [], hasMore: false });
+    vi.spyOn(realApi, "transcript").mockResolvedValueOnce({
+      job: { id: "t-1", assistantId: "hob", title: "测试", instruction: "", status: "done",
+        createdAt: "2026-01-01", stats: { reads: 0, commands: 0, edits: 0 }, activity: [] },
+      steps: [],
+    });
+    store.openAssistants();
+    store.openJobs();
+    expect.soft(store.getState()).toMatchObject({ page: "main", panelStack: [{ kind: "jobs" }] });
+    store.openAssistants();
+    store.openJob("t-1");
+    expect.soft(store.getState()).toMatchObject({ page: "main", panelStack: [{ kind: "job", id: "t-1" }] });
+    store.openSettings();
+    store.openJobs();
+    expect(store.getState()).toMatchObject({ page: "settings", panelStack: [{ kind: "jobs" }] });
+    store.goHome();
+  });
+
   it("切换助手清空，任务记录跨助手跳转可保留栈", async () => {
     const store = await import("../src/store.ts");
     store.openRoutine("r");

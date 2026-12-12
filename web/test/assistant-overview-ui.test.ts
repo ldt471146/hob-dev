@@ -22,6 +22,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${address.port}`;
   browser = await launchTestBrowser();
   page = await browser.newPage({ locale: "zh-CN" });
+  // 侧栏用量查询独立于 mock API，不让浏览器用例访问本机的真实服务。
+  await page.route("**/api/**/context*", (route) => route.fulfill({ status: 404 }));
   page.setDefaultTimeout(60_000);
 });
 
@@ -48,7 +50,66 @@ async function openOverview() {
   await expect.poll(() => page.locator(".ov-row").count()).toBeGreaterThan(0);
 }
 
+async function searchAndSelectTwo() {
+  // 两位助手的职责都含「和」，筛选后勾选仍有效。
+  const search = page.getByRole("searchbox", { name: "搜名字、职责、技能" });
+  await search.fill("和");
+  for (const name of ["写作", "记账"]) {
+    await page.getByRole("checkbox", { name: `选择 ${name}` }).click();
+  }
+  expect(await search.inputValue()).toBe("和");
+  expect(await page.locator(".ov-row [aria-checked=true]").count()).toBe(2);
+}
+
+async function reopenEmptyOverview() {
+  await page.locator(".side-all").click();
+  await expect.poll(() => page.locator(".ov-row").count()).toBe(6);
+  expect(await page.getByRole("searchbox", { name: "搜名字、职责、技能" }).inputValue()).toBe("");
+  expect(await page.locator(".ov-row [aria-checked=true], .ov-batch").count()).toBe(0);
+}
+
 describe("助手总览", () => {
+  it("桌面从总览点左栏群聊进入综合，再进全部助手时搜索和勾选都已清空", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openOverview();
+    await searchAndSelectTwo();
+    await page.locator(".side .gline", { hasText: "家里机器" }).click();
+    await expect.poll(() => page.locator(".ov").count()).toBe(0);
+    expect(await page.locator("main.chat .chead").isVisible()).toBe(true);
+    expect(await page.locator("main.chat .chead").innerText()).toMatch(/家里机器[\s\S]*综合/);
+    expect(await page.evaluate(() => location.hash)).toBe("#/group/g-home");
+    await page.locator(".gside-head").getByTitle("返回首页").click();
+    await reopenEmptyOverview();
+  });
+
+  it("桌面从总览点最近助手进入对应单聊", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openOverview();
+    await page.locator('.side [data-row="coin"]').click();
+    await expect.poll(() => page.locator(".ov").count()).toBe(0);
+    expect(await page.locator("main.chat .chead").innerText()).toContain("记账");
+    expect(await page.evaluate(() => location.hash)).toBe("#/chat/coin");
+  });
+
+  it("手机从全部助手按系统返回可选群聊，进综合再回总览时清空搜索和勾选", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const list = `${base}/?mock=1&lang=zh-CN&scene=mlist`;
+    await page.goto(list);
+    await dismissPushPrompt();
+    await page.locator(".side-all").click();
+    await searchAndSelectTwo();
+    await page.goBack();
+    await expect.poll(() => page.url()).toBe(list);
+    await expect.poll(() => page.locator(".ov").count()).toBe(0);
+    await page.locator(".mlist .gline", { hasText: "家里机器" }).click();
+    await page.locator(".gtopics-list .general-row").click();
+    expect(await page.locator(".chead.mobile").innerText()).toMatch(/家里机器[\s\S]*综合/);
+    expect(await page.evaluate(() => location.hash)).toBe("#/group/g-home");
+    await page.locator(".chead.mobile").getByTitle("返回").click();
+    await page.locator(".gtopics-head").getByTitle("返回").click();
+    await reopenEmptyOverview();
+  });
+
   it("桌面：一屏列出所有助手，行内改名、搜索、勾选后批量改模型", async () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openOverview();

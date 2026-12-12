@@ -267,6 +267,17 @@ describe("助手多话题 store 状态机", () => {
     expect(store.getState().panelStack).toEqual([]);
   });
 
+  it("从总览启用多话题后进入该助手的主对话", async () => {
+    const { realApi } = await import("../src/api.ts");
+    const store = await import("../src/store.ts");
+    const { single } = setupAssistants();
+    vi.spyOn(realApi, "enableAssistantTopics").mockResolvedValue({ ...single, topics: { enabledAt: "2026-11-26T04:00:00Z" } });
+    vi.spyOn(realApi, "items").mockResolvedValue({ items: [], approvals: [], jobs: [], drafts: [], hasMore: false });
+    store.openAssistants();
+    await store.enableAssistantTopics(single.id);
+    expect(store.getState()).toMatchObject({ page: "main", sel: single.id, sideHome: false });
+  });
+
   it("createDraft 把 topics 开关一并提交给服务端", async () => {
     const { realApi } = await import("../src/api.ts");
     const store = await import("../src/store.ts");

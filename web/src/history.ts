@@ -24,7 +24,7 @@ import {
 import { routeHash } from "./route.ts";
 import { isNarrow } from "./theme.ts";
 
-type Layer = "plugins" | "pluginDetail" | "stars" | "chat" | "topics" | "sheet" | "knowledge" | "settings" | "section" | "sub" | "panelPage" | "viewer";
+type Layer = "plugins" | "pluginDetail" | "stars" | "assistants" | "chat" | "topics" | "sheet" | "knowledge" | "settings" | "section" | "sub" | "panelPage" | "viewer";
 
 /** 当前从底到顶叠着哪几层。 */
 export function layers(s: State, narrow: boolean): Layer[] {
@@ -37,6 +37,8 @@ export function layers(s: State, narrow: boolean): Layer[] {
     out.push("knowledge");
   } else if (s.page === "stars") {
     out.push("stars");
+  } else if (s.page === "assistants") {
+    out.push("assistants");
   } else if (s.page === "settings") {
     out.push("settings");
     if (s.section) out.push("section");
@@ -55,6 +57,7 @@ const CLOSE: Record<Layer, () => void> = {
   plugins: closePlugins,
   pluginDetail: () => openPlugins(),
   stars: goHome,
+  assistants: goHome,
   panelPage: backPanel,
   viewer: closeImageViewer,
   sheet: closeSheet,

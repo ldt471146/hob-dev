@@ -2190,7 +2190,7 @@ export async function createAssistantSession(assistantId: string): Promise<strin
 /** 切到某一段会话：null / default 是默认会话。只换上下文，助手记忆和技能不变。 */
 export async function switchAssistantSession(assistantId: string, sessionId: string | null): Promise<void> {
   const sid = sessionId === DEFAULT_SESSION_ID ? null : sessionId;
-  set({ ssel: sid, sel: assistantId, gsel: null, tsel: null, newTopic: null, newTopicBusy: false, newTopicError: null, ...(isNarrow() ? { mobile: "chat" as MobilePage } : {}) });
+  set({ page: "main", ssel: sid, sel: assistantId, gsel: null, tsel: null, newTopic: null, newTopicBusy: false, newTopicError: null, ...(isNarrow() ? { mobile: "chat" as MobilePage } : {}) });
   const key = assistantSessionKey(assistantId, null, sid);
   if (state.items[key] === undefined) await loadItems(assistantId, null, sid);
 }
@@ -2569,6 +2569,7 @@ export async function selectGroup(id: string, nav = true, keepStack = false, for
   const narrow = isNarrow();
   const opensTopics = !forceChat && narrow && Boolean(group && !group.parentId);
   set((s) => ({
+    page: "main",
     gsel: id,
     sel: null,
     tsel: null,
@@ -2728,6 +2729,7 @@ export async function select(id: string, nav = true, keepStack = false, forceCha
   const opensTopics = !forceChat && narrow && hasTopics;
   const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   set((s) => ({
+    page: "main",
     sel: id,
     gsel: null,
     tsel: null,
@@ -2758,6 +2760,7 @@ export async function openAssistantTopic(aid: string, tid: string, nav = true, k
   const nextKey = assistantSessionKey(aid, tid);
   const topic = state.assistantTopics.find((t) => t.id === tid && t.assistantId === aid);
   set((s) => ({
+    page: "main",
     sel: aid,
     gsel: null,
     tsel: tid,
@@ -2785,6 +2788,7 @@ export function openNewAssistantTopic(aid: string) {
   const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   const nextKey = `${aid}@new`;
   set((s) => ({
+    page: "main",
     sel: aid,
     gsel: null,
     tsel: null,
@@ -4092,6 +4096,7 @@ export async function enableAssistantTopics(id: string): Promise<string | null> 
   try {
     const assistant = await api.enableAssistantTopics(id);
     set((s) => ({
+      page: "main",
       assistants: upsert(s.assistants, assistant),
       profiles: s.profiles[id] ? { ...s.profiles, [id]: { ...s.profiles[id], assistant: { ...s.profiles[id].assistant, ...assistant } } } : s.profiles,
       sel: id,
@@ -4346,15 +4351,20 @@ export async function loadTranscript(jobId: string) {
   }
 }
 
+// 左栏的「全部任务」和找不到所属对话的任务不会先选中对话。离开总览，但保留设置内的任务浮层。
+function pushJobPage(page: Extract<PanelPage, { kind: "job" | "jobs" }>) {
+  set((s) => ({ page: s.page === "assistants" ? "main" : s.page, panelStack: pushPage(s.panelStack, page) }));
+}
+
 /** instant：和换对话一起打开，跟着对话直接出现，不再滑入 */
 export function openJob(id: string, round?: number, instant = false, jumpApprovalId?: string) {
-  set((s) => ({ panelStack: pushPage(s.panelStack, { kind: "job", id, round, ...(instant ? { instant } : {}), ...(jumpApprovalId ? { jumpApprovalId } : {}) }) }));
+  pushJobPage({ kind: "job", id, round, ...(instant ? { instant } : {}), ...(jumpApprovalId ? { jumpApprovalId } : {}) });
   void loadTranscript(id);
 }
 
 /** 任务记录：从右栏进来时只看这个助手的，从首页「全部」进来看所有助手的。 */
 export function openJobs(assistantId: string | null = null) {
-  set((s) => ({ panelStack: pushPage(s.panelStack, { kind: "jobs" }) }));
+  pushJobPage({ kind: "jobs" });
   void loadWorklog({ assistantId, status: null });
 }
 
