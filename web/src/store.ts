@@ -2685,9 +2685,12 @@ export function applyRoute(hash: string) {
 
 export async function select(id: string, nav = true, keepStack = false, forceChat = false, sessionId?: string | null) {
   const a = state.assistants.find((x) => x.id === id);
+  // 「多话题」开关：开了侧栏就出二级页、标题下就标「主对话」，哪怕现在一个话题都没有
   const multiTopic = Boolean(a?.topics);
+  // 手机上先落在话题列表页的只有真有话题的助手：空列表页只有「主对话」一行，却把单聊和会话胶囊一起挡在后面
+  const hasTopics = multiTopic && state.assistantTopics.some((topic) => topic.assistantId === id);
   const narrow = isNarrow();
-  const opensTopics = !forceChat && narrow && multiTopic;
+  const opensTopics = !forceChat && narrow && hasTopics;
   const previous = state.gsel ?? (state.sel ? assistantSessionKey(state.sel, state.tsel, state.ssel) : null);
   set((s) => ({
     sel: id,

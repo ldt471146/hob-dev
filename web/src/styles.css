@@ -9913,6 +9913,16 @@ button.screen,
 .gtopics-list .gt {
   padding: 16px 10px 4px;
 }
+/* 话题列表页头部下面那行会话胶囊：跟单聊页那颗一样，但不浮在内容上，自己占一行、居中 */
+.gtopics-sess {
+  display: flex;
+  justify-content: center;
+  padding: 8px calc(18px + env(safe-area-inset-right, 0px)) 6px calc(18px + env(safe-area-inset-left, 0px));
+}
+.gtopics-sess .sess-chip {
+  position: static;
+  margin-inline: 0;
+}
 /* 桌面左栏：点进群，群的二级页从右边推进来、首页往左退；返回时二级页滑出；右缘可拖拽调宽 */
 .sidestack {
   position: relative;

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SESSION_ID } from "../../shared/sessions.ts";
 import type { Approval, AssistantSummary, AssistantTopicSummary, Item, Job, Routine } from "../../shared/types.ts";
 
 const state = vi.hoisted(() => ({
@@ -25,6 +26,8 @@ const state = vi.hoisted(() => ({
   sel: null as string | null,
   gsel: null as string | null,
   tsel: null as string | null,
+  ssel: null as string | null,
+  sessions: {} as Record<string, any>,
   newTopic: null as { title: string; cwd: string } | null,
   newTopicBusy: false,
   newTopicError: null as string | null,
@@ -53,6 +56,11 @@ const spies = vi.hoisted(() => ({
   closeAssistantTopic: vi.fn(async () => null),
   reopenAssistantTopic: vi.fn(async () => null),
   renameAssistantTopic: vi.fn(async () => null),
+  loadAssistantSessions: vi.fn(async () => undefined),
+  createAssistantSession: vi.fn(async () => null),
+  switchAssistantSession: vi.fn(async () => undefined),
+  renameAssistantSession: vi.fn(async () => null),
+  archiveAssistantSession: vi.fn(async () => null),
 }));
 
 vi.mock("./store.ts", () => ({
@@ -222,6 +230,8 @@ function resetState() {
   state.sel = "planner";
   state.gsel = null;
   state.tsel = null;
+  state.ssel = null;
+  state.sessions = {};
   state.newTopic = null;
   state.newTopicError = null;
 }
@@ -371,5 +381,38 @@ describe("助手话题对话页、主对话话题卡与新话题空白页", () =
     const boundHtml = renderToStaticMarkup(<Chat />);
     expect(boundHtml).toContain('placeholder="话题名（选填，不填按第一句话生成）"');
     expect(boundHtml).not.toContain("工作目录（选填，创建后不可修改）");
+  });
+
+  it("手机话题列表页也有会话胶囊，和单聊页显示的是同一个当前会话", () => {
+    state.sessions = {
+      planner: {
+        sessions: [
+          { id: DEFAULT_SESSION_ID, title: "默认会话", createdAt: at(8), updatedAt: at(9, 10), messageCount: 12, isDefault: true },
+          { id: "s-2", title: "搬家那一段", createdAt: at(9), updatedAt: at(9, 20), messageCount: 3, isDefault: false },
+        ],
+        defaultSessionId: DEFAULT_SESSION_ID,
+        loading: false,
+        error: null,
+      },
+    };
+    state.ssel = "s-2";
+
+    // 话题列表页（窄屏从侧栏点进来先落在这里）也要能切会话
+    const topics = renderToStaticMarkup(<MobileAssistantTopics />);
+    expect(topics).toContain("sess-chip");
+    expect(topics).toContain("搬家那一段");
+    expect(topics).toContain('title="切换会话"');
+    // 头部那行和话题列表还在，没被胶囊挤掉
+    expect(topics).toContain("主对话");
+    expect(topics).toContain('title="创建新话题"');
+
+    // 点「主对话」进单聊后，胶囊还在、写的还是同一段会话
+    const chat = renderToStaticMarkup(<Chat />);
+    expect(chat).toContain("sess-chip");
+    expect(chat).toContain("搬家那一段");
+
+    // 没选会话（默认会话）时两处都写默认会话的名字
+    state.ssel = null;
+    expect(renderToStaticMarkup(<MobileAssistantTopics />)).toContain("默认会话");
   });
 });

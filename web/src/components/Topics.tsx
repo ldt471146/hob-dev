@@ -32,6 +32,7 @@ import { assistantTopicGroups, ownerGroup, topicFace, topicGroups, topicPreview 
 import { GroupCluster, groupPreview } from "./Groups.tsx";
 import { todoStamp } from "./status-meta.tsx";
 import { SidebarFooter } from "./Sidebar.tsx";
+import { SessionMenu } from "./SessionMenu.tsx";
 import { useContextBox, useHoldMenu } from "./hold-menu.ts";
 
 /** 群头部第二行：几个成员。 */
@@ -407,7 +408,7 @@ export function AssistantSidebar({ assistantId }: { assistantId?: string }) {
   );
 }
 
-/** 手机上的多话题助手列表页：头部是助手，第一行主对话，然后进行中与已关闭话题。 */
+/** 手机上的多话题助手列表页：头部是助手，下面一行会话胶囊，第一行主对话，然后进行中与已关闭话题。 */
 export function MobileAssistantTopics({ assistantId }: { assistantId?: string }) {
   const s = useApp();
   const a = s.assistants.find((x) => x.id === (assistantId ?? s.sel));
@@ -427,6 +428,10 @@ export function MobileAssistantTopics({ assistantId }: { assistantId?: string })
         <button className="hob-icon-btn" title={t("创建新话题")} onClick={() => openNewAssistantTopic(a.id)}>
           <Icon name="plus" size={20} />
         </button>
+      </div>
+      {/* 这一页也能切会话：和单聊页标题下那颗是同一个当前会话，进去点「主对话」后不会变 */}
+      <div className="gtopics-sess">
+        <SessionMenu assistantId={a.id} mobile />
       </div>
       <div className="mlist gtopics-list">
         <AssistantTopicRows a={a} mobile />
