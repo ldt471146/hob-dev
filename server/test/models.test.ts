@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import type { Assistant, ModelsView } from "../../shared/types.ts";
+import { describe, expect, it, vi } from "vitest";
+import type { Assistant, ModelsView, ProvidersView } from "../../shared/types.ts";
 import { createApp } from "../src/http.ts";
 import { workerTools } from "../src/jobs.ts";
 import { buildSystemPrompt, buildWorkerPrompt } from "../src/prompt.ts";
@@ -95,6 +95,67 @@ describe("模型名单（设置）", () => {
       expect(smart.thinkingLevels).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
       expect(view.models.find((model) => model.ref === "hob-faux/fast")?.thinkingLevels).toEqual(["off"]);
       expect(view.roster.map((entry) => entry.ref)).toEqual(["hob-faux/fast"]);
+    } finally {
+      hob.close();
+    }
+  });
+
+  it("目录读失败时 /api/models 仍是 200：带上原因和上次成功读到的名单", async () => {
+    const hob = makeHob({}, { models: MODELS });
+    try {
+      const app = createApp(hob.runtime, { home: hob.home });
+      const cookie = await signIn(app);
+      const first = (await (await app.request("/api/models", { headers: { cookie } })).json()) as ModelsView;
+      expect(first.error).toBeUndefined();
+      const refs = first.models.map((model) => model.ref).sort();
+
+      // 引擎这一步失败：目录保留上一次的列表，错误记在 lastError
+      vi.spyOn(hob.runtime.pi, "runtime").mockRejectedValue(new Error("API key auth failed for provider hob-faux"));
+      expect((await hob.runtime.models.get(0)).map((model) => model.ref).sort()).toEqual(refs);
+      expect(hob.runtime.models.lastError).toContain("hob-faux");
+
+      const response = await app.request("/api/models", { headers: { cookie } });
+      expect(response.status).toBe(200);
+      const view = (await response.json()) as ModelsView;
+      expect(view.models.map((model) => model.ref).sort()).toEqual(refs);
+      expect(view.error).toContain("API key auth failed for provider hob-faux");
+    } finally {
+      hob.close();
+    }
+  });
+
+  it("目录意外抛错时 /api/models 也不 500", async () => {
+    const hob = makeHob({}, { models: MODELS });
+    try {
+      const app = createApp(hob.runtime, { home: hob.home });
+      const cookie = await signIn(app);
+      vi.spyOn(hob.runtime.models, "get").mockRejectedValue(new Error("目录炸了"));
+      const response = await app.request("/api/models", { headers: { cookie } });
+      expect(response.status).toBe(200);
+      const view = (await response.json()) as ModelsView;
+      expect(view.models).toEqual([]);
+      expect(view.error).toContain("目录炸了");
+    } finally {
+      hob.close();
+    }
+  });
+
+  it("引擎起不来时 /api/providers 也返回 200：服务商来自设置，原因在 error 里", async () => {
+    const hob = makeHob({}, {
+      models: MODELS,
+      providers: [{ kind: "custom", id: "ds", name: "DeepSeek", api: "openai-completions", baseUrl: "https://example/v1", models: [{ id: "chat" }] }],
+    });
+    try {
+      const app = createApp(hob.runtime, { home: hob.home });
+      const cookie = await signIn(app);
+      vi.spyOn(hob.runtime.pi, "runtime").mockRejectedValue(new Error("EACCES: permission denied, open models.json"));
+      const response = await app.request("/api/providers", { headers: { cookie } });
+      expect(response.status).toBe(200);
+      const view = (await response.json()) as ProvidersView;
+      expect(view.providers.map((provider) => provider.id)).toEqual(["ds"]);
+      expect(view.builtin).toEqual([]);
+      expect(view.models.ds?.map((model) => model.id)).toEqual(["chat"]);
+      expect(view.error).toContain("EACCES");
     } finally {
       hob.close();
     }

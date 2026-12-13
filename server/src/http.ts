@@ -46,7 +46,7 @@ import { completePluginOAuth, disconnectPluginOAuth, pendingPluginOAuthId, start
 import type { PluginPatch } from "../../shared/types.ts";
 import { checkImageSettings, generateImage, imageConfigured, imageKey, IMAGE_KEY_SECRET } from "./image.ts";
 import { checkEmbeddingSettings, embed, embeddingKey, embeddingModel, EMBEDDING_KEY_SECRET } from "./embedding.ts";
-import { groupDefaultModelPick, groupModelPick, checkModelsPatch } from "./models.ts";
+import { checkModelsPatch, describeModelFailure, groupDefaultModelPick, groupModelPick, withModelTimeout } from "./models.ts";
 import { deleteTopicRule, hiddenRules as topicHiddenRules, resetTopicRule, setTopicRule } from "./topic-config.ts";
 import { saveLoreConnection, testLoreConnection } from "./memory.ts";
 import { verifyPassword } from "./password.ts";
@@ -858,11 +858,21 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 设置 → 模型：引擎注册表里现在能用的聊天模型 + 名单里哪些已经不可用
   app.get("/api/models", async (c) => {
-    const models = await runtime.models.get();
+    // 读不出来不能把整页变成 500：目录保留上次成功的列表，原因放进 error 给界面显示
+    let models = runtime.models.cached;
+    let error = runtime.models.lastError;
+    try {
+      models = await runtime.models.get();
+      error = runtime.models.lastError;
+    } catch (cause) {
+      models = runtime.models.cached;
+      error = describeModelFailure(cause, runtime.settings.settings);
+    }
     const roster = runtime.settings.settings.models.roster;
     const view: ModelsView = {
-      models,
+      models: [...models],
       roster: roster.map((entry) => ({ ...entry, ...(runtime.models.find(entry.ref) ? {} : { unavailable: true }) })),
+      ...(error ? { error } : {}),
     };
     return c.json(view);
   });
@@ -908,7 +918,14 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   });
 
   // 设置 → 服务商：列表（Key 只报配没配）、引擎自带的服务商目录、整份设置
-  app.get("/api/providers", async (c) => c.json(await runtime.providers.view()));
+  app.get("/api/providers", async (c) => {
+    try {
+      return c.json(await withModelTimeout(t("读取服务商列表"), () => runtime.providers.view()));
+    } catch (error) {
+      // 引擎起不来时「模型服务」页也要能打开：设置里的服务商照常返回，原因放 error
+      return c.json(runtime.providers.fallbackView(describeModelFailure(error, runtime.settings.settings)));
+    }
+  });
 
   // 新建或改一个服务商；Key 可选，留空就沿用已存的
   app.put("/api/providers/:id", async (c) => {

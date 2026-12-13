@@ -424,8 +424,10 @@ export type ImageTestResult = { ok: true; path: string } | { ok: false; error: s
 
 /** GET /api/models：可用模型 + 名单里的模型当前是否还可用。 */
 export interface ModelsView {
-  models: ModelInfo[]; // 现在有凭据可用的聊天模型
+  models: ModelInfo[]; // 现在有凭据可用的聊天模型（读失败时是上次成功的列表）
   roster: (RosterEntry & { unavailable?: boolean })[]; // 名单（unavailable 表示服务商删了或者没有 Key）
+  /** 这次没读到模型时的原因（含服务商名）；有值时 models 是上次成功的缓存，接口仍是 200 */
+  error?: string;
 }
 
 /** 兼容接口的协议。 */
@@ -506,6 +508,8 @@ export interface ProvidersView {
   settings: SettingsFile;
   /** 每个已配置服务商的模型和思考档，键是服务商 id；服务商详情里列模型、编辑思考档 */
   models: Record<string, ModelThinkingView[]>;
+  /** 引擎起不来时的原因（含服务商名）；有值时 builtin 为空，其余按设置照常返回 */
+  error?: string;
 }
 
 /** PUT /api/models/thinking：存一个模型的自定义思考档。 */

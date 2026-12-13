@@ -366,6 +366,44 @@ export class ProviderService {
     };
   }
 
+  /**
+   * 引擎起不来时的兜底视图：只用设置和 secrets.json，内置服务商目录留空。
+   * 「模型服务」页因此还能打开、看到自己的服务商和原因，而不是整页 500。
+   */
+  fallbackView(error: string): ProvidersView {
+    const settings = this.settings.settings;
+    const models: Record<string, ModelThinkingView[]> = {};
+    for (const provider of settings.providers) {
+      if (provider.kind !== "custom") continue;
+      models[provider.id] = this.thinkingViews(
+        provider.id,
+        provider.models.map((model) => ({
+          id: model.id,
+          name: model.name?.trim() || model.id,
+          reasoning: Boolean(model.reasoning),
+          api: model.api,
+          input: model.input,
+          contextWindow: model.contextWindow,
+        })),
+        settings.models.thinking,
+      );
+    }
+    let providers: ProviderView[];
+    try {
+      providers = this.views();
+    } catch {
+      // secrets.json 本身坏了也要能打开页面：Key 一律按「没配」显示
+      providers = settings.providers.map((provider) => ({ ...provider, keyConfigured: false }));
+    }
+    return {
+      providers,
+      builtin: [],
+      settings: this.settings.get(),
+      models,
+      error,
+    };
+  }
+
   /** 把设置里的服务商套进引擎：内置的设/清 Key，兼容接口注册/注销。 */
   async applyTo(runtime: ModelRuntime): Promise<void> {
     const providers = this.settings.settings.providers;

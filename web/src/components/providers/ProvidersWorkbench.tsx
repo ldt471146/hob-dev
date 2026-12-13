@@ -29,6 +29,7 @@ import { Group, PageHead, Seg } from "../SettingsParts.tsx";
 import { AddProviderDialog } from "./AddProviderDialog.tsx";
 import { ImportProvidersDialog } from "./ImportProvidersDialog.tsx";
 import { ProviderEditor, type ProviderConn } from "./ProviderEditor.tsx";
+import { ModelsErrorNotice } from "./ModelsErrorNotice.tsx";
 import { ModelsOverview } from "./ModelsOverview.tsx";
 import { ProviderModelsPanel } from "./ProviderModelsPanel.tsx";
 import { providerApiShortLabel } from "./protocol-presets.ts";
@@ -247,8 +248,19 @@ export function ModelServicesWorkbench({
     [app.settings.settings.models.roster],
   );
 
-  if (loadError) return <div className="note">{loadError}</div>;
-  if (!view) return <Empty>{t("正在读取模型服务…")}</Empty>;
+  if (!view) {
+    return (
+      <div className="ms-workbench-wrap">
+        <PageHead
+          title={t("模型服务")}
+          desc={t("一站式管理 API 服务商、多协议中转、模型启用及默认分派策略。API Key 仅保存于本机。")}
+        />
+        {loadError
+          ? <div className="badline" role="alert">{t("读取模型服务失败：{error}", { error: loadError })}</div>
+          : <Empty>{t("正在读取模型服务…")}</Empty>}
+      </div>
+    );
+  }
 
   const builtinName = (id: string) => view.builtin.find((b) => b.id === id)?.name ?? id;
   const providerLabel = (p: ProviderView) => (p.kind === "builtin" ? builtinName(p.id) : p.name);
@@ -297,6 +309,10 @@ export function ModelServicesWorkbench({
       </div>
 
       {notice ? <div className="okline ms-top-notice" role="status">{notice}</div> : null}
+
+      {[...new Set([view.error, modelsView?.error].filter((item): item is string => Boolean(item)))].map((error) => (
+        <ModelsErrorNotice key={error} error={error} />
+      ))}
 
       {tab === "overview" ? (
         <div className="ms-defaults-wrap">
