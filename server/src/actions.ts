@@ -1,4 +1,4 @@
-import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, manualAssistantSprite } from "../../shared/assistant-create.ts";
+import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, assistantTopicsEnabled, manualAssistantSprite } from "../../shared/assistant-create.ts";
 import { t } from "../../shared/i18n.ts";
 import { distinctPetSprite, parsePetDirect } from "../../shared/pet.ts";
 import { allowAlwaysRuleText, askFirstRuleText, matchesRememberRule } from "../../shared/rules.ts";
@@ -867,7 +867,8 @@ export async function createAssistant(runtime: HobRuntime, body: CreateAssistant
       sprite: manualAssistantSprite(body.sprite, existing.map(({ sprite }) => sprite)),
       ...(cwd ? { cwd: validateWorkspaceCwd(cwd, runtime.home) } : {}),
       ...(category ? { category } : {}),
-      ...(body.topics ? { topics: { enabledAt: now } } : {}),
+      // 新建助手默认多话题：只有调用方显式传 topics: false 才是单会话
+      ...(assistantTopicsEnabled(body.topics) ? { topics: { enabledAt: now } } : {}),
       primary: false,
       pinned: false,
       hidden: false,
@@ -921,7 +922,8 @@ export async function createFromDraft(runtime: HobRuntime, draftId: string, opti
   }
 
   const now = new Date().toISOString();
-  const topicsEnabled = options?.topics ?? draft.topics === true;
+  // 草稿没写对话方式时也按默认多话题建；只有显式 false（创建时选了单会话）才是单会话
+  const topicsEnabled = assistantTopicsEnabled(options?.topics ?? draft.topics);
   const assistant: Assistant = {
     id,
     name: draft.name,

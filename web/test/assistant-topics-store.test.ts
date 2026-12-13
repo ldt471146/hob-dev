@@ -287,3 +287,88 @@ describe("助手多话题 store 状态机", () => {
     expect(createDraftSpy).toHaveBeenCalledWith("d-1", { topics: true });
   });
 });
+
+describe("新建助手默认多话题后的侧栏和手机端", () => {
+  let innerWidth = 1440;
+
+  beforeEach(() => {
+    vi.resetModules();
+    innerWidth = 390;
+    vi.stubGlobal("location", { search: "", hash: "" });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined });
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      get innerWidth() {
+        return innerWidth;
+      },
+    });
+    vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("新助手服务端默认带 topics：桌面直接是二级页；手机在第一个话题建出来之前进对话页，有了话题才进列表页", async () => {
+    const { realApi } = await import("../src/api.ts");
+    const store = await import("../src/store.ts");
+    const primary: AssistantSummary = {
+      id: "hob",
+      name: "Hob",
+      duty: "主助手",
+      sprite: "hob",
+      primary: true,
+      pinned: true,
+      hidden: false,
+      notify: true,
+      createdAt: "2026-11-26T00:00:00Z",
+      unread: 0,
+      busy: false,
+    };
+    const created: AssistantSummary = {
+      id: "newbie",
+      name: "新助手",
+      duty: "测试",
+      sprite: "page",
+      primary: false,
+      pinned: false,
+      hidden: false,
+      notify: true,
+      topics: { enabledAt: "2026-11-26T05:00:00Z" },
+      createdAt: "2026-11-26T05:00:00Z",
+      unread: 0,
+      busy: false,
+    };
+
+    vi.spyOn(realApi, "createAssistant").mockResolvedValue({ assistant: created });
+    vi.spyOn(realApi, "items").mockResolvedValue({ items: [], approvals: [], jobs: [], drafts: [], hasMore: false });
+    vi.spyOn(realApi, "profile").mockResolvedValue({ assistant: created, rules: [], routines: [], worklog: [] });
+    vi.spyOn(realApi, "assistantSessions").mockResolvedValue({ sessions: [], defaultSessionId: "main" });
+    Object.assign(store.getState(), { assistants: [primary], assistantTopics: [] });
+
+    const error = await store.createAssistant({ name: "新助手" });
+    expect(error).toBeNull();
+    expect(store.getState().sel).toBe("newbie");
+    // 桌面上多话题助手是二级页（主对话 + 话题列表），哪怕还没有话题
+    expect(store.getState().sideHome).toBe(false);
+    // 手机上第一个话题还没建出来：不跳到空的列表页，直接进对话
+    expect(store.getState().mobile).toBe("chat");
+
+    // 建出第一个话题后，手机上再进这个助手就落在话题列表页
+    store.applyEvent({
+      type: "assistant_topic",
+      topic: {
+        id: "tp-first",
+        assistantId: "newbie",
+        name: "第一个话题",
+        createdAt: "2026-11-26T05:10:00Z",
+        createdBy: "user",
+        unread: 0,
+        busy: false,
+      },
+    });
+    await store.select("newbie");
+    expect(store.getState().mobile).toBe("topics");
+  });
+});

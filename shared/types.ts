@@ -608,7 +608,11 @@ export interface Assistant {
   knowledge?: string[];
   /** 可选工作目录（主助手不支持；普通助手仅创建时可绑定，创建后不可修改） */
   cwd?: string;
-  /** 多话题模式：有它就是多话题，enabledAt 是打开的时间；没有就是单会话。只能打开、不能关；主助手不支持。 */
+  /**
+   * 多话题模式：有它就是多话题，enabledAt 是打开的时间；没有就是单会话。
+   * 新建助手默认就有（见 createAssistant / createFromDraft）；只有创建时显式选单会话才没有。
+   * 只能打开、不能关；主助手不支持（主助手的话题由群承担）。
+   */
   topics?: { enabledAt: Iso };
   createdAt: Iso;
   splitFrom?: { from: string; at: Iso; readonly conversations?: number }; // conversations 仅供读取旧数据
@@ -624,6 +628,7 @@ export interface CreateAssistantBody {
   instructions?: string;
   sprite?: string;
   cwd?: string;
+  /** 多话题；不填默认开启，只有显式 false 才是单会话 */
   topics?: boolean;
   abilities?: Partial<NonNullable<Assistant["abilities"]>>;
   /** 建好就放进这个分类（分类 id）；不填或 null = 未分类 */
@@ -1183,7 +1188,7 @@ export interface Draft {
   instructions?: string; // 用户写的说明
   /** 可选工作目录（创建后不可修改） */
   cwd?: string;
-  /** 草稿要建成多话题助手 */
+  /** 草稿要建成多话题助手；不填默认多话题，false 才是单会话 */
   topics?: boolean;
   routines: { name: string; instruction: string; schedule: string }[]; // 草稿卡 "定时任务" 行
   routinesText: string; // 草稿卡 "定时任务" 行的展示文字

@@ -16,6 +16,7 @@ import { generalSkillsDir, syncGeneralIndex } from "./skills.ts";
 import { ensurePlaywrightCli } from "./playwright-cli.ts";
 import { readLegacyModels } from "./settings.ts";
 import { releaseIdleTodosAtStartup } from "./todos.ts";
+import { migrateAssistantTopics } from "./topics-migration.ts";
 import { seedBuiltinVault, seedDefaultPlugins } from "./dev-team.ts";
 import { retirePluginCards } from "./actions.ts";
 import { t } from "../../shared/i18n.ts";
@@ -88,6 +89,13 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   for (const plugin of runtime.plugins.store.list()) retirePluginCards(runtime, plugin.id, restarted);
   runtime.groups.recoverHandovers();
   await runtime.router.recover();
+  // 一次性给现有非主助手补上多话题（幂等；HOB_TOPICS_MIGRATION=0 可关，做完写 system/topics-migration.json）。
+  // 迁移失败不能拦住启动：没写记号，下次启动会再试。
+  try {
+    await migrateAssistantTopics(runtime);
+  } catch (error) {
+    console.error("多话题迁移失败，下次启动再试：", error instanceof Error ? error.message : String(error));
+  }
   // 队列、转交和待续跑的会话已恢复，这时才收起手上没活的待办。
   releaseIdleTodosAtStartup(runtime);
   void runtime.plugins.start().catch(error => console.error("插件连接启动失败：", error));

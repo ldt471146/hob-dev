@@ -33,6 +33,8 @@ describe("手动新建助手", () => {
       expect(html).toContain(label);
     }
     expect(html).toContain('type="submit"');
+    // 新建默认多话题：开关默认就是开的（想单会话的用户自己取消）
+    expect(html).toMatch(/多话题模式<\/span><input[^>]*checked=""/);
     expect(assistantNameError("   ")).toBeTruthy();
     expect(assistantNameError("字".repeat(41))).toBeTruthy();
     expect(assistantNameError("  周报助手  ")).toBeNull();

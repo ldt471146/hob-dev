@@ -425,7 +425,7 @@ describe("助手多话题：POST /api/assistants/:id/topic-mode 与单向约束"
 });
 
 describe("助手多话题：create_assistant、Draft.topics 与 createFromDraft", () => {
-  it("create_assistant 带 topics: true 创建多话题助手且不落分隔行，不传或 false 为单会话", async () => {
+  it("create_assistant 不传 topics 默认多话题、topics: false 才是单会话，且建的时候不落分隔行", async () => {
     const hob = makeHob({}, { memory: "off" });
     try {
       const tool = buildRouterTools(hob.runtime, "hob").find((item) => item.name === "create_assistant")!;
@@ -447,16 +447,16 @@ describe("助手多话题：create_assistant、Draft.topics 与 createFromDraft"
       expect(hob.runtime.store.assistant(multiId)?.topics?.enabledAt).toBeTruthy();
       expect(hob.runtime.router.items(multiId).items.some((item) => item.kind === "note" && item.text === "已开启多话题，这里是主对话")).toBe(false);
 
-      // 不传 topics -> 单会话
+      // 不传 topics -> 默认多话题
       await tool.execute("call-2", {
-        name: "单聊搭子",
+        name: "默认搭子",
         duty: "日常记录",
         dutyLong: "负责记录琐事。",
         sprite: "tablet",
       });
-      const draftDefault = hob.runtime.store.drafts().find((d) => d.name === "单聊搭子")!;
+      const draftDefault = hob.runtime.store.drafts().find((d) => d.name === "默认搭子")!;
       expect(draftDefault.topics).toBeUndefined();
-      expect(hob.runtime.store.assistant(draftDefault.createdAssistantId!)?.topics).toBeUndefined();
+      expect(hob.runtime.store.assistant(draftDefault.createdAssistantId!)?.topics?.enabledAt).toBeTruthy();
 
       // topics: false -> 单会话
       await tool.execute("call-3", {

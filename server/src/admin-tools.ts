@@ -415,7 +415,7 @@ export function buildAdminTools(runtime: HobRuntime, assistantId: string, place?
         dutyLong: Type.String({ description: "助手卡里的职责说明，两三句话，写完整一些" }),
         persona: Type.Optional(Type.String({ description: "这个助手的人格（persona）：用户写的「你是谁、什么语气、什么情况下先停下来问」，性格、说话方式、格式要求都可以写。用户给了原文就原样照抄，不缩写、不改写；用户没给就不填。人格只有用户能改，建好以后助手自己改不了。" })),
         cwd: Type.Optional(Type.String({ description: "可选，助手的工作目录（绝对路径，如 /workspace/app），在和它单聊时生效；在群里用群和话题的目录。创建后不可修改；不填则使用系统默认目录。" })),
-        topics: Type.Optional(Type.Boolean({ description: "可选，是否开启多话题模式，默认单会话；主助手不支持多话题，仅普通助手可用；开启后不能改回单会话。" })),
+        topics: Type.Optional(Type.Boolean({ description: "可选，是否开启多话题模式，默认开启；只有传 false 才是单会话。主助手不支持多话题，仅普通助手可用；开启后不能改回单会话。" })),
         sprite: Type.String({
           description: `果冻宠物造型（可选附带 :颜色，颜色为 ${PET_COLOR_IDS.join(" ")} 或 #rrggbb，如 hex:blue）：${PET_SHAPE_IDS.map((id) => `${id} ${PET_SHAPES[id].label}（${PET_SHAPES[id].hint}）`).join("，")}`,
         }),
