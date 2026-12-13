@@ -142,7 +142,7 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
   });
   applyNetworkProxy(settings.settings.general.proxy, settings.settings.general.noProxy);
   // 思考档只看 Hob 自己的设置（默认规则 + 每个模型的自定义档位），不看引擎注册表里自带的映射
-  const models = new ModelCatalog(options.pi, () => settings.settings.models);
+  const models = new ModelCatalog(options.pi, () => settings.settings);
   const providers = new ProviderServiceImpl({
     home: options.home,
     settings,

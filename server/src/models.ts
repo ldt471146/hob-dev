@@ -11,13 +11,16 @@ import type {
   ModelPick,
   ModelSettings,
   Place,
+  ProviderSettings,
   RosterEntry,
+  Settings,
   SettingsPatch,
   ThinkingLevel,
   ThinkingLevelMapSetting,
   TopicConfigView,
   TopicOverrides,
 } from "../../shared/types.ts";
+import { t } from "../../shared/i18n.ts";
 import { contextText, guessModelScores, scoreSummary } from "../../shared/model-note.ts";
 import {
   THINKING_LEVELS,
@@ -96,22 +99,165 @@ function infoOf(model: Model<any>, settings: ModelSettings): ModelInfo {
   };
 }
 
+/** 模型名单一步最多等多久：引擎启动或凭据读取卡住时，别让设置页无限转圈。 */
+export const MODEL_LOAD_TIMEOUT_MS = 15_000;
+/** 失败后多久内不再重试：这段时间里直接给上次的列表，免得每开一次页面都干等一个超时。 */
+const MODEL_LOAD_RETRY_MS = 5_000;
+
+/** 某一步超时（不是引擎自己报的错）。 */
+class ModelLoadTimeout extends Error {
+  constructor(readonly step: string, readonly timeoutMs: number) {
+    super(step);
+    this.name = "ModelLoadTimeout";
+  }
+}
+
+/** 把不响应 abort 的 Promise 也接进超时：超时后按失败返回，底层晚到的结果丢掉。 */
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** 跑一步、最多等 ms；超时按 ModelLoadTimeout 抛，调用方统一记成一次失败。 */
+async function withTimeout<T>(step: string, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new ModelLoadTimeout(step, ms)), Math.max(1, ms));
+  try {
+    return await run(controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) throw new ModelLoadTimeout(step, ms);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message.trim() || error.name;
+  return String(error).trim();
+}
+
+/** 报错原文可能很长（比如 models.json 的 schema 错误）：压成一行，留够认出来的长度。 */
+function oneLine(text: string, max = 500): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 从引擎的报错里认出是哪家服务商：先认 "for <id>" / "provider <id>"，再按设置里的 id / 名字找。 */
+function providerNameInError(text: string, providers: readonly ProviderSettings[]): string | undefined {
+  const byId = new Map<string, string>();
+  for (const provider of providers) {
+    byId.set(provider.id.toLowerCase(), provider.kind === "custom" ? provider.name?.trim() || provider.id : provider.id);
+  }
+  // 引擎的报错句式：for <id>、provider <id>、provider: <id>；常见英文词不算服务商
+  const stop = new Set(["provider", "model", "auth", "key", "the", "this", "that", "is", "was", "not", "has", "had", "does", "did", "failed", "for", "and", "with", "from"]);
+  const patterns = [
+    /provider\s*:\s*["'`]?([a-z0-9][a-z0-9._-]*)/gi,
+    /provider\s+["'`]?([a-z0-9][a-z0-9._-]*)/gi,
+    /for\s+["'`]?([a-z0-9][a-z0-9._-]*)/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const id = match[1]?.toLowerCase();
+      if (!id || stop.has(id)) continue;
+      return byId.get(id) ?? id;
+    }
+  }
+  for (const provider of providers) {
+    const name = provider.kind === "custom" ? provider.name?.trim() : "";
+    for (const candidate of [provider.id, name]) {
+      if (!candidate || candidate.length < 2) continue;
+      if (new RegExp(`(^|[^A-Za-z0-9._-])${escapeRegExp(candidate)}([^A-Za-z0-9._-]|$)`, "i").test(text)) return name || provider.id;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 模型名单读不出来时给人看的一句话：带上服务商名（能从报错里认出来时）和原因。
+ * `/api/models` 和 `/api/providers` 都用它，界面原样显示。
+ */
+export function describeModelFailure(error: unknown, settings: Settings): string {
+  if (error instanceof ModelLoadTimeout) {
+    return t("模型服务读取失败：{step}超过 {seconds} 秒没有响应", {
+      step: error.step,
+      seconds: Math.max(1, Math.round(error.timeoutMs / 1000)),
+    });
+  }
+  const reason = oneLine(errorText(error)) || t("未知错误");
+  // 文件系统错误和 auth.json 读写失败是全局问题，别顺手赖到错误里第一个服务商头上
+  if (/\b(?:EACCES|EPERM|EBUSY|ENOTDIR|EROFS|ENOSPC|EMFILE|EISDIR)\b/.test(reason)) {
+    return t("模型服务读取失败：读写引擎数据文件出错（{reason}）", { reason });
+  }
+  if (/credential store/i.test(reason)) {
+    return t("模型服务读取失败：登录凭据文件（auth.json）读不出来（{reason}）", { reason });
+  }
+  const name = providerNameInError(reason, settings.providers);
+  return name
+    ? t("模型服务读取失败（服务商「{name}」）：{reason}", { name, reason })
+    : t("模型服务读取失败：{reason}", { reason });
+}
+
+/** 给 /api/providers 这类路由用：超时按 ModelLoadTimeout 处理，describeModelFailure 会写成一句人话。 */
+export function withModelTimeout<T>(step: string, run: () => Promise<T>, timeoutMs = MODEL_LOAD_TIMEOUT_MS): Promise<T> {
+  return withTimeout(step, timeoutMs, (signal) => raceAbort(run(), signal));
+}
+
+export interface ModelCatalogOptions {
+  /** 每一步最多等多久，默认 15 秒 */
+  timeoutMs?: number;
+  /** 失败后多久内不再重试，默认 5 秒（测试可以调成 0） */
+  retryMs?: number;
+}
+
 /** 有凭据可用的聊天模型，缓一小会儿（设置页和每次分派任务都要看它）。 */
 export class ModelCatalog {
   private list: ModelInfo[] = [];
   private loadedAt = 0;
   private loading?: Promise<void>;
+  private failure?: string;
+  private failedAt = 0;
 
   constructor(
     private readonly pi: PiHost,
-    /** 每次现读设置：思考档只看 Hob 自己的设置，不看引擎注册表里自带的映射 */
-    private readonly settings: () => ModelSettings,
+    /** 每次现读设置：思考档只看 Hob 自己的设置，不看引擎注册表里自带的映射；报错时要认出服务商名字 */
+    private readonly settings: () => Settings,
+    private readonly options: ModelCatalogOptions = {},
   ) {}
+
+  /** 上一次成功读到的列表：失败时保留，不清空。 */
+  get cached(): readonly ModelInfo[] {
+    return this.list;
+  }
+
+  /** 最近一次失败的原因（给人看的一句话）；读成功一次就清空。 */
+  get lastError(): string | undefined {
+    return this.failure;
+  }
 
   /** 服务商变了：下一次 get() 重新拉。 */
   reset(): void {
     this.list = [];
     this.loadedAt = 0;
+    this.failure = undefined;
+    this.failedAt = 0;
   }
 
   find(ref: string): ModelInfo | undefined {
@@ -119,7 +265,12 @@ export class ModelCatalog {
   }
 
   async get(maxAgeMs = 30_000): Promise<ModelInfo[]> {
-    if (this.list.length && Date.now() - this.loadedAt < maxAgeMs) return this.list;
+    if (this.failure) {
+      // 刚失败过：先给上次的列表，别让每次打开设置页都等一个超时
+      if (Date.now() - this.failedAt < (this.options.retryMs ?? MODEL_LOAD_RETRY_MS)) return this.list;
+    } else if (this.list.length && Date.now() - this.loadedAt < maxAgeMs) {
+      return this.list;
+    }
     this.loading ??= this.load().finally(() => {
       this.loading = undefined;
     });
@@ -127,11 +278,28 @@ export class ModelCatalog {
     return this.list;
   }
 
+  private get timeoutMs(): number {
+    return this.options.timeoutMs ?? MODEL_LOAD_TIMEOUT_MS;
+  }
+
   private async load(): Promise<void> {
-    const runtime = await this.pi.runtime();
-    const models = await runtime.getAvailableOfType("chat");
-    this.list = models.map((model) => infoOf(model, this.settings())).sort((a, b) => a.ref.localeCompare(b.ref));
-    this.loadedAt = Date.now();
+    try {
+      const startedAt = Date.now();
+      const runtime = await withTimeout(t("启动模型引擎"), this.timeoutMs, (signal) => raceAbort(this.pi.runtime(), signal));
+      // 两步共用一份 15 秒预算：引擎慢的时候不能把剩下的时间又全给第二步
+      const left = Math.max(Math.min(1_000, this.timeoutMs), this.timeoutMs - (Date.now() - startedAt));
+      const models = await withTimeout(t("读取模型列表"), left, (signal) =>
+        raceAbort(runtime.getAvailableOfType("chat", undefined, { signal }), signal),
+      );
+      this.list = models.map((model) => infoOf(model, this.settings().models)).sort((a, b) => a.ref.localeCompare(b.ref));
+      this.loadedAt = Date.now();
+      this.failure = undefined;
+      this.failedAt = 0;
+    } catch (error) {
+      // 兜底，不是根治：保留上一次成功的列表，把原因记下来给 /api/models 显示
+      this.failure = describeModelFailure(error, this.settings());
+      this.failedAt = Date.now();
+    }
   }
 }
 

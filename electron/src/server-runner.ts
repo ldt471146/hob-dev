@@ -4,7 +4,9 @@ import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { app } from "electron";
 import { DEFAULT_CONFIG, resolveHome } from "../../server/src/config.ts";
+import { openBackendLog, type BackendLog } from "./backend-log.ts";
 
 const execute = promisify(execFile);
 export const home = resolve(resolveHome());
@@ -104,6 +106,17 @@ export class ServerRunner {
     if (!["127.0.0.1", "localhost", "0.0.0.0", "::", "::1"].includes(host)) {
       throw new Error(`Hob 的监听地址 ${host} 无法通过 127.0.0.1 连接。请在 system/config.json 中配置本地监听地址。`);
     }
+    // 后端子进程的 stdout/stderr 落盘：桌面版没有终端，出问题时只能查这里
+    let log: BackendLog | undefined;
+    try {
+      log = openBackendLog(join(app.getPath("userData"), "logs"));
+      log.write(`[${new Date().toISOString()}] Hob ${app.getVersion()} backend starting · port ${listenPort || "auto"} · ${process.platform} ${process.arch} · node ${process.versions.node}\n`);
+    } catch (error) {
+      process.stderr.write(`无法写入后端日志：${error instanceof Error ? error.message : String(error)}\n`);
+    }
+    const writeLog = (text: string) => {
+      try { log?.write(text); } catch { /* 日志写失败不能影响服务本身 */ }
+    };
     const path = await loginPath();
     const env = { ...process.env };
     if (process.platform === "win32") {
@@ -118,16 +131,22 @@ export class ServerRunner {
         ...env, ELECTRON_RUN_AS_NODE: "1", HOB_HOME: home, HOB_PORT: String(listenPort),
         ...(host === "localhost" || host === "::1" ? { HOB_HOST: "127.0.0.1" } : {}),
       },
-      stdio: ["ignore", "inherit", "pipe", "ipc"],
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     this.child = child;
     this.managed = true;
     let stderr = "";
+    child.stdout!.on("data", (chunk: Buffer) => {
+      writeLog(chunk.toString());
+      process.stdout.write(chunk);
+    });
     child.stderr!.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString()).slice(-3000);
+      writeLog(chunk.toString());
       process.stderr.write(chunk);
     });
-    child.once("exit", () => {
+    child.once("exit", (code, signal) => {
+      writeLog(`[${new Date().toISOString()}] backend exited · code ${code ?? "-"} · signal ${signal ?? "-"}\n`);
       if (this.child !== child) return;
       this.child = undefined;
       this.onExit();
@@ -142,6 +161,7 @@ export class ServerRunner {
       if (!Number.isInteger(message?.port) || message.port <= 0 || await probe(message.port) !== "hob") {
         throw new Error("Hob 服务启动后未通过健康检查");
       }
+      writeLog(`[${new Date().toISOString()}] backend ready · port ${message.port}\n`);
       return originFor(message.port);
     } catch (error) {
       await this.stop();

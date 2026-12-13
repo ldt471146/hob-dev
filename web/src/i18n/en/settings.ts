@@ -310,6 +310,8 @@ export const settingsEn: Record<string, TranslationEntry> = {
   "没有符合当前筛选条件的模型。": "No models match the current filter.",
   "打开右侧开关即可在对话框与助手中选用；点击齿轮图标可微调能力、单模型协议覆盖与思考档。": "Toggle switches to enable models for chats and assistants; click the gear icon to tune capabilities, per-model protocol, and thinking levels.",
   "正在读取模型服务…": "Loading model services…",
+  "读取模型服务失败：{error}": "Could not load model services: {error}",
+  "修好服务商设置后刷新页面即可。": "Fix the provider settings, then refresh the page.",
   "一站式管理 API 服务商、多协议中转、模型启用及默认分派策略。API Key 仅保存于本机。": "Manage API providers, multi-protocol relays, enabled models, and default routing in one place. API keys stay local.",
   "服务商与模型": "Providers & Models",
   "服务商列表": "Providers list",
