@@ -432,8 +432,9 @@ function JobCard({ job: current, round, fresh, itemId }: { job: Job; round?: num
 function DraftCard({ draft }: { draft: Draft }) {
   const s = useAppSelect(pickMembers, shallow);
   const [showInstructions, setShowInstructions] = useState(false);
-  const [topics, setTopics] = useState(Boolean(draft.topics));
-  useEffect(() => setTopics(Boolean(draft.topics)), [draft.topics]);
+  // 草稿没写对话方式时按默认多话题展示（和服务端建助手时的默认一致），只有显式 false 才是单会话
+  const [topics, setTopics] = useState(draft.topics !== false);
+  useEffect(() => setTopics(draft.topics !== false), [draft.topics]);
   const created = draft.status === "created" && draft.createdAssistantId;
   // 建好以后：头像跟着新助手走，细节收起来，留职责和「查看」
   const made = created ? s.assistants.find((a) => a.id === draft.createdAssistantId) : undefined;

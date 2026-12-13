@@ -83,7 +83,7 @@ import { ApiError, type HobApi } from "./api.ts";
 import type { DiffFile } from "./job-changes.ts";
 import { jobActionsEn } from "../../server/src/i18n/en/user-facing.ts";
 import { addEnglish, currentLocale, t } from "../../shared/i18n.ts";
-import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, assistantSlugBase, manualAssistantSprite } from "../../shared/assistant-create.ts";
+import { assistantAbilities, assistantDetails, assistantGreeting, assistantNameError, assistantNameTaken, assistantSlugBase, assistantTopicsEnabled, manualAssistantSprite } from "../../shared/assistant-create.ts";
 import { artifactNameKey, MAX_ARTIFACT_BYTES, normalizeArtifactName } from "../../shared/group-artifact.ts";
 import { allowAlwaysRuleText, matchesRememberRule } from "../../shared/rules.ts";
 import { isModelFailureNote } from "../../shared/model-failure.ts";
@@ -5143,6 +5143,8 @@ export function createMock(scene: SceneId = "s1"): HobApi {
         abilities: assistantAbilities(body.abilities),
         ...(cwd ? { cwd } : {}),
         ...(body.category ? { category: body.category } : {}),
+        // 和真服务端一致：不传也默认多话题，只有显式 false 才是单会话
+        ...(assistantTopicsEnabled(body.topics) ? { topics: { enabledAt: at } } : {}),
         primary: false,
         pinned: false,
         hidden: false,
@@ -6155,7 +6157,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     createDraft: async (draftId, options) => {
       const d = db.drafts[draftId];
       if (!d) return;
-      const topicsEnabled = options?.topics ?? d.topics === true;
+      const topicsEnabled = assistantTopicsEnabled(options?.topics ?? d.topics);
       d.topics = topicsEnabled;
       d.status = "created";
       d.createdAssistantId = "bird";

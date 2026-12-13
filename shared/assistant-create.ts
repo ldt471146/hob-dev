@@ -55,6 +55,14 @@ export function assistantAbilities(raw: unknown): NonNullable<Assistant["abiliti
   return defaults;
 }
 
+/**
+ * 新建助手默认开多话题：不传（undefined）也是开，只有显式 false 才是单会话。
+ * 创建接口、草稿建助手和前端假后端共用这一条规则。
+ */
+export function assistantTopicsEnabled(choice?: boolean): boolean {
+  return choice !== false;
+}
+
 export function assistantGreeting(name: string, duty?: string): string {
   return duty ? t("我是{assistant}，负责{duty}。", { assistant: name, duty }) : t("我是{assistant}，有什么想让我帮忙的？", { assistant: name });
 }

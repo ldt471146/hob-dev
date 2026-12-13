@@ -25,7 +25,8 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
   const [category, setCategory] = useState("");
   const [more, setMore] = useState(false);
   const [abilities, setAbilities] = useState(() => assistantAbilities(undefined));
-  const [topics, setTopics] = useState(false);
+  // 新建助手默认就是多话题：勾选框默认打开，想单会话的用户自己取消
+  const [topics, setTopics] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // 助手已经建好（只是头像没传上去）：不能因为再点一次「创建」又多建一个
@@ -62,7 +63,8 @@ export function NewAssistantDialog({ onClose }: { onClose: () => void }) {
       cwd: field("cwd"),
       abilities,
       ...(category ? { category } : {}),
-      ...(topics ? { topics } : {}),
+      // 始终显式传：默认开，取消勾选时传 false（服务端不传也按开）
+      topics,
     }, file, {
       // 助手已经建好，接下来是传图：这里切到「正在上传头像…」
       onCreated: () => { if (file) setAvatarPhase("uploading"); },
