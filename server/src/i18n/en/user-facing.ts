@@ -197,6 +197,9 @@ export const userFacingEn: Record<string, TranslationEntry> = {
   ...hobpackEn,
   ...communityEn,
   ...contextEn,
+  // 命令环境（server/src/shell.ts）
+  "未找到": "Not found",
+  "没有找到可用的 shell。装 Git for Windows（自带 Git Bash）后重启 Hob：https://git-scm.com/download/win": "No usable shell was found. Install Git for Windows (it includes Git Bash), then restart Hob: https://git-scm.com/download/win",
   // 连接配对
   "请填写 6 位配对码。": "Enter the 6-digit pairing code.",
   "兑换配对码只能用 POST。": "Pairing codes can only be redeemed with POST.",

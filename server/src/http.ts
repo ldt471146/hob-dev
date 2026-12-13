@@ -36,6 +36,7 @@ import { createChatMessageSender } from "./chat-messages.ts";
 import { setPassword, assistantFilesDir, cacheDir } from "./config.ts";
 import { newId } from "./ids.ts";
 import { checkDesktopUrl } from "./desktop.ts";
+import { shellInfo } from "./shell.ts";
 import { desktopProfile, desktopScreenUsers, openDesktopBrowser } from "./desktop-tools.ts";
 import { listJobFiles, lookupFile, MAX_TEXT_BYTES } from "./files.ts";
 import { allowedWorkspaceDirs, CWD_IMMUTABLE, isWorkspaceCwdChanged, PRIMARY_CWD_FORBIDDEN } from "./workspace.ts";
@@ -1272,6 +1273,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     const about: AboutInfo = {
       version: runtime.update.currentVersion,
       home: options.home,
+      shell: shellInfo(),
       ...(update ? { update } : {}),
     };
     return c.json(about);
