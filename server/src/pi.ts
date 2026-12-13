@@ -1,6 +1,5 @@
 import {
   createAgentSession,
-  createBashTool,
   createExtensionRuntime,
   createToolSearchExtension,
   DefaultResourceLoader,
@@ -25,6 +24,7 @@ import { retryModelCall, type ModelRetryInfo } from "./model-retry.ts";
 import { retryStalledModel } from "./model-stall.ts";
 import { protectedFileTools } from "./write-protection.ts";
 import { checkDangerousBashCommand } from "./bash-guard.ts";
+import { createCommandTool } from "./shell.ts";
 
 export interface PiHostOptions {
   /** Hob 自己的引擎目录（凭据、资源、记忆），通常在 HOB_HOME/engine */
@@ -481,7 +481,7 @@ export class PiHost {
     const resourceLoader = await this.resourceLoader(options, settingsManager);
     const memoryTools = MEMORY_TOOL_PATTERNS[options.memory ?? "off"];
     const customTools = toolFailureText([
-      ...(options.bashSpawnHook ? [createBashTool(options.cwd, { spawnHook: options.bashSpawnHook })] : []),
+      ...(options.bashSpawnHook ? [createCommandTool(options.cwd, { spawnHook: options.bashSpawnHook })] : []),
       ...(options.writeGuard ? protectedFileTools(options.cwd, options.writeGuard.home, options.writeGuard.roots) : []),
       ...strictTools(options.customTools ?? []),
     ]);
@@ -490,7 +490,7 @@ export class PiHost {
     // The SDK applies the session's tool allowlist (including wildcard entries) after registration.
     if (home) {
       const index = customTools.findLastIndex(tool => tool.name === "bash");
-      const bash: ToolDefinition<any, any> = index < 0 ? createBashTool(options.cwd) : customTools[index];
+      const bash: ToolDefinition<any, any> = index < 0 ? createCommandTool(options.cwd) : customTools[index];
       customTools[index < 0 ? customTools.length : index] = {
         ...bash,
         execute: async (id, params, signal, onUpdate, context) => {

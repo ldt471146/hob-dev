@@ -2896,6 +2896,18 @@ export function AboutView({
           <span className="k">{t("Hob 版本")}</span>
           <span className="v">{about.version}</span>
         </div>
+        {about.shell ? (
+          <div className="kvrow">
+            <span className="k">{t("命令环境")}</span>
+            <span className="v mono">{about.shell.label}{about.shell.path ? ` · ${about.shell.path}` : ""}</span>
+          </div>
+        ) : null}
+        {about.shell?.hint ? (
+          <div className="kvrow">
+            <span className="k">{t("装一个 shell")}</span>
+            <span className="v">{about.shell.hint}</span>
+          </div>
+        ) : null}
         {!updater && !updateMuted && update?.status === "available" ? (
           <a className="kvrow linkrow" href={`${UPSTREAM_REPO_URL}/releases/tag/v${update.latest}`} target="_blank" rel="noreferrer">
             <span className="k update-available">{t("有新版本 {version}", { version: update.latest })}</span>

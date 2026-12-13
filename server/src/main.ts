@@ -11,6 +11,7 @@ import { prepareHome } from "./layout.ts";
 import { createDesktopUpgrade } from "./desktop-control.ts";
 import { createEventsUpgrade } from "./events-ws.ts";
 import { PiHost } from "./pi.ts";
+import { detectShell } from "./shell.ts";
 import { createRuntime, type HobRuntime } from "./runtime.ts";
 import { generalSkillsDir, syncGeneralIndex } from "./skills.ts";
 import { ensurePlaywrightCli } from "./playwright-cli.ts";
@@ -115,6 +116,9 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   const port = options.port ?? Number(env.HOB_PORT ?? config.port);
   const server = serve({ fetch: app.fetch, port, hostname: config.host });
   const detachWebSockets = attachWebSockets(server, runtime);
+  // 监听之后探一次命令环境（Windows 上没有 bash 会退到 PowerShell），日志和「关于」里都能看到。
+  // 放到监听之后：WSL 冷启动的探测不拖慢打开窗口。
+  setTimeout(() => detectShell(), 0).unref();
 
   const close = async () => {
     detachWebSockets();

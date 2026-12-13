@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, powerMonitor, screen, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, powerMonitor, screen, session, shell } from "electron";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { issueCookie } from "../../server/src/auth.ts";
 import type { DesktopEnvironment, DesktopPrefs, NotificationTarget } from "../../web/src/desktop-bridge.ts";
 import { hobReleaseRepo } from "../package.json";
+import { contextMenuItems } from "./context-menu.ts";
 import { createShortcutBinding, getDesktopPrefs, setDesktopPrefs } from "./prefs.ts";
 import { clearActiveRuntime, readBundledShellCompat, resolveActiveRuntime } from "./runtime-override.ts";
 import { currentConfig, home, ServerRunner } from "./server-runner.ts";
@@ -232,6 +233,7 @@ function createWindow() {
     paintWhenInitiallyHidden: !startHidden,
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: true },
   });
+  installContextMenu(window);
   window.webContents.setWindowOpenHandler(({ url }) => {
     void openExternal(url).catch(console.error);
     return { action: "deny" };
@@ -254,6 +256,27 @@ function createWindow() {
   });
   win = window;
   return window;
+}
+
+// 网页里右键：选中文字可以复制，输入框里可以剪切/粘贴，链接可以打开或复制地址。
+// 菜单为空时不弹，页面自己画的右键菜单（助手、话题、群、分类）照常显示。
+function installContextMenu(window: BrowserWindow) {
+  window.webContents.on("context-menu", (_event, params) => {
+    const items = contextMenuItems(params, app.getLocale().startsWith("zh"));
+    if (!items.length) return;
+    Menu.buildFromTemplate(items.map((item) => {
+      if (item.type === "separator") return { type: "separator" as const };
+      switch (item.id) {
+        case "copy": return { role: "copy" as const, label: item.label };
+        case "cut": return { role: "cut" as const, label: item.label };
+        case "paste": return { role: "paste" as const, label: item.label };
+        case "selectAll": return { role: "selectAll" as const, label: item.label };
+        case "openLink": return { label: item.label, click: () => void openExternal(params.linkURL) };
+        case "copyLink": return { label: item.label, click: () => clipboard.writeText(params.linkURL) };
+        default: return { label: item.label };
+      }
+    })).popup({ window });
+  });
 }
 
 function installMenu() {

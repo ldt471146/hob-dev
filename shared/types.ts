@@ -1598,10 +1598,22 @@ export interface PluginUpdate {
   latest: string;
 }
 
+/** 任务里「跑命令」用的 shell：Windows 上依次找 Git Bash、WSL、PowerShell。 */
+export type ShellKind = "posix" | "git-bash" | "wsl" | "powershell" | "none";
+
+/** GET /api/about 里报告的当前命令环境。 */
+export interface ShellInfo {
+  kind: ShellKind;
+  label: string; // 给人看的名字，如 Git Bash / Windows PowerShell
+  path?: string; // 选中的可执行文件
+  hint?: string; // 找不到 shell 时给用户的操作提示
+}
+
 /** GET /api/about：设置 → 关于 里显示的那几项。 */
 export interface AboutInfo {
   version: string; // Hob 的版本（package.json）
   home: string; // 数据目录
+  shell?: ShellInfo; // 任务跑命令用的 shell（旧客户端不认就不显示）
   update?: UpdateCheck; // 最近一次版本检查结果（尚未检查完成时省略）
 }
 

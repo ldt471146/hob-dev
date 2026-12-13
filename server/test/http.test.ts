@@ -299,14 +299,15 @@ describe("设置接口", () => {
     }
   });
 
-  it("GET /api/about 只给版本和数据目录", async () => {
+  it("GET /api/about 给版本、数据目录和命令环境", async () => {
     const hob = makeHob();
     try {
       const { app, cookie } = await appWithCookie(hob.runtime, hob.home);
-      const about = (await (await app.request("/api/about", { headers: { cookie } })).json()) as Record<string, string>;
+      const about = (await (await app.request("/api/about", { headers: { cookie } })).json()) as Record<string, unknown>;
       expect(about.version).toMatch(/^\d+\.\d+\.\d+/);
       expect(about.home).toBe(hob.home);
-      expect(Object.keys(about).sort()).toEqual(["home", "version"]);
+      expect(Object.keys(about).sort()).toEqual(["home", "shell", "version"]);
+      expect(about.shell).toMatchObject({ kind: process.platform === "win32" ? expect.any(String) : "posix", label: expect.any(String) });
     } finally {
       hob.close();
     }
