@@ -2,7 +2,7 @@
   "name": "hob-desktop",
   "productName": "Hob",
   "version": "1.24.1",
-  "hobReleaseRepo": "Usernames686/hob",
+  "hobReleaseRepo": "ldt471146/hob-dev",
   "description": "Hob for macOS and Windows",
   "author": "Hob contributors",
   "private": true,
@@ -16,7 +16,9 @@
     "test": "npm --prefix .. test -- electron/test",
     "build": "npm run icons && npm run compile && electron-builder --mac dmg zip --arm64 --publish never",
     "postbuild": "node scripts/checksums.mjs",
-    "build:win": "npm run icons && npm run compile && electron-builder --win nsis --x64 --publish never && node scripts/checksums.mjs --platform win"
+    "build:win": "npm run icons && npm run compile && electron-builder --win nsis --x64 --publish never && node scripts/checksums.mjs --platform win",
+    "patch:nsis": "node scripts/patch-nsis-reader.mjs",
+    "publish:github": "node scripts/publish-release.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -12,7 +12,7 @@ import { getDesktopPrefs, normalizeDesktopPrefs, setDesktopPrefs } from "../src/
 import { readBundledShellCompat, resolveActiveRuntime } from "../src/runtime-override.ts";
 import { backendArgs } from "../src/server-runner.ts";
 import { canInstallInPlace, DesktopUpdater, isAllowedDownloadUrl, isNewerSemver, isSafeZipEntry, parseSemver,
-  parseSha256Sums, resolveAppBundlePath, selectMacAsset } from "../src/updater.ts";
+  parseSha256Sums, pickDesktopRelease, resolveAppBundlePath, selectMacAsset } from "../src/updater.ts";
 
 const { app, shell, net, proxySession } = vi.hoisted(() => ({
   app: { isPackaged: false, getPath: vi.fn(), getLoginItemSettings: vi.fn(), setLoginItemSettings: vi.fn() },
@@ -103,6 +103,15 @@ describe("stable versions and release files", () => {
     }
     expect(selectMacAsset([macHot, zip, dmg, sums], "dmg", compat, "win32")).toBeNull();
     expect(selectMacAsset([winHot, installer, sums], "inplace", compat, "darwin")).toBeNull();
+  });
+  it("picks the newest stable desktop tag and ignores other products in the same repository", () => {
+    const at = (tag_name: string, extra: Record<string, unknown> = {}) => ({ tag_name, assets: [], ...extra });
+    const mixed = [at("client-v1.0.5"), at("v1.21.0"), at("v1.22.0", { prerelease: true }), at("v1.20.0"), at("v1.23.0", { draft: true })];
+    expect(pickDesktopRelease(mixed)?.tag_name).toBe("v1.21.0");
+    expect(pickDesktopRelease([at("client-v1.0.5"), at("nightly"), at("v2"), at("1.24.1")])?.tag_name).toBe("1.24.1");
+    expect(pickDesktopRelease([at("client-v1.0.5"), at("nightly")])).toBeNull();
+    expect(pickDesktopRelease({ tag_name: "v1.21.0" })).toBeNull();
+    expect(pickDesktopRelease(null)).toBeNull();
   });
   it("generates a single-image 256px PNG-backed ICO and a regular tray PNG", () => {
     writePortableIcons(dir);
@@ -223,6 +232,24 @@ describe("DesktopUpdater", () => {
     expect(await updater.checkForUpdates()).toMatchObject({ status: "up-to-date", checkedAt: expect.any(String) });
     expect(states.map(s => s.status)).toEqual(["checking", "up-to-date"]);
     expect(fetchImpl).toHaveBeenCalledWith(latest, expect.objectContaining({ headers: { Accept: "application/vnd.github+json", "User-Agent": "Hob-Desktop/1.20.0" } }));
+  });
+  it("falls back to the release list when /latest points at another product", async () => {
+    const client = { tag_name: "client-v1.0.5", body: "android", assets: [asset("HobClient-1.0.5-release.apk")] };
+    const desktop = { ...release, assets: [installer, sums] };
+    const list = [client, { tag_name: "v1.22.0-beta.1", prerelease: true, assets: [] }, desktop, { tag_name: "v1.19.0", assets: [installer, sums] }];
+    const { updater } = setup(url => url === latest ? Response.json(client) : Response.json(list), true, "win32");
+    expect(await updater.checkForUpdates()).toMatchObject({ status: "available", latestVersion: "1.21.0",
+      releaseUrl: `https://github.com/${repo}/releases/tag/v1.21.0`, assetName: installer.name, installMode: "installer" });
+  });
+  it("stays up to date when the repository only publishes other products", async () => {
+    const client = { tag_name: "client-v1.0.5", assets: [asset("HobClient-1.0.5-release.apk")] };
+    const { updater } = setup(url => url === latest ? Response.json(client) : Response.json([client]), true, "win32");
+    expect(await updater.checkForUpdates()).toMatchObject({ status: "up-to-date", latestVersion: "1.20.0" });
+  });
+  it("treats an unreadable release list as no desktop release instead of an error", async () => {
+    const client = { tag_name: "client-v1.0.5", assets: [] };
+    const { updater } = setup(url => url === latest ? Response.json(client) : new Response("boom", { status: 500 }), true, "win32");
+    expect(await updater.checkForUpdates()).toMatchObject({ status: "up-to-date", latestVersion: "1.20.0" });
   });
   it("streams a redirected ZIP, emits byte progress and verifies the selected checksum", async () => {
     const cdn = "https://release-assets.githubusercontent.com/file";

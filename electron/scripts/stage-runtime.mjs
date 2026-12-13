@@ -10,6 +10,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 // in the final resources directory to preserve all production files and symlinks.
 export default function stageRuntime({ appOutDir, packager }) {
   const stage = join(packager.getResourcesDir(appOutDir), "runtime");
+  // Cross-building (for example a Windows package on Linux) must stage the target platform's
+  // files: `bin/node.cmd` and the win-x64 shell fingerprint, not the build host's.
+  const targetPlatform = packager.platform.nodeName;
   mkdirSync(stage, { recursive: true });
   for (const path of [...RUNTIME_BUNDLE_PATHS, "package-lock.json"]) {
     mkdirSync(dirname(join(stage, path)), { recursive: true });
@@ -19,19 +22,19 @@ export default function stageRuntime({ appOutDir, packager }) {
 
   unlinkSync(join(stage, "package-lock.json"));
   writeFileSync(join(stage, "shell-compat.json"), JSON.stringify({
-    shellCompat: computeShellCompat(root),
+    shellCompat: computeShellCompat(root, targetPlatform),
     version: packager.appInfo.version,
   }, null, 2) + "\n");
 
   // Built-in MCP plugins invoke "node" via PATH even when no system Node is installed.
   mkdirSync(join(stage, "bin"), { recursive: true });
-  if (process.platform === "win32") {
+  if (targetPlatform === "win32") {
     writeFileSync(join(stage, "bin/node.cmd"), '@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0..\\..\\..\\Hob.exe" %*\r\n');
     return;
   }
   writeFileSync(join(stage, "bin/node"), '#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 "$(dirname "$0")/../../../MacOS/Hob" "$@"\n', { mode: 0o755 });
   // Apple Silicon requires valid local signatures after the Electron bundle is repacked.
-  if (process.platform === "darwin" && packager.platformSpecificBuildOptions.identity === null) {
+  if (targetPlatform === "darwin" && packager.platformSpecificBuildOptions.identity === null) {
     const app = join(appOutDir, packager.appInfo.productFilename + ".app");
     execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", "--timestamp=none", app], { stdio: "inherit" });
     execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });

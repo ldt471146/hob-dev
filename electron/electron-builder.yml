@@ -19,8 +19,8 @@ extraResources:
 afterPack: scripts/stage-runtime.mjs
 publish:
   provider: github
-  owner: Usernames686
-  repo: hob
+  owner: ldt471146
+  repo: hob-dev
 mac:
   target:
     - target: dmg

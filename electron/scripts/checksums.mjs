@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { computeShellCompat, RUNTIME_BUNDLE_PATHS, runtimeBundleName } from "./runtime-compat.mjs";
+import { zipDirectory } from "./zip-dir.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const out = fileURLToPath(new URL("../out/", import.meta.url));
@@ -27,10 +28,9 @@ try {
   const dest = join(out, runtimeZip);
   rmSync(dest, { force: true });
   if (platform === "win32") {
-    execFileSync("powershell.exe", [
-      "-NoProfile", "-NonInteractive", "-Command",
-      "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory($env:HOB_ZIP_SRC, $env:HOB_ZIP_DST)",
-    ], { stdio: "inherit", env: { ...process.env, HOB_ZIP_SRC: scratch, HOB_ZIP_DST: dest } });
+    // 纯 node 打包：Windows 本机和在 Linux 上交叉打包都能用（以前只认 powershell.exe）。
+    const { files, bytes } = zipDirectory(scratch, dest);
+    console.log(`已打包 ${runtimeZip}：${files} 个文件，${bytes} B`);
   } else {
     execFileSync("/usr/bin/ditto", ["-c", "-k", "--norsrc", scratch, dest], { stdio: "inherit" });
   }

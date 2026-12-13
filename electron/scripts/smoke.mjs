@@ -50,12 +50,12 @@ try {
 
   // First-launch desktop bridge, onboarding auto-open, persistence, and updater card in packaged app.
   const desktopEnv = await page.evaluate(() => window.hobDesktop.getEnvironment());
-  assert.equal(desktopEnv.releaseRepo, "Usernames686/hob");
+  assert.equal(desktopEnv.releaseRepo, "ldt471146/hob-dev");
   assert.equal(desktopEnv.homeDir, env.HOB_HOME);
   const initialPrefs = await page.evaluate(() => window.hobDesktop.getPrefs());
   assert.equal(initialPrefs.onboardingDone, false);
   const updateInit = await page.evaluate(() => window.hobDesktop.getUpdateState());
-  assert.equal(updateInit.repo, "Usernames686/hob");
+  assert.equal(updateInit.repo, "ldt471146/hob-dev");
   await page.locator(".ob-backdrop").waitFor({ timeout: 10_000 });
   await page.locator(".ob-step").last().click();
   await page.locator(".ob-style-card input").fill("Smoke test");

@@ -93,6 +93,20 @@ export function selectReleaseAsset(assets: Asset[], installMode: Exclude<Install
 
 export { selectReleaseAsset as selectMacAsset };
 
+// 同一个仓库里可能还发布别的产物（例如安卓客户端的 client-v1.0.4）：/releases/latest 会指向它们，
+// 而它们的 tag 不是 x.y.z。这时退回列表接口，只认桌面版的 vX.Y.Z tag。
+export function pickDesktopRelease(releases: unknown): Release | null {
+  if (!Array.isArray(releases)) return null;
+  let best: Release | null = null;
+  for (const item of releases as Release[]) {
+    if (!item || typeof item.tag_name !== "string" || item.draft || item.prerelease || !Array.isArray(item.assets)) continue;
+    if (!parseSemver(item.tag_name)) continue;
+    if (!best || isNewerSemver(item.tag_name, best.tag_name)) best = item;
+  }
+  return best;
+}
+
+
 export function resolveAppBundlePath(execPath: string): string | null {
   if (!isAbsolute(execPath)) return null;
   let dir = dirname(resolve(execPath));
@@ -331,6 +345,16 @@ export class DesktopUpdater {
     return this.checking;
   }
 
+  // /releases/latest 指向别的产物时，从列表里挑最新的桌面版；拿不到就按「已是最新」处理。
+  private async latestDesktopRelease(): Promise<Release | null> {
+    try {
+      const response = await this.request(`https://api.github.com/repos/${this.base.repo}/releases?per_page=20`, "application/vnd.github+json", AbortSignal.timeout(30_000));
+      return pickDesktopRelease(await response.json());
+    } catch {
+      return null;
+    }
+  }
+
   private async checkRelease() {
     this.selection = undefined;
     this.publish({ ...this.base, status: "checking" });
@@ -340,8 +364,9 @@ export class DesktopUpdater {
       if (!/^[\w-]+\/[\w.-]+$/.test(repo) || [".", ".."].includes(repo.split("/")[1])) throw new Error("GitHub 发布仓库名称无效");
       releaseUrl = `https://github.com/${repo}/releases`;
       const response = await this.request(`https://api.github.com/repos/${repo}/releases/latest`, "application/vnd.github+json", AbortSignal.timeout(30_000));
-      const release: Release = await response.json();
+      let release: Release = await response.json();
       if (typeof release?.tag_name !== "string" || !Array.isArray(release.assets)) throw new Error("GitHub 发布信息格式无效");
+      if (!parseSemver(release.tag_name)) release = (await this.latestDesktopRelease()) ?? release;
       const version = parseSemver(release.tag_name);
       const latestVersion = version && !release.draft && !release.prerelease ? version.join(".") : currentVersion;
       if (!isNewerSemver(latestVersion, currentVersion)) {
