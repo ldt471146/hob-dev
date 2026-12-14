@@ -8,6 +8,12 @@ export interface ScanInput {
   text: string;
   /** JSON 里的字段路径，比整份文件更精确。 */
   field?: string;
+  /** 本机其他助手的名字：命中只标 scope:"publish"，不展示给安装者。 */
+  foreignNames?: string[];
+  /** 返回掩码后的命中片段（发布前预览用；导出/导入默认不带）。 */
+  withMasked?: boolean;
+  /** 同一段文本里同一规则命中多处时全部列出（发布前预览用）。 */
+  all?: boolean;
 }
 
 interface Rule {
@@ -18,6 +24,24 @@ interface Rule {
   action?: HobpackIssue["action"];
   /** 命中后额外确认（比如键值对里的值其实是变量引用）。 */
   accept?: (match: RegExpExecArray) => boolean;
+  /** 掩码片段：默认前 4 字符 + … + 后 2 字符；路径/链接类给截到 80 字的完整片段。 */
+  mask?: (match: RegExpExecArray) => string;
+  scope?: HobpackIssue["scope"];
+}
+
+function clip80(value: string): string {
+  return [...value.trim()].slice(0, 80).join("");
+}
+
+function maskValue(value: string): string {
+  const chars = [...value.trim()];
+  if (!chars.length) return "";
+  if (chars.length <= 6) return `${chars.slice(0, 1).join("")}…`;
+  return `${chars.slice(0, 4).join("")}…${chars.slice(-2).join("")}`;
+}
+
+function maskDefault(match: RegExpExecArray): string {
+  return maskValue(match[0]);
 }
 
 /** 看起来是占位或变量引用，不算字面量秘密。 */
@@ -111,19 +135,43 @@ const RULES: Rule[] = [
     message: "链接指向本机或内网地址",
     pattern: /\b(?:https?|ftp|file):\/\/[^\s"'<>)]*/gi,
     accept: (match) => privateUrl(match[0]),
+    mask: (match) => clip80(match[0]),
+  },
+  {
+    code: "scan.ip.private",
+    severity: "warn",
+    message: "文本里有内网 IP 地址",
+    pattern: /\b(?:(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b|(?<![\w:])::1(?![\w:])/g,
+    // 网址里的内网地址由 scan.url.private-host 报，避免同一处命中两条
+    accept: (match) => {
+      const before = match.input.slice(Math.max(0, match.index - 200), match.index);
+      const token = before.slice(Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n"), before.lastIndexOf("\t"), before.lastIndexOf('"'), before.lastIndexOf("'")) + 1);
+      return !token.includes("://");
+    },
+    mask: (match) => clip80(match[0]),
+  },
+  {
+    code: "scan.phone",
+    severity: "warn",
+    message: "文本里有手机号",
+    pattern: /(?<![0-9A-Za-z])(?:\+?86[-\s]?)?1[3-9]\d{9}(?![0-9A-Za-z])/g,
+    mask: (match) => maskValue(match[0]),
   },
   {
     code: "scan.path.absolute",
     severity: "warn",
     message: "文本里有本机绝对路径",
     pattern: /(?:^|[\s"'`(（:：])(?:\/(?:home|root|Users|opt|var|srv|mnt|media|tmp|data|etc|private|Volumes)\/[^\s"'`),;，。；）]*|~\/[^\s"'`),;，。；）]*|[A-Za-z]:\\\\?[^\s"'`),;，。；）]*|\\\\[A-Za-z0-9_.-]+\\[^\s"'`),;，。；）]*)/g,
+    mask: (match) => clip80(match[0]),
   },
   {
     code: "scan.email",
     severity: "warn",
     message: "文本里有邮箱地址",
-    pattern: /(?:mailto:)?[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+    // 长度有界，避免超长无 @ 文本上的 O(n²) 回溯
+    pattern: /(?:mailto:)?[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g,
     accept: (match) => !/\.(?:png|jpe?g|webp|svg|gif|json|md|ts|js)$/i.test(match[0]) && !/^(?:git|noreply)@/i.test(match[0]),
+    mask: (match) => maskValue(match[0]),
   },
   {
     code: "scan.token.unknown",
@@ -200,7 +248,7 @@ function lineAt(text: string, index: number): number {
   return line;
 }
 
-/** 扫一段文本，返回命中的问题（不带原串）。 */
+/** 扫一段文本，返回命中的问题（默认不带原串；withMasked 时带掩码片段）。 */
 export function scanText(input: ScanInput): HobpackIssue[] {
   const issues: HobpackIssue[] = [];
   const raw = input.text;
@@ -215,9 +263,11 @@ export function scanText(input: ScanInput): HobpackIssue[] {
     for (const body of haystack) {
       rule.pattern.lastIndex = 0;
       let match: RegExpExecArray | null;
+      let count = 0;
       while ((match = rule.pattern.exec(body))) {
         if (rule.accept && !rule.accept(match)) continue;
         hit = true;
+        count += 1;
         issues.push({
           severity: rule.severity,
           code: rule.code,
@@ -226,24 +276,49 @@ export function scanText(input: ScanInput): HobpackIssue[] {
           ...(input.field ? { field: input.field } : {}),
           line: lineAt(body, match.index),
           ...(rule.action ? { action: rule.action } : {}),
+          ...(input.withMasked ? { masked: rule.mask ? rule.mask(match) : maskDefault(match) } : {}),
+          ...(rule.scope ? { scope: rule.scope } : {}),
         });
-        break;
+        if (!input.all || count >= 20) break;
       }
       if (hit) break;
+    }
+  }
+  // 其他助手名字：发布前在本机提示，不展示给安装者（scope: "publish"）
+  const names = [...new Set((input.foreignNames ?? []).map((name) => name.trim()).filter((name) => [...name].length >= 2))];
+  if (names.length) {
+    for (const name of names) {
+      let foundAt = -1;
+      let foundBody = "";
+      for (const body of candidates) {
+        const at = body.indexOf(name);
+        if (at >= 0) { foundAt = at; foundBody = body; break; }
+      }
+      if (foundAt < 0) continue;
+      issues.push({
+        severity: "warn",
+        code: "scan.name.other-assistant",
+        message: "提到了本机其他助手的名字",
+        path: input.path,
+        ...(input.field ? { field: input.field } : {}),
+        line: lineAt(foundBody, foundAt),
+        ...(input.withMasked ? { masked: maskValue(name) } : {}),
+        scope: "publish",
+      });
     }
   }
   return issues;
 }
 
 /** 把一份 JSON 里的所有键和字符串取出来逐字段扫（定位到字段路径）。 */
-export function scanJson(value: unknown, path: string, field = "", depth = 0): HobpackIssue[] {
+export function scanJson(value: unknown, path: string, field = "", depth = 0, options: Omit<ScanInput, "path" | "text" | "field"> = {}): HobpackIssue[] {
   if (depth > 16) return [];
-  if (typeof value === "string") return scanText({ path, text: value, field: field || undefined });
-  if (Array.isArray(value)) return value.flatMap((item, index) => scanJson(item, path, `${field}[${index}]`, depth + 1));
+  if (typeof value === "string") return scanText({ ...options, path, text: value, field: field || undefined });
+  if (Array.isArray(value)) return value.flatMap((item, index) => scanJson(item, path, `${field}[${index}]`, depth + 1, options));
   if (value && typeof value === "object") {
     return Object.entries(value as Record<string, unknown>).flatMap(([key, item]) => [
-      ...scanText({ path, text: key, field: `${field}.${key}`.replace(/^\./, "") }),
-      ...scanJson(item, path, `${field}.${key}`.replace(/^\./, ""), depth + 1),
+      ...scanText({ ...options, path, text: key, field: `${field}.${key}`.replace(/^\./, "") }),
+      ...scanJson(item, path, `${field}.${key}`.replace(/^\./, ""), depth + 1, options),
     ]);
   }
   return [];

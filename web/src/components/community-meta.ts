@@ -100,6 +100,8 @@ export function communityErrorText(error: unknown): string {
     case "COMMUNITY_KIND_CHANGED": return t("作者把这个包从助手改成了群（或反之），同一个 id 不能换类型。");
     case "COMMUNITY_UPGRADE_BLOCKED": return t("目标助手还有任务在跑，等任务结束再升级。");
     case "COMMUNITY_SNAPSHOT_UNAVAILABLE": return t("找不到这次升级前的快照，无法安全回滚。");
+    case "COMMUNITY_SCAN_BLOCKED": return t("包里有必须先处理的内容，逐条确认后才能发布。");
+    case "COMMUNITY_SCAN_UNACKNOWLEDGED": return t("还有敏感内容没有逐条确认，请先完成扫描确认。");
     case "HOBPACK_APPROVAL_REQUIRED": return t("还有脚本没有逐条确认。");
     case "HOBPACK_HASH_MISMATCH": return t("隔离区里的文件内容和导入时不一致，拒绝启用。");
     case "HOBPACK_CONFLICT": return error.message;

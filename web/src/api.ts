@@ -26,6 +26,8 @@ import type {
   CommunityListResult,
   CommunityLocalInstallRecordV1,
   CommunityPackContent,
+  CommunityPublishPreview,
+  CommunityPublishPreviewRequest,
   CommunityPublishRequest,
   CommunityPublishResult,
   CommunityRollbackRequest,
@@ -1159,6 +1161,10 @@ export const community = {
   /** 下载 + 校验 + 建导入暂存；返回的东西和上传文件后的检查结果一样。 */
   install(id: string, version?: string): Promise<CommunityInstallResult> {
     return req<CommunityInstallResult>(`/api/community/install/${encodeURIComponent(id)}`, json(version ? { version } : {}, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 发布前预览：同一份字节的「别人会看到什么」+ 敏感命中（含掩码）+ ackToken。 */
+  publishPreview(body: CommunityPublishPreviewRequest): Promise<CommunityPublishPreview> {
+    return req<CommunityPublishPreview>("/api/community/publish/preview", json(body, "POST", COMMUNITY_WRITE_HEADERS));
   },
   publish(body: CommunityPublishRequest): Promise<CommunityPublishResult> {
     return req<CommunityPublishResult>("/api/community/publish", json(body, "POST", COMMUNITY_WRITE_HEADERS));

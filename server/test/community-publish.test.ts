@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { COMMUNITY_ERROR_CODES, COMMUNITY_TOKEN_SECRET } from "../../shared/community.ts";
+import { COMMUNITY_ERROR_CODES, COMMUNITY_TOKEN_SECRET, type CommunityPublishRequest } from "../../shared/community.ts";
 import { previewExport } from "../src/hobpack-export.ts";
 import { writeSecret } from "../src/secrets.ts";
 import { makeHob, type TestHob } from "./helpers.ts";
@@ -105,13 +105,22 @@ async function exportId(hob: TestHob): Promise<string> {
   return preview.exportId;
 }
 
+/** 先走发布前预览拿 ackToken，再带 scanAck 发布（和前端流程一致）。 */
+async function publishWithAck(hob: TestHob, request: CommunityPublishRequest) {
+  const scanAck = request.metadata.scanAck ?? (await hob.runtime.communityPublisher.preview({
+    ...(request.exportId ? { exportId: request.exportId } : {}),
+    ...(request.packageBase64 ? { packageBase64: request.packageBase64 } : {}),
+  })).ackToken;
+  return hob.runtime.communityPublisher.publish({ ...request, metadata: { ...request.metadata, scanAck } });
+}
+
 const githubCalls = (calls: Call[]) => calls.filter((call) => call.url.startsWith("https://api.github.com") || call.url.startsWith(UPLOAD));
 
 describe("社区投稿", () => {
   it("上传 Release 附件并用 Contents API 写 index.json（带 sha、分支和提交说明）", async () => {
     const { hob, github } = setup();
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
-    const result = await hob.runtime.communityPublisher.publish({
+    const result = await publishWithAck(hob, {
       exportId: await exportId(hob),
       metadata: { id: "weekly", name: "周报助手", summary: "整理要点并起草周报", category: "效率", tags: ["写作", "总结"], license: "MIT", version: "1.0.0", releaseNotes: "首发" },
     });
@@ -177,11 +186,11 @@ describe("社区投稿", () => {
     const metadata = { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT", version: "1.0.0" };
     // 同一个 exportId 重试（前端失败重试就是这样）
     const id = await exportId(hob);
-    const first = await hob.runtime.communityPublisher.publish({ exportId: id, metadata });
+    const first = await publishWithAck(hob, { exportId: id, metadata });
     const releaseCalls = github.state.calls.filter((call) => call.method === "POST" && call.url === `${API}/releases`).length;
     const putCalls = github.state.calls.filter((call) => call.method === "PUT").length;
 
-    const second = await hob.runtime.communityPublisher.publish({ exportId: id, metadata });
+    const second = await publishWithAck(hob, { exportId: id, metadata });
     expect(second.alreadyPublished).toBe(true);
     expect(second.sha256).toBe(first.sha256);
     expect(second.downloadUrl).toBe(first.downloadUrl);
@@ -193,11 +202,11 @@ describe("社区投稿", () => {
     const { hob } = setup();
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
     const metadata = { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT", version: "1.0.0" };
-    await hob.runtime.communityPublisher.publish({ exportId: await exportId(hob), metadata });
+    await publishWithAck(hob, { exportId: await exportId(hob), metadata });
     // 改一下助手的职责，包内容就变了（同名同版本）
     const assistant = hob.runtime.store.assistant("writer")!;
     hob.runtime.store.saveAssistant({ ...assistant, duty: "换个职责" });
-    await expect(hob.runtime.communityPublisher.publish({ exportId: await exportId(hob), metadata }))
+    await expect(publishWithAck(hob, { exportId: await exportId(hob), metadata }))
       .rejects.toMatchObject({ status: 409, code: COMMUNITY_ERROR_CODES.versionConflict });
   });
 
@@ -205,8 +214,8 @@ describe("社区投稿", () => {
     const { hob, github } = setup();
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
     const base = { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT" };
-    await hob.runtime.communityPublisher.publish({ exportId: await exportId(hob), metadata: { ...base, version: "1.0.0" } });
-    await hob.runtime.communityPublisher.publish({ exportId: await exportId(hob), metadata: { ...base, version: "1.0.1" } });
+    await publishWithAck(hob, { exportId: await exportId(hob), metadata: { ...base, version: "1.0.0" } });
+    await publishWithAck(hob, { exportId: await exportId(hob), metadata: { ...base, version: "1.0.1" } });
 
     const written = JSON.parse(github.state.index!);
     expect(written.packages.map((item: { version: string }) => item.version)).toEqual(["1.0.0", "1.0.1"]);
@@ -229,9 +238,9 @@ describe("社区投稿", () => {
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
     const metadata = { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT", version: "1.0.0" };
     const id = await exportId(hob);
-    await hob.runtime.communityPublisher.publish({ exportId: id, metadata });
+    await publishWithAck(hob, { exportId: id, metadata });
     await hob.runtime.communityPublisher.withdraw("weekly");
-    await expect(hob.runtime.communityPublisher.publish({ exportId: id, metadata }))
+    await expect(publishWithAck(hob, { exportId: id, metadata }))
       .rejects.toMatchObject({ status: 409, code: COMMUNITY_ERROR_CODES.versionConflict });
   });
 
@@ -252,7 +261,9 @@ describe("社区投稿", () => {
     }) as typeof fetch;
     const publisher = new (hob.runtime.communityPublisher.constructor as typeof import("../src/community-publish.ts").CommunityPublisher)(hob.home, hob.runtime.community, { fetchImpl: wrapped });
 
-    const result = await publisher.publish({ exportId: await exportId(hob), metadata: { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT", version: "1.0.0" } });
+    const id = await exportId(hob);
+    const scanAck = (await publisher.preview({ exportId: id })).ackToken;
+    const result = await publisher.publish({ exportId: id, metadata: { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT", version: "1.0.0", scanAck } });
     expect(result.alreadyPublished).toBe(false);
     const written = JSON.parse(github.state.index!);
     // 别人写的条目还在，我们的新条目追加进去
@@ -261,7 +272,7 @@ describe("社区投稿", () => {
 
   it("令牌没配：明确报错并提示先配置；令牌只写不读回", async () => {
     const { hob } = setup();
-    await expect(hob.runtime.communityPublisher.publish({ exportId: await exportId(hob), metadata: { name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT" } }))
+    await expect(publishWithAck(hob, { exportId: await exportId(hob), metadata: { name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT" } }))
       .rejects.toMatchObject({ status: 400, code: COMMUNITY_ERROR_CODES.tokenMissing });
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
     expect(hob.runtime.community.settings()).not.toHaveProperty("token");
@@ -272,22 +283,22 @@ describe("社区投稿", () => {
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
     const id = await exportId(hob);
     const base = { id: "weekly", name: "周报助手", summary: "", category: "效率", tags: [], version: "1.0.0" };
-    await expect(hob.runtime.communityPublisher.publish({ exportId: id, metadata: { ...base } }))
+    await expect(publishWithAck(hob, { exportId: id, metadata: { ...base } }))
       .rejects.toMatchObject({ status: 400, code: COMMUNITY_ERROR_CODES.metadata });
-    await expect(hob.runtime.communityPublisher.publish({ exportId: id, metadata: { ...base, license: "GPL-3.0" } }))
+    await expect(publishWithAck(hob, { exportId: id, metadata: { ...base, license: "GPL-3.0" } }))
       .rejects.toMatchObject({ status: 400, code: COMMUNITY_ERROR_CODES.metadata });
-    await expect(hob.runtime.communityPublisher.publish({ exportId: id, metadata: { ...base, license: "MIT", category: "瞎写" } }))
+    await expect(publishWithAck(hob, { exportId: id, metadata: { ...base, license: "MIT", category: "瞎写" } }))
       .rejects.toMatchObject({ status: 400, code: COMMUNITY_ERROR_CODES.metadata });
-    await expect(hob.runtime.communityPublisher.publish({ exportId: id, metadata: { ...base, license: "MIT", version: "1.0" } }))
+    await expect(publishWithAck(hob, { exportId: id, metadata: { ...base, license: "MIT", version: "1.0" } }))
       .rejects.toMatchObject({ status: 400, code: COMMUNITY_ERROR_CODES.metadata });
-    await expect(hob.runtime.communityPublisher.publish({ exportId: "ex-nope", metadata: { ...base, license: "MIT" } }))
+    await expect(publishWithAck(hob, { exportId: "ex-nope", metadata: { ...base, license: "MIT" } }))
       .rejects.toMatchObject({ status: 410, code: COMMUNITY_ERROR_CODES.exportExpired });
   });
 
   it("不是 .hobpack 的字节直接拒绝，不会传到 GitHub", async () => {
     const { hob, github } = setup();
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
-    await expect(hob.runtime.communityPublisher.publish({
+    await expect(publishWithAck(hob, {
       packageBase64: Buffer.from("not a zip").toString("base64"),
       metadata: { name: "周报助手", summary: "", category: "效率", tags: [], license: "MIT" },
     })).rejects.toMatchObject({ status: 422, code: COMMUNITY_ERROR_CODES.metadata });

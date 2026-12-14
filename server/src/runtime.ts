@@ -241,6 +241,8 @@ export function createRuntime(options: CreateRuntimeOptions): HobRuntime {
   });
   runtime.communityPublisher = new CommunityPublisher(options.home, runtime.community, {
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    // 发布前扫描「提到了本机其他助手」用；主助手（Hob）不算
+    localAssistantNames: () => runtime.store.assistants().filter((assistant) => !assistant.primary).map((assistant) => assistant.name),
   });
   plugins.store.onChanged = () => runtime.pluginUpdates.refresh();
   plugins.store.sources.onChanged = () => runtime.pluginUpdates.refresh();

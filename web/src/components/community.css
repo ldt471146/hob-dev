@@ -266,3 +266,25 @@
 .community-content-member-tags, .community-content-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .community-content-rule { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border-radius: 9px; background: var(--field); }
 .community-content-rule-text { flex: 1; min-width: 0; color: var(--text); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+
+/* ---------- 发布前扫描确认（§5.3） ---------- */
+.share-public-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.share-public-section { border-radius: 10px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); padding: 8px 11px; }
+.share-public-section > summary { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.share-public-section > summary::-webkit-details-marker { display: none; }
+.share-public-title { font-size: 13px; font-weight: 500; }
+.share-public-section .community-content-text { margin-top: 8px; }
+.share-scan-group { margin-top: 10px; }
+.share-scan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--text2); }
+.share-scan-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.share-scan-hit { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border-radius: 10px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); cursor: pointer; }
+.share-scan-hit.block { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--danger) 45%, transparent); }
+.share-scan-hit > input { width: 15px; height: 15px; margin-top: 2px; flex: none; accent-color: var(--accent); }
+.share-scan-hit-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.share-scan-hit-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.share-scan-badge { padding: 1px 6px; border-radius: 999px; font-size: 11px; }
+.share-scan-badge.block { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.share-scan-badge.warn { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.share-scan-scope { color: var(--text3); font-size: 11px; }
+.share-scan-hit-meta { color: var(--text3); font-size: 11.5px; overflow-wrap: anywhere; }
+.share-scan-hit-masked { align-self: flex-start; padding: 2px 6px; border-radius: 6px; background: var(--bg); font: 12px/1.5 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }

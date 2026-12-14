@@ -2,10 +2,10 @@
 // 预检复用 /api/packs/export/preview 的 exportId，重试同一个 exportId 是幂等的（服务端按哈希去重）。
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { t } from "../../../shared/i18n.ts";
-import { COMMUNITY_DEFAULT_CATEGORY, communityIdFromName, communityIdValid, type CommunityPublishResult, type CommunitySettingsView } from "../../../shared/community.ts";
+import { COMMUNITY_DEFAULT_CATEGORY, communityIdFromName, communityIdValid, type CommunityPublishPreview, type CommunityPublishResult, type CommunityScanHit, type CommunitySettingsView } from "../../../shared/community.ts";
 import type { HobpackExportPreview } from "../../../shared/hobpack.ts";
 import { isSemver } from "../../../shared/plugin-version.ts";
-import { community, hobpack } from "../api.ts";
+import { ApiError, community, hobpack } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtBytes, fmtWhen } from "../util.ts";
 import { useApp } from "../store.ts";
@@ -17,7 +17,11 @@ import "./hobpack.css";
 import "./community.css";
 
 type Target = { kind: "assistant" | "group"; id: string };
-type Phase = "pick" | "loading" | "check" | "form" | "sending" | "done" | "error";
+type Phase = "pick" | "loading" | "check" | "form" | "confirm" | "sending" | "done" | "error";
+
+function hitKey(hit: CommunityScanHit, index: number): string {
+  return `${index}:${hit.code}:${hit.path}:${hit.field ?? ""}:${hit.line ?? 0}`;
+}
 
 const MAX_NAME = 40;
 const MAX_SUMMARY = 500;
@@ -59,6 +63,9 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
   const [includeMemory, setIncludeMemory] = useState(true);
   const [includeKnowledge, setIncludeKnowledge] = useState(true);
   const [result, setResult] = useState<CommunityPublishResult | null>(null);
+  const [scanPreview, setScanPreview] = useState<CommunityPublishPreview | null>(null);
+  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+  const [scanLoading, setScanLoading] = useState(false);
 
   // 表单
   const [name, setName] = useState("");
@@ -95,6 +102,8 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
     let live = true;
     setPhase("loading");
     setError("");
+    setScanPreview(null);
+    setConfirmed({});
     void (async () => {
       try {
         const next = await hobpack.exportPreview({ kind: chosen.kind, id: chosen.id, selection: { includeMemory, includeKnowledge } });
@@ -132,6 +141,17 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
 
   const blocked = Boolean(preview?.blocked);
   const canSubmit = Boolean(preview?.exportId) && !blocked && !problems.length && phase !== "sending";
+  const scanHits = scanPreview?.hits ?? [];
+  const scanEntries = scanHits.map((hit, index) => ({ hit, key: hitKey(hit, index) }));
+  const pendingCount = scanEntries.filter(({ key }) => !confirmed[key]).length;
+  const allConfirmed = scanEntries.length === 0 || pendingCount === 0;
+  const confirmAllWarn = () => {
+    setConfirmed((prev) => {
+      const next = { ...prev };
+      for (const { hit, key } of scanEntries) if (hit.severity === "warn") next[key] = true;
+      return next;
+    });
+  };
 
   const addTag = () => {
     const value = tagDraft.trim().replace(/[,，]/g, "");
@@ -142,8 +162,39 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
     setTags([...tags, value]);
   };
 
+  const goConfirm = async () => {
+    if (!preview?.exportId) {
+      setError(t("还没有导出快照，请返回重新预检。"));
+      return;
+    }
+    if (problems.length) return;
+    setError("");
+    setScanLoading(true);
+    try {
+      const next = await community.publishPreview({ exportId: preview.exportId });
+      setScanPreview(next);
+      setConfirmed({});
+      setPhase("confirm");
+    } catch (failure) {
+      setError(communityErrorText(failure));
+    } finally {
+      setScanLoading(false);
+    }
+  };
+
   const submit = async () => {
-    if (!preview?.exportId) return;
+    if (!preview?.exportId) {
+      setError(t("还没有导出快照，请返回重新预检。"));
+      return;
+    }
+    if (!scanPreview) {
+      setError(t("还没有完成敏感信息扫描，请先返回预检并完成确认。"));
+      return;
+    }
+    if (pendingCount > 0) {
+      setError(t("还有 {n} 条敏感信息没有逐条确认。", { n: pendingCount }));
+      return;
+    }
     setPhase("sending");
     setError("");
     try {
@@ -160,13 +211,20 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
           version: version.trim(),
           ...(sourceUrl.trim() ? { sourceUrl: sourceUrl.trim() } : {}),
           ...(releaseNotes.trim() ? { releaseNotes: releaseNotes.trim() } : {}),
+          scanAck: scanPreview.ackToken,
         },
       });
       setResult(published);
       setPhase("done");
     } catch (failure) {
       setError(communityErrorText(failure));
-      setPhase("form");
+      if (failure instanceof ApiError && (failure.code === "COMMUNITY_SCAN_BLOCKED" || failure.code === "COMMUNITY_SCAN_UNACKNOWLEDGED")) {
+        setScanPreview(null);
+        setConfirmed({});
+        setPhase("form");
+      } else {
+        setPhase("confirm");
+      }
     }
   };
 
@@ -299,9 +357,9 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         <div className="plugin-sub">{t("预检：下面几项是打包时顺手查出来的，确认没问题再填信息。")}</div>
         <div className="share-checks">
           <CheckRow
-            tone={blocks.length ? "bad" : warns.length ? "warn" : "ok"}
-            title={blocks.length ? t("有 {n} 处必须先处理", { n: blocks.length }) : warns.length ? t("有 {n} 处提醒", { n: warns.length }) : t("没有发现敏感内容")}
-            detail={blocks.length || warns.length ? undefined : t("没有邮箱、密钥、绝对路径这类会被别人看到的内容。")}
+            tone={blocks.length || warns.length ? "warn" : "ok"}
+            title={blocks.length ? t("有 {n} 处敏感内容，发布前要逐条确认", { n: blocks.length }) : warns.length ? t("有 {n} 处提醒", { n: warns.length }) : t("没有发现敏感内容")}
+            detail={blocks.length || warns.length ? t("导出不会挡住你，下一步会列出全文和每一条命中，逐条勾选确认后才能发布。") : t("没有邮箱、密钥、绝对路径这类会被别人看到的内容。")}
           />
           <CheckRow
             tone={scripts ? "warn" : "ok"}
@@ -341,12 +399,12 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         </div>
         {includeMemory && preview.summary.memoryItems?.length ? <div className="hobpack-note">{t("将分享的记忆：{items}", { items: preview.summary.memoryItems.map((item) => `${item.title}（${item.chars}）`).join("、") })}</div> : null}
         {includeKnowledge && preview.summary.knowledgeItems?.length ? <div className="hobpack-note">{t("将分享的知识库资料：{items}", { items: preview.summary.knowledgeItems.map((item) => `${item.name} · ${item.collection} · ${item.chars}`).join("；") })}</div> : null}
-        {issues.length ? <HobpackIssues issues={issues} compact /> : null}
-        {blocks.length ? <div className="badline" role="alert">{t("先按上面的提示处理掉阻断项，再回来分享。")}</div> : null}
+        {issues.length ? <HobpackIssues issues={issues} compact exportMode /> : null}
+        {blocks.length ? <div className="hobpack-note">{t("这些敏感内容会在发布前确认页逐条列出；全部勾选确认后才能提交。")}</div> : null}
         {!preview.exportId ? <div className="badline" role="alert">{t("没有拿到导出快照，重新预检一次再投稿。")}</div> : null}
         <div className="plugin-actions">
           <button className="hob-btn" onClick={onClose}>{t("取消")}</button>
-          <button className="hob-btn hob-btn-primary" disabled={blocks.length > 0 || tooBig || !preview.exportId} onClick={() => setPhase("form")}>{t("继续")}</button>
+          <button className="hob-btn hob-btn-primary" disabled={tooBig || !preview.exportId} onClick={() => setPhase("form")}>{t("继续")}</button>
         </div>
       </div>
     );
@@ -355,6 +413,105 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
   const fieldError = (field: string) => problems.find((problem) => problem.field === field)?.text;
   const categoryOptions = (settings?.categories ?? [COMMUNITY_DEFAULT_CATEGORY]).map((item) => ({ value: item, label: item }));
   const licenseOptions = (settings?.licenses ?? ["MIT"]).map((item) => ({ value: item, label: item }));
+
+  if ((phase === "confirm" || phase === "sending") && scanPreview) {
+    const blockEntries = scanEntries.filter(({ hit }) => hit.severity === "block");
+    const warnEntries = scanEntries.filter(({ hit }) => hit.severity === "warn");
+    const renderHit = ({ hit, key }: { hit: CommunityScanHit; key: string }) => (
+      <label className={`share-scan-hit ${hit.severity}`} key={key}>
+        <input
+          type="checkbox"
+          checked={Boolean(confirmed[key])}
+          onChange={(event) => setConfirmed((prev) => ({ ...prev, [key]: event.target.checked }))}
+        />
+        <span className="share-scan-hit-main">
+          <span className="share-scan-hit-title">
+            <span className={`share-scan-badge ${hit.severity}`}>{hit.severity === "block" ? t("必须确认") : t("建议确认")}</span>
+            {hit.title}
+            {hit.scope === "publish" ? <span className="share-scan-scope">{t("仅本机提示")}</span> : null}
+          </span>
+          <span className="share-scan-hit-meta">
+            {hit.path}{hit.line ? `:${hit.line}` : ""}{hit.field ? ` · ${hit.field}` : ""}
+          </span>
+          {hit.masked ? <code className="share-scan-hit-masked">{hit.masked}</code> : null}
+        </span>
+      </label>
+    );
+    return (
+      <div className="hobpack-page community-share">
+        {back}
+        <div className="plugin-title">{t("发布前确认「{name}」", { name: name.trim() || preview.summary.name })}</div>
+        <div className="plugin-sub">{t("下面是你发布后别人会看到的内容，以及扫描到的敏感信息。逐条勾选确认后才会提交。")}</div>
+
+        <div className="share-checks">
+          <CheckRow
+            tone={scanPreview.counts.block ? "bad" : scanPreview.counts.warn ? "warn" : "ok"}
+            title={scanPreview.counts.block
+              ? t("有 {n} 处必须逐条确认", { n: scanPreview.counts.block })
+              : scanPreview.counts.warn
+                ? t("有 {n} 处建议确认", { n: scanPreview.counts.warn })
+                : t("没有发现敏感内容")}
+            detail={t("掩码片段只在本机显示，不会写进社区索引。")}
+          />
+        </div>
+
+        <div className="community-content-group">
+          <div className="community-content-group-title">{t("别人会看到什么")}{scanPreview.publicTextTruncated ? <span className="community-content-meta">{t("已截断")}</span> : null}</div>
+          {scanPreview.publicText.length ? (
+            <div className="share-public-list">
+              {scanPreview.publicText.map((section) => (
+                <details className="share-public-section" key={section.path} open>
+                  <summary>
+                    <span className="share-public-title">{section.title}</span>
+                    <span className="community-content-meta">{section.path} · {t("{n} 字", { n: section.chars })}{section.truncated ? ` · ${t("已截断")}` : ""}</span>
+                  </summary>
+                  <pre className="community-content-text">{section.text}</pre>
+                </details>
+              ))}
+            </div>
+          ) : <div className="hobpack-note">{t("包里没有可预览的文本内容。")}</div>}
+        </div>
+
+        {scanEntries.length ? (
+          <div className="community-content-group">
+            <div className="community-content-group-title">{t("敏感信息逐条确认")}</div>
+            {blockEntries.length ? (
+              <section className="share-scan-group">
+                <div className="share-scan-head">
+                  <span>{t("必须处理（逐条勾选）· {n} 条", { n: blockEntries.length })}</span>
+                </div>
+                <div className="share-scan-list">{blockEntries.map(renderHit)}</div>
+              </section>
+            ) : null}
+            {warnEntries.length ? (
+              <section className="share-scan-group">
+                <div className="share-scan-head">
+                  <span>{t("建议处理 · {n} 条", { n: warnEntries.length })}</span>
+                  <button type="button" className="hob-btn" onClick={confirmAllWarn}>{t("全部确认（仅建议项）")}</button>
+                </div>
+                <div className="share-scan-list">{warnEntries.map(renderHit)}</div>
+              </section>
+            ) : null}
+          </div>
+        ) : (
+          <div className="hobpack-note">{t("没有发现敏感信息，可以直接确认并发布。")}</div>
+        )}
+
+        {error ? <div className="badline" role="alert">{error}</div> : null}
+        {!allConfirmed ? (
+          <div className="hobpack-note" role="status">{t("还有 {n} 条没有确认，全部勾选后才能发布。", { n: pendingCount })}</div>
+        ) : null}
+
+        <div className="hobpack-submit">
+          <button type="button" className="hob-btn" onClick={() => setPhase("form")} disabled={phase === "sending"}>{t("返回修改")}</button>
+          <button type="button" className="hob-btn hob-btn-primary" disabled={!allConfirmed || phase === "sending"} onClick={() => void submit()}>
+            {phase === "sending" ? <Icon name="spin" size={14} className="spin" /> : null}
+            {allConfirmed ? t("确认并发布") : t("还有 {n} 条没确认", { n: pendingCount })}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="hobpack-page community-share">
@@ -464,9 +621,9 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
 
       <div className="hobpack-submit">
         <button type="button" className="hob-btn" onClick={() => setPhase("check")}>{t("返回预检")}</button>
-        <button type="button" className="hob-btn hob-btn-primary" disabled={!canSubmit} onClick={() => void submit()}>
-          {phase === "sending" ? <Icon name="spin" size={14} className="spin" /> : null}
-          {t("提交")}
+        <button type="button" className="hob-btn hob-btn-primary" disabled={!canSubmit || scanLoading} onClick={() => void goConfirm()}>
+          {scanLoading ? <Icon name="spin" size={14} className="spin" /> : null}
+          {scanLoading ? t("正在扫描…") : t("下一步：确认敏感内容")}
         </button>
       </div>
       {problems.length ? (

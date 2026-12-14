@@ -182,6 +182,10 @@ export interface HobpackIssue {
   action?: "removed" | "skipped" | "replaced" | "review" | "blocked";
   /** 汇总类问题（如「47 篇知识库文档未打包」）的明细清单，点开能看。 */
   items?: string[];
+  /** 掩码后的命中片段（只在发布前预览里返回；导出/导入的 issue 不带）。 */
+  masked?: string;
+  /** 命中作用域：pack 会展示给安装者，publish 只在本机发布前提示。 */
+  scope?: "pack" | "publish";
 }
 
 export interface HobpackExportSummary {

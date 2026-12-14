@@ -10,12 +10,17 @@ import {
   communityIdFromName,
   communityIdValid,
   communityLicenseAllowed,
+  communityScanAck,
   communityTagsOf,
   normalizeCommunityIndex,
+  type CommunityInspection,
   type CommunityPackageVersion,
   type CommunityPublishMetadata,
+  type CommunityPublishPreview,
+  type CommunityPublishPreviewRequest,
   type CommunityPublishRequest,
   type CommunityPublishResult,
+  type CommunityScanHit,
   type CommunityWithdrawResult,
 } from "../../shared/community.ts";
 import { t } from "../../shared/i18n.ts";
@@ -23,6 +28,7 @@ import { isSemver } from "../../shared/plugin-version.ts";
 import { CommunityError } from "./community-errors.ts";
 import { communityToken, type CommunityIndex } from "./community-index.ts";
 import { summarizePack } from "./community-package.ts";
+import { publicTextSections, scanPackForPublish } from "./community-publish-scan.ts";
 import { takeExport } from "./hobpack-export.ts";
 
 const API_BASE = "https://api.github.com";
@@ -31,12 +37,23 @@ const INDEX_PATH = "index.json";
 const DEFAULT_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 const DEFAULT_INDEX_NAME = "Hob 社区";
+/** 发布预览发出的 ackToken 在服务端保留多久。 */
+const ACK_TTL_MS = 30 * 60 * 1000;
+const MAX_ACKS = 64;
+
+interface PendingAck {
+  packageSha256: string;
+  codes: string[];
+  expiresAt: number;
+}
 
 interface GitHubOptions {
   fetchImpl?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
   uploadTimeoutMs?: number;
+  /** 本机助手名字：用于发布前扫描「提到了其他助手」（scope: publish）。 */
+  localAssistantNames?: () => string[];
 }
 
 interface RemoteIndex {
@@ -77,15 +94,59 @@ export class CommunityPublisher {
   private readonly now: () => number;
   private readonly timeoutMs: number;
   private readonly uploadTimeoutMs: number;
+  private readonly localAssistantNames?: () => string[];
+  /** 服务端记的 ackToken（短期过期）：只有本机预览发出的令牌才能通过。 */
+  private readonly acks = new Map<string, PendingAck>();
 
   constructor(readonly home: string, private readonly index: CommunityIndex, options: GitHubOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.uploadTimeoutMs = options.uploadTimeoutMs ?? UPLOAD_TIMEOUT_MS;
+    this.localAssistantNames = options.localAssistantNames;
   }
 
   // ---------- 投稿 ----------
+
+  /** 发布前预览：对将要发布的同一份字节跑摘要 + 扫描，返回「别人会看到什么」和 ackToken。 */
+  async preview(request: CommunityPublishPreviewRequest): Promise<CommunityPublishPreview> {
+    const { bytes } = this.resolveBytes(request);
+    if (bytes.byteLength > COMMUNITY_PACKAGE_MAX_BYTES) throw new CommunityError(413, COMMUNITY_ERROR_CODES.tooLarge, t("包太大了，最多 10 MiB。"));
+    const packageSha256 = sha256Hex(bytes);
+    let inspection: CommunityInspection;
+    try {
+      inspection = summarizePack(bytes);
+    } catch (error) {
+      throw new CommunityError(422, COMMUNITY_ERROR_CODES.metadata, t("这个包不能投稿：{error}", { error: reason(error) }));
+    }
+    const kind = inspection.kind;
+    if (kind !== "assistant" && kind !== "group") throw new CommunityError(422, COMMUNITY_ERROR_CODES.metadata, t("这个包的类型不对。"));
+    const { hits, counts } = scanPackForPublish(bytes, { foreignNames: this.foreignNames(inspection) });
+    const codes = [...new Set(hits.map((hit) => hit.code))].sort();
+    const ackToken = communityScanAck(packageSha256, codes);
+    const expiresAt = this.now() + ACK_TTL_MS;
+    this.sweepAcks();
+    while (this.acks.size >= MAX_ACKS) {
+      const oldest = [...this.acks.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt)[0];
+      if (!oldest) break;
+      this.acks.delete(oldest[0]);
+    }
+    this.acks.set(ackToken, { packageSha256, codes, expiresAt });
+    const { sections, truncated } = publicTextSections(bytes, inspection);
+    return {
+      packageSha256,
+      size: bytes.byteLength,
+      kind,
+      inspection,
+      hits,
+      counts,
+      ackToken,
+      blocked: counts.block > 0,
+      publicText: sections,
+      publicTextTruncated: truncated,
+      expiresAt: new Date(expiresAt).toISOString(),
+    };
+  }
 
   async publish(request: CommunityPublishRequest): Promise<CommunityPublishResult> {
     const settings = this.index.settings();
@@ -109,6 +170,10 @@ export class CommunityPublisher {
     });
     const id = meta.id ?? communityIdFromName(meta.name);
     if (!communityIdValid(id)) throw new CommunityError(400, COMMUNITY_ERROR_CODES.metadata, t("包标识只能用字母、数字、点、横线和下划线，最多 64 个字符。"));
+
+    // 扫描闸门：不信客户端，自己把这份字节重扫一遍，再核对逐条确认令牌。
+    const scan = scanPackForPublish(bytes, { foreignNames: this.foreignNames(pack) });
+    this.verifyScanAck(sha256, scan.hits, scan.counts, request.metadata?.scanAck);
 
     const remote = await this.readIndex(token, settings.repo, settings.branch);
     const sameId = remote.packages.filter((entry) => entry.id.toLowerCase() === id.toLowerCase());
@@ -251,7 +316,7 @@ export class CommunityPublisher {
     return { ...(id ? { id } : {}), name, summary, author, version, category, tags, license, ...(sourceUrl ? { sourceUrl } : {}), ...(releaseNotes ? { releaseNotes } : {}) };
   }
 
-  private resolveBytes(request: CommunityPublishRequest): { bytes: Uint8Array } {
+  private resolveBytes(request: { exportId?: string; packageBase64?: string }): { bytes: Uint8Array } {
     if (request.exportId) {
       const snapshot = takeExport(request.exportId);
       if (!snapshot) throw new CommunityError(410, COMMUNITY_ERROR_CODES.exportExpired, t("导出快照已过期，请重新导出再投稿。"));
@@ -264,6 +329,45 @@ export class CommunityPublisher {
       return { bytes };
     }
     throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("缺少 exportId 或包内容。"));
+  }
+
+  private foreignNames(inspection: CommunityInspection): string[] {
+    const local = this.localAssistantNames?.() ?? [];
+    if (!local.length) return [];
+    const own = new Set([
+      inspection.name ?? "",
+      ...(inspection.members?.map((member) => member.name) ?? []),
+    ].map((name) => name.trim().toLowerCase()).filter(Boolean));
+    return [...new Set(local.map((name) => name.trim()).filter((name) => [...name].length >= 2 && !own.has(name.toLowerCase())))];
+  }
+
+  private sweepAcks(): void {
+    const now = this.now();
+    for (const [token, record] of this.acks) if (record.expiresAt <= now) this.acks.delete(token);
+  }
+
+  /** 重算 ackToken 并核对服务端记录；换字节、换命中集合、过期或没确认都会拒绝。 */
+  private verifyScanAck(packageSha256: string, hits: CommunityScanHit[], counts: { block: number; warn: number }, ack: unknown): void {
+    const codes = [...new Set(hits.map((hit) => hit.code))].sort();
+    const expected = communityScanAck(packageSha256, codes);
+    const provided = typeof ack === "string" ? ack.trim() : "";
+    const record = provided ? this.acks.get(provided) : undefined;
+    const recordValid = Boolean(
+      record
+      && record.expiresAt > this.now()
+      && record.packageSha256 === packageSha256
+      && record.codes.length === codes.length
+      && record.codes.every((code, index) => code === codes[index]),
+    );
+    if (provided && provided === expected && recordValid) return;
+    const extra = { hits, counts };
+    if (provided && provided === expected && !recordValid) {
+      throw new CommunityError(422, COMMUNITY_ERROR_CODES.scanUnacknowledged, t("敏感内容确认已过期或无效，请重新预检后再发布。"), extra);
+    }
+    if (counts.block > 0) {
+      throw new CommunityError(400, COMMUNITY_ERROR_CODES.scanBlocked, t("包里有必须先处理的内容，逐条确认后才能发布。"), extra);
+    }
+    throw new CommunityError(422, COMMUNITY_ERROR_CODES.scanUnacknowledged, t("还有敏感内容没有逐条确认，请先完成扫描确认。"), extra);
   }
 
   private requireToken(): string {

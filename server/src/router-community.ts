@@ -99,14 +99,14 @@ function listQuery(c: Context): CommunityListQuery {
   };
 }
 
-function publishBody(value: unknown): { exportId?: string; packageBase64?: string; metadata: CommunityPublishMetadata } {
+function publishBody(value: unknown, requireMetadata = true): { exportId?: string; packageBase64?: string; metadata: CommunityPublishMetadata } {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("请求体必须是 JSON 对象。"));
   const raw = value as Record<string, unknown>;
   const metadata = raw.metadata;
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("缺少 metadata。"));
-  const meta = metadata as Record<string, unknown>;
+  if (requireMetadata && (!metadata || typeof metadata !== "object" || Array.isArray(metadata))) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("缺少 metadata。"));
+  const meta = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata as Record<string, unknown> : {};
   const out: CommunityPublishMetadata = {};
-  for (const key of ["id", "name", "summary", "category", "license", "author", "version", "sourceUrl", "releaseNotes"] as const) {
+  for (const key of ["id", "name", "summary", "category", "license", "author", "version", "sourceUrl", "releaseNotes", "scanAck"] as const) {
     if (typeof meta[key] === "string") out[key] = meta[key] as string;
   }
   if (Array.isArray(meta.tags)) out.tags = meta.tags.filter((item): item is string => typeof item === "string");
@@ -183,7 +183,22 @@ export function mountCommunityRoutes(app: Hono, runtime: HobRuntime): void {
     }
   });
 
-  // 投稿：本地导出的包 → GitHub Release 附件 + 更新 index.json
+  // 发布前预览：对将要发布的同一份字节跑摘要 + 扫描，返回「别人会看到什么」和 ackToken（不碰 GitHub）
+  app.post("/api/community/publish/preview", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const declared = Number(c.req.header("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > PUBLISH_BODY_LIMIT) return fail(c, 413, COMMUNITY_ERROR_CODES.tooLarge, t("包太大了，最多 10 MiB。"));
+    const body = await c.req.json().catch(() => null);
+    try {
+      const request = publishBody(body, false);
+      return c.json(await runtime.communityPublisher.preview(request), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 投稿：本地导出的包 → 扫描闸门 → GitHub Release 附件 + 更新 index.json
   app.post("/api/community/publish", async (c) => {
     const blocked = guard(c);
     if (blocked) return blocked;
