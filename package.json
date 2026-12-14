@@ -1,6 +1,6 @@
 {
   "name": "hob-bot",
-  "version": "1.24.3",
+  "version": "1.24.4",
   "description": "A self-hosted personal assistant that runs real work as background jobs.",
   "license": "MIT",
   "repository": {

@@ -6,23 +6,23 @@ import type { DesktopEnvironment, DesktopPrefs, NotificationTarget } from "../..
 import { hobReleaseRepo } from "../package.json";
 import { contextMenuItems } from "./context-menu.ts";
 import { createShortcutBinding, getDesktopPrefs, setDesktopPrefs } from "./prefs.ts";
-import { clearActiveRuntime, readBundledShellCompat, resolveActiveRuntime } from "./runtime-override.ts";
+import { clearActiveRuntime, pruneRuntimeUpdates, readBundledShellCompat, repointRuntimeLinks, resolveActiveRuntime } from "./runtime-override.ts";
+import { ensureBundledRuntime, isRuntimeReady, pruneBundledRuntimes, readRuntimeArchiveInfo, runtimeTargetDir, type RuntimeArchiveInfo, type RuntimeProgress } from "./runtime-archive.ts";
 import { currentConfig, home, ServerRunner } from "./server-runner.ts";
 import { createTray, dockBadgeText, sanitizeTrayStatus } from "./tray.ts";
 import { canInstallInPlace, DesktopUpdater, resolveAppBundlePath } from "./updater.ts";
 import { watchWindowResources } from "./window-resources.ts";
 
-const bundledRoot = app.isPackaged ? join(process.resourcesPath, "runtime") : resolve(__dirname, "../..");
-const assets = app.isPackaged ? process.resourcesPath : join(bundledRoot, "electron/build");
+const resourcesRuntime = app.isPackaged ? join(process.resourcesPath, "runtime") : resolve(__dirname, "../..");
+const assets = app.isPackaged ? process.resourcesPath : join(resourcesRuntime, "electron/build");
 const mac = process.platform === "darwin";
 const windows = process.platform === "win32";
 if (windows) app.setAppUserModelId("com.hob.desktop");
-const shellCompat = app.isPackaged ? readBundledShellCompat(bundledRoot) : null;
-const initialRuntime = app.isPackaged
-  ? resolveActiveRuntime(app.getPath("userData"), bundledRoot, app.getVersion(), shellCompat)
-  : { root: bundledRoot, version: app.getVersion(), isOverride: false };
-let activeVersion = initialRuntime.version;
-const runner = new ServerRunner(initialRuntime.root, app.isPackaged, () => { origin = ""; });
+// 打包后的内置 runtime 解压在 userData 里；这里先指向 resources 目录，启动时再换成解压目录。
+let bundledRoot = resourcesRuntime;
+const shellCompat = app.isPackaged ? readBundledShellCompat(resourcesRuntime) : null;
+let activeVersion = app.getVersion();
+const runner = new ServerRunner(bundledRoot, app.isPackaged, () => { origin = ""; });
 const lifetime = new AbortController();
 let win: BrowserWindow | undefined;
 let tray: ReturnType<typeof createTray> | undefined;
@@ -76,6 +76,68 @@ function focus() {
 function trustedPage(raw: string) {
   const url = URL.parse(raw);
   return !!url && url.origin === origin && url.pathname === "/";
+}
+
+// 首次启动解压运行环境时先显示这个本地页面，避免窗口白屏；解压完再 loadURL 到后端页面。
+function loadingPageUrl(zh: boolean): string {
+  const message = zh ? "正在准备运行环境…" : "Preparing runtime…";
+  const hint = zh ? "首次启动需要解压运行环境，只需一次。" : "The runtime is extracted once on first launch.";
+  const html = '<!doctype html><html><head><meta charset="utf-8"><title>Hob</title><style>' +
+    ':root{color-scheme:light dark}html,body{height:100%;margin:0}' +
+    'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:#f6f6f4;color:#1b1b1d;display:flex;align-items:center;justify-content:center}' +
+    '@media (prefers-color-scheme:dark){body{background:#1b1b1d;color:#f2f2f0}}' +
+    '.box{width:min(420px,80vw);text-align:center}h1{font-size:28px;margin:0 0 8px;font-weight:600;letter-spacing:-.02em}' +
+    'p{margin:0;opacity:.65;font-size:14px;line-height:1.5}.bar{height:6px;border-radius:999px;background:rgba(127,127,127,.22);margin:24px 0 10px;overflow:hidden}' +
+    '.fill{height:100%;width:0;border-radius:inherit;background:#3b82f6;transition:width .15s linear}' +
+    '.meta{font-size:12px;opacity:.55;font-variant-numeric:tabular-nums}' +
+    '</style></head><body><div class="box"><h1>Hob</h1><p>' + message + '</p><div class="bar"><div class="fill" id="fill"></div></div><div class="meta" id="meta">' + hint + '</div></div><script>' +
+    'window.__hobRuntimeProgress=function(p){var pct=Math.max(0,Math.min(100,Number(p&&p.percent)||0));' +
+    'document.getElementById("fill").style.width=pct.toFixed(1)+"%";' +
+    'var meta=document.getElementById("meta");' +
+    'meta.textContent=p&&p.filesTotal?(pct.toFixed(0)+"% · "+p.filesDone+" / "+p.filesTotal+(navigator.language.indexOf("zh")===0?" 个文件":" files")):(pct.toFixed(0)+"%");' +
+    '};</script></body></html>';
+  return "data:text/html;charset=utf-8," + encodeURIComponent(html);
+}
+
+let showingLoading = false;
+let loadingReady = false;
+let loadingProgress: RuntimeProgress | undefined;
+let lastLoadingUpdate = 0;
+
+function applyLoadingProgress(progress: RuntimeProgress) {
+  if (!win || win.isDestroyed() || !showingLoading || !loadingReady) return;
+  const payload = {
+    percent: Math.max(0, Math.min(100, progress.percent)),
+    filesDone: progress.filesDone,
+    filesTotal: progress.filesTotal,
+  };
+  void win.webContents.executeJavaScript(`window.__hobRuntimeProgress && window.__hobRuntimeProgress(${JSON.stringify(payload)})`).catch(() => {});
+}
+
+function reportRuntimeProgress(progress: RuntimeProgress) {
+  loadingProgress = progress;
+  const now = Date.now();
+  if (progress.percent >= 100 || now - lastLoadingUpdate >= 100) {
+    lastLoadingUpdate = now;
+    applyLoadingProgress(progress);
+  }
+}
+
+function showLoadingPage() {
+  if (!win || win.isDestroyed()) createWindow();
+  const window = win!;
+  showingLoading = true;
+  loadingReady = false;
+  window.webContents.once("did-finish-load", () => {
+    if (!showingLoading) return;
+    loadingReady = true;
+    if (loadingProgress) applyLoadingProgress(loadingProgress);
+  });
+  void window.loadURL(loadingPageUrl(app.getLocale().startsWith("zh"))).catch(() => {});
+  if (!startHidden) {
+    window.show();
+    window.focus();
+  }
 }
 
 function sendToRenderer(channel: string, ...args: unknown[]) {
@@ -301,6 +363,66 @@ function installMenu() {
   ]));
 }
 
+async function preparePackagedRuntime(): Promise<boolean> {
+  const userData = app.getPath("userData");
+  if (!app.isPackaged) return true;
+  while (true) {
+    let info: RuntimeArchiveInfo | null = null;
+    try {
+      info = readRuntimeArchiveInfo(resourcesRuntime);
+      if (!info) throw new Error("安装包缺少运行时归档（resources/runtime/shell-compat.json），请重新安装 Hob。");
+      if (!(await isRuntimeReady(runtimeTargetDir(userData, info), info))) showLoadingPage();
+      const prepared = await ensureBundledRuntime({
+        resourcesRuntimeDir: resourcesRuntime,
+        userData,
+        onProgress: reportRuntimeProgress,
+        signal: lifetime.signal,
+      });
+      bundledRoot = prepared.root;
+      if (prepared.extracted) {
+        process.stderr.write(`[runtime] extracted ${prepared.info.archiveFiles} files → ${prepared.root}\n`);
+      }
+      // 轻量热更新目录里的 node_modules/bin 链接指向内置 runtime；完整升级换目录时先改链接再清旧目录。
+      const initialRuntime = resolveActiveRuntime(userData, bundledRoot, app.getVersion(), shellCompat);
+      if (initialRuntime.isOverride) {
+        await repointRuntimeLinks(initialRuntime.root, bundledRoot);
+        await pruneRuntimeUpdates(userData, initialRuntime.root);
+      } else {
+        await pruneRuntimeUpdates(userData, join(userData, "runtime-updates", ".none"));
+      }
+      await pruneBundledRuntimes(userData, bundledRoot);
+      runner.setRoot(initialRuntime.root);
+      activeVersion = initialRuntime.version;
+      updater.setCurrentVersion(activeVersion);
+      updater.setBundledRuntimePath(bundledRoot);
+      return true;
+    } catch (error) {
+      if (lifetime.signal.aborted) return false;
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[runtime] ${message}\n`);
+      const zh = app.getLocale().startsWith("zh");
+      const choice = win && !win.isDestroyed()
+        ? await dialog.showMessageBox(win, {
+          type: "error", title: zh ? "无法准备运行环境" : "Unable to prepare runtime",
+          message: zh ? "无法准备运行环境" : "Unable to prepare runtime", detail: message,
+          buttons: [zh ? "重试" : "Retry", zh ? "退出" : "Quit"], defaultId: 0, cancelId: 1, noLink: true,
+        })
+        : await dialog.showMessageBox({
+          type: "error", title: zh ? "无法准备运行环境" : "Unable to prepare runtime",
+          message: zh ? "无法准备运行环境" : "Unable to prepare runtime", detail: message,
+          buttons: [zh ? "重试" : "Retry", zh ? "退出" : "Quit"], defaultId: 0, cancelId: 1, noLink: true,
+        });
+      if (choice.response !== 0) {
+        app.quit();
+        return false;
+      }
+      loadingProgress = undefined;
+      lastLoadingUpdate = 0;
+      reportRuntimeProgress({ phase: "extract", percent: 0, filesDone: 0, filesTotal: info?.archiveFiles ?? 0, bytesDone: 0, bytesTotal: info?.archiveBytes ?? 0 });
+    }
+  }
+}
+
 async function connect(restart = false, options?: { throwOnError?: boolean }) {
   if (busy || isQuitting || (restart && !runner.managed)) return;
   busy = true;
@@ -320,6 +442,8 @@ async function connect(restart = false, options?: { throwOnError?: boolean }) {
     if (runner.managedExited) throw new Error("内置服务已退出");
     origin = url;
     const window = win ?? createWindow();
+    showingLoading = false;
+    loadingReady = false;
     await window.loadURL(url);
     if (!startHidden) focus();
     startHidden = false;
@@ -369,7 +493,7 @@ if (!app.requestSingleInstanceLock()) {
     lifetime.abort();
     void Promise.allSettled([runner.stop(), updater.cancelUpdateDownload()]).then(() => { stopped = true; tray?.destroy(); app.quit(); });
   });
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     // Cookies are host-scoped. Keep this credential off other loopback ports, including WebSockets.
     session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
       const url = new URL(details.url);
@@ -383,17 +507,18 @@ if (!app.requestSingleInstanceLock()) {
       }
       done({ requestHeaders: details.requestHeaders });
     });
-    registerIpc();
-    installMenu();
     nativeTheme.on("updated", updateBackground);
-    tray = createTray(assets, home, focus, () => { void connect(true); }, prefsChanged, openTarget);
-    try { shortcut.change(getDesktopPrefs().globalShortcut, () => {}); }
-    catch (error) { console.warn("Global shortcut unavailable", error); }
     powerMonitor.on("resume", onSystemResume);
     app.once("will-quit", () => {
       powerMonitor.removeListener("resume", onSystemResume);
       globalShortcut.unregisterAll();
     });
+    if (!(await preparePackagedRuntime())) return;
+    registerIpc();
+    installMenu();
+    tray = createTray(assets, home, focus, () => { void connect(true); }, prefsChanged, openTarget);
+    try { shortcut.change(getDesktopPrefs().globalShortcut, () => {}); }
+    catch (error) { console.warn("Global shortcut unavailable", error); }
     return connect();
   });
 }

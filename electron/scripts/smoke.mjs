@@ -12,7 +12,7 @@ import { _electron } from "playwright-core";
 
 const bundle = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL("../out/mac-arm64/Hob.app", import.meta.url));
 const executablePath = join(bundle, "Contents/MacOS/Hob");
-const runtime = join(bundle, "Contents/Resources/runtime");
+const runtimeResources = join(bundle, "Contents/Resources/runtime");
 const scratch = await realpath(await mkdtemp(join(tmpdir(), "hob desktop smoke ")));
 const profile = join(scratch, "profile");
 const home = join(scratch, "home");
@@ -101,6 +101,9 @@ try {
   await assert.rejects(fetch(url + "/api/me"));
   console.log("PASS managed backend, authenticated renderer, settings, theme, picker, hide, second launch and graceful quit");
 
+  // 运行时归档在首次启动时解到 userData，这里按归档指纹找到解压目录。
+  const runtimeInfo = JSON.parse(await readFile(join(runtimeResources, "shell-compat.json"), "utf8"));
+  const runtime = join(profile, "runtime", runtimeInfo.shellCompat, runtimeInfo.archiveSha256.slice(0, 16));
   // Run the bundled backend with only system tools and the packaged Node fallback.
   const configPath = join(env.HOB_HOME, "system/config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
@@ -108,7 +111,7 @@ try {
   await writeFile(configPath, JSON.stringify(config));
   delete env.HOB_PORT;
   external = spawn(executablePath, ["--max-old-space-size=384", "electron/dist/backend.mjs"], {
-    cwd: runtime, env: { ...env, ELECTRON_RUN_AS_NODE: "1", PATH: env.PATH + ":" + join(runtime, "bin") },
+    cwd: runtime, env: { ...env, ELECTRON_RUN_AS_NODE: "1", HOB_DESKTOP_EXE: executablePath, PATH: env.PATH + ":" + join(runtime, "bin") },
     stdio: ["ignore", "inherit", "inherit", "ipc"],
   });
   const signal = AbortSignal.timeout(45_000);

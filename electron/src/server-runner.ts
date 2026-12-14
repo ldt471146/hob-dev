@@ -129,6 +129,8 @@ export class ServerRunner {
       cwd: this.root,
       env: {
         ...env, ELECTRON_RUN_AS_NODE: "1", HOB_HOME: home, HOB_PORT: String(listenPort),
+        // 运行时解压在 userData 里，bin/node(.cmd) 靠这个环境变量找回 Hob 可执行文件。
+        HOB_DESKTOP_EXE: process.execPath,
         ...(host === "localhost" || host === "::1" ? { HOB_HOST: "127.0.0.1" } : {}),
       },
       stdio: ["ignore", "pipe", "pipe", "ipc"],

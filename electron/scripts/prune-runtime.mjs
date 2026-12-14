@@ -62,6 +62,7 @@ export function pruneRuntime(root, { platform = "win32", log = () => {} } = {}) 
 
   const walk = (dir, rel) => {
     const atPackageRoot = PACKAGE_ROOT.test(rel);
+    const inNodeModules = rel === "node_modules" || rel.startsWith("node_modules/");
     for (const name of readdirSync(dir)) {
       const path = join(dir, name);
       const childRel = rel ? posix.join(rel, name) : name;
@@ -71,6 +72,8 @@ export function pruneRuntime(root, { platform = "win32", log = () => {} } = {}) 
         walk(path, childRel);
         continue;
       }
+      // 只清 node_modules 里的包内杂项；runtime 根下的 server/src/hacker-instructions.md 等是运行时资源。
+      if (!inNodeModules) continue;
       if (KEEP_FILES.has(childRel)) continue;
       if (DECLARATION.test(name) || SOURCE_MAP.test(name) || MARKDOWN.test(name) || JUNK_FILES.has(name)) remove(path);
     }

@@ -66,6 +66,7 @@ jobs:
           ditto -xk "Hob-$VERSION-arm64-mac.zip" "$RUNNER_TEMP/verify-hob"
           codesign --verify --deep --strict "$RUNNER_TEMP/verify-hob/Hob.app"
           compat=$(node -p 'require("./mac-arm64/Hob.app/Contents/Resources/runtime/shell-compat.json").shellCompat')
+          test -s mac-arm64/Hob.app/Contents/Resources/runtime/runtime.tar.zst
           runtime_zip="Hob-$VERSION-runtime-$compat.zip"
           test -s "$runtime_zip"
           echo "runtime_zip=$runtime_zip" >> "$GITHUB_OUTPUT"
@@ -104,9 +105,17 @@ jobs:
       - run: npm run build
       - run: npm --prefix electron run build:win
 
+      - name: Extract packaged runtime for verification
+        shell: bash
+        run: |
+          root=$(node node_modules/tsx/dist/cli.mjs electron/scripts/extract-runtime.mts electron/out/win-unpacked/resources/runtime "$RUNNER_TEMP/hob-runtime-extract")
+          echo "HOB_EXTRACTED_RUNTIME=$root" >> "$GITHUB_ENV"
+          echo "Extracted runtime: $root"
+
       - name: Run the packaged x64 Node shim
         shell: cmd
-        run: electron\out\win-unpacked\resources\runtime\bin\node.cmd -e "if (process.arch !== 'x64') process.exit(1)"
+        run: |
+          "%HOB_EXTRACTED_RUNTIME%\bin\node.cmd" -e "if (process.arch !== 'x64') process.exit(1)"
 
       - name: Verify the x64 runtime and installer
         working-directory: electron/out
@@ -116,7 +125,8 @@ jobs:
           compat=$(node -p 'require("./win-unpacked/resources/runtime/shell-compat.json").shellCompat')
           test -s "Hob-$version-win-x64-setup.exe"
           test -s "Hob-$version-win-x64-runtime-$compat.zip"
-          test -s win-unpacked/resources/runtime/bin/node.cmd
+          test -s win-unpacked/resources/runtime/runtime.tar.zst
+          test "$(ls win-unpacked/resources/runtime | wc -l | tr -d ' ')" = "2"
           test -s SHA256SUMS.txt
           sha256sum --strict -c SHA256SUMS.txt
           mv SHA256SUMS.txt SHA256SUMS-win.txt
