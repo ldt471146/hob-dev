@@ -64,6 +64,8 @@ import { syncSkillEnabled } from "./community-installs.ts";
 import type { SkillImportSource } from "../../shared/skills.ts";
 import { searchHistory } from "./history.ts";
 import { applyNetworkProxy } from "./network-proxy.ts";
+import { OFFICIAL_SOURCE } from "./plugin-sources.ts";
+import { oneDriveWarning } from "./home-warning.ts";
 import { readLoginAuto, removeLoginAuto } from "./login-auto.ts";
 import { credentialUriText, normalizeCredentialUris } from "./uri-match.ts";
 import {
@@ -406,7 +408,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
       ...(hasDeclaredProviders ? { providers, providerHost: runtime.providerPlugins.hostStatus() } : {}),
     };
   };
-  const pluginError = (error: unknown) => error instanceof Error ? error.message : String(error);
+  const pluginError = (error: unknown) => userError(error instanceof Error ? error.message : String(error));
   app.get("/api/plugins", (c) => {
     try { return c.json({ plugins: runtime.plugins.store.list().map(p => pluginView(p.id)), migrationErrors: runtime.plugins.migrationErrors, providerHost: runtime.providerPlugins.hostStatus() }); }
     catch (error) { return c.json({ error: pluginError(error) }, 500); }
@@ -491,6 +493,19 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     // 每个源的失败已记在源上（市场页按源显示），这里不再整体报错
     await Promise.allSettled(sources.list().map(source => sources.refresh(source.id)));
     return c.json({ ok: true });
+  });
+  app.put("/api/plugins/sources/:id", async c => {
+    try {
+      const id = c.req.param("id");
+      if (id !== OFFICIAL_SOURCE) throw new Error("只能修改官方插件源地址");
+      const body = await c.req.json().catch(() => null) as { url?: unknown } | null;
+      if (typeof body?.url !== "string") throw new Error("插件源地址无效");
+      const sources = runtime.plugins.store.sources;
+      sources.setOfficialUrl(body.url);
+      await sources.refresh(id).catch(() => {});
+      const source = sources.list().find(s => s.id === id)!;
+      return c.json({ ...source, ...(source.error ? { error: userError(source.error) } : {}), refreshing: sources.isRefreshing(id) });
+    } catch (error) { return c.json({ error: pluginError(error) }, 400); }
   });
   app.delete("/api/plugins/sources/:id", c => {
     try { runtime.plugins.store.sources.remove(c.req.param("id")); return c.json({ ok: true }); }
@@ -1288,10 +1303,12 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   // 设置 → 关于
   app.get("/api/about", (c) => {
     const update = runtime.update.status();
+    const warning = oneDriveWarning(options.home);
     const about: AboutInfo = {
       version: runtime.update.currentVersion,
       home: options.home,
       shell: shellInfo(),
+      ...(warning ? { homeWarning: warning } : {}),
       ...(update ? { update } : {}),
     };
     return c.json(about);

@@ -331,6 +331,7 @@ export interface HobApi {
   pluginCatalog(): Promise<PluginCatalogView>;
   installPlugin(id: string, source?: string): Promise<PluginView>;
   addPluginSource(url: string): Promise<import("../../shared/types.ts").PluginSourceView>;
+  setPluginSourceUrl(id: string, url: string): Promise<import("../../shared/types.ts").PluginSourceView>;
   deletePluginSource(id: string): Promise<{ ok: true }>;
   refreshPluginSources(): Promise<{ ok: true }>;
   updatePlugin(id: string): Promise<PluginView>;
@@ -613,6 +614,7 @@ export const realApi: HobApi = {
   pluginCatalog: () => req<PluginCatalogView>("/api/plugins/catalog"),
   installPlugin: (id, source) => req<PluginView>(`/api/plugins/${encodeURIComponent(id)}/install`, json({ source })),
   addPluginSource: (url) => req<import("../../shared/types.ts").PluginSourceView>("/api/plugins/sources", json({ url })),
+  setPluginSourceUrl: (id, url) => req<import("../../shared/types.ts").PluginSourceView>(`/api/plugins/sources/${encodeURIComponent(id)}`, json({ url }, "PUT")),
   deletePluginSource: (id) => req<{ ok: true }>(`/api/plugins/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
   refreshPluginSources: () => req<{ ok: true }>("/api/plugins/sources/refresh", { method: "POST" }),
   updatePlugin: (id) => req<PluginView>(`/api/plugins/${encodeURIComponent(id)}/update`, json({})),

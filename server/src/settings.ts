@@ -1,5 +1,6 @@
 // HOB_HOME/system/settings.json：界面可改的设置，带 revision（写入走 CAS）。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import type {
   MemoryConfig,
@@ -106,7 +107,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 function text(value: unknown, fallback: string): string {

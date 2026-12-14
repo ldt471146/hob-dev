@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileKind, isTextKind } from "../../shared/files.ts";
 import { knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeDomain, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeScope } from "../../shared/knowledge.ts";
@@ -90,7 +91,7 @@ export class KnowledgeStore {
     mkdirSync(this.root, { recursive: true });
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
   }
   private changed(): void {
     this.bus.emit({ type: "knowledge" });
@@ -166,7 +167,7 @@ export class KnowledgeStore {
         const file = this.indexPath(hash, "json");
         const tmp = `${file}.${process.pid}.tmp`;
         writeFileSync(tmp, JSON.stringify({ model, dims, name: indexedName, chunks } satisfies IndexFile), { mode: 0o600 });
-        renameSync(tmp, file);
+        renameSyncWithRetry(tmp, file);
         current.index = { state: "ready", chunks: chunks.length };
         this.write("entries.json", all);
         this.indexChanged();

@@ -2,7 +2,8 @@
 // 按账号缓存模型列表、思考档映射、内部代理端点和 pi 服务商注册。
 import { request as httpRequest } from "node:http";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import type { ModelRuntime, ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import { t } from "../../shared/i18n.ts";
@@ -526,7 +527,7 @@ export class ProviderPluginManager {
     try {
       writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
       chmodSync(tmp, 0o600);
-      renameSync(tmp, this.statePath);
+      renameSyncWithRetry(tmp, this.statePath);
     } finally {
       rmSync(tmp, { force: true });
     }

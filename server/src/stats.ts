@@ -6,7 +6,8 @@
 //
 // 写盘是原子的（临时文件 + rename），并且批量：攒 20 次或 5 秒写一次，进程退出时 flush。
 // 埋点一律吞掉错误：统计坏了只记日志，检索和读文件照常。
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import type { Group } from "../../shared/types.ts";
 import type { SkillScope } from "../../shared/skills.ts";
@@ -89,7 +90,7 @@ export class StatsStore {
     const tmp = `${path}.${process.pid}.tmp`;
     // 不缩进：条目多了以后文件小一半，反正不用手改
     writeFileSync(tmp, `${JSON.stringify(data)}\n`, { mode: 0o600 });
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
   }
 
   /** 攒着写：到量立刻写，否则等一会儿；计时器不拖住进程退出。 */

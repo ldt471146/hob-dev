@@ -1,5 +1,6 @@
 import { app } from "electron";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "../../server/src/fs-retry.ts";
 import { join } from "node:path";
 import { SHORTCUT_UNAVAILABLE, type DesktopPrefs } from "../../web/src/desktop-bridge.ts";
 
@@ -55,7 +56,7 @@ export function setDesktopPrefs(patch: unknown): DesktopPrefs {
   rmSync(path + ".tmp", { force: true }); // A previous process may have exited before rename.
   try {
     writeFileSync(path + ".tmp", JSON.stringify(prefs), { mode: 0o600, flag: "wx" });
-    renameSync(path + ".tmp", path);
+    renameSyncWithRetry(path + ".tmp", path);
   } finally {
     rmSync(path + ".tmp", { force: true });
   }

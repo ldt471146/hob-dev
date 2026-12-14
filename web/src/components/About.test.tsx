@@ -61,6 +61,14 @@ describe("设置页的关于", () => {
     expect(html).not.toContain("查看更新内容");
   });
 
+  it("数据目录在 OneDrive 同步目录里时显示提示", () => {
+    const html = renderToStaticMarkup(
+      <AboutView about={{ version: "1.24.3", home: "C:\\Users\\me\\OneDrive\\hob", homeWarning: "数据目录在 OneDrive 同步目录里，同步时可能锁住文件。" }} />,
+    );
+    expect(html).toContain("数据目录提示");
+    expect(html).toContain("数据目录在 OneDrive 同步目录里");
+  });
+
   it("默认静音：上游有新版本也不出提示行，「显示更新提示（默认关闭）」开关还在", () => {
     const html = renderToStaticMarkup(
       <AboutView onToggleUpdateMuted={() => {}} about={{ version: "1.14.0", home: "/data", update: { status: "available", latest: "1.15.0" } }} />,

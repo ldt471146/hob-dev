@@ -4,7 +4,8 @@
 // 解码和重编码用 sharp（预编译二进制，N-API 免 rebuild；Docker 和 Electron 的 npm ci 直接可用）：
 // 格式白名单、像素上限、动画判断都先问 metadata()，因为 sharp 会把 SVG 正常解码成位图，不能指望它拒。
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync, constants as fsConstants } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync, constants as fsConstants } from "node:fs";
+import { linkSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import {
   AVATAR_CONCURRENCY,
@@ -246,7 +247,7 @@ export function publishAvatar(home: string, assistantId: string, normalized: Nor
   }
   try {
     // link 是独占发布：目标已存在就 EEXIST，不会盖掉别人刚写好的文件
-    linkSync(tmp, target);
+    linkSyncWithRetry(tmp, target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
       rmSync(tmp, { force: true });

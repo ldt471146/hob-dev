@@ -2,7 +2,8 @@
 // 写 assistants/<id>/profile.json 的 workingNotes，同时把 {notes, previous, source, reason, at}
 // 存成 assistants/<id>/notes-history/<时间戳>.json，只留最近 30 份；回滚就是把某个版本的内容再写一遍。
 // persona 不在这里写：人格锁定，只有用户走 /api/assistants/:id/persona 能改。
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -44,7 +45,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** ISO 时间做成文件名：2026-12-07T09:12:34.567Z → 2026-12-07T09-12-34-567Z.json（按文件名排序就是按时间）。 */

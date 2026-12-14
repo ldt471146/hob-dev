@@ -9,6 +9,7 @@ vi.mock("../store.ts", () => ({
   closePlugins: vi.fn(),
   addCustomPlugin: vi.fn(),
   addPluginSource: vi.fn(),
+  setPluginSourceUrl: vi.fn(),
   clearPluginInstallProgress: vi.fn(),
   deletePluginSource: vi.fn(),
   refreshPluginSources: vi.fn(),

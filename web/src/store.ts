@@ -1079,6 +1079,7 @@ export const loadPlugins = () => api.plugins();
 export const loadPluginCatalog = () => api.pluginCatalog();
 export const installPlugin = (id: string, source?: string) => api.installPlugin(id, source);
 export const addPluginSource = (url: string) => api.addPluginSource(url);
+export const setPluginSourceUrl = (id: string, url: string) => api.setPluginSourceUrl(id, url);
 export const deletePluginSource = (id: string) => api.deletePluginSource(id);
 export const refreshPluginSources = () => api.refreshPluginSources();
 export const updatePlugin = async (id: string) => {

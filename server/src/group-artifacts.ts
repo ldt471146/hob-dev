@@ -1,4 +1,5 @@
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import { t } from "../../shared/i18n.ts";
 import { artifactNameKey, MAX_ARTIFACT_BYTES, normalizeArtifactName } from "../../shared/group-artifact.ts";
@@ -82,15 +83,15 @@ function saveChange(dir: string, name: string, index: GroupArtifactMeta[], conte
   const hadFile = lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
   try {
     writeFileSync(nextIndex, `${JSON.stringify(index, null, 2)}\n`);
-    if (content === undefined) renameSync(path, previous);
+    if (content === undefined) renameSyncWithRetry(path, previous);
     else {
       if (hadFile) copyFileSync(path, previous);
       writeFileSync(next, content, "utf8");
-      renameSync(next, path);
+      renameSyncWithRetry(next, path);
     }
-    try { renameSync(nextIndex, join(dir, INDEX)); }
+    try { renameSyncWithRetry(nextIndex, join(dir, INDEX)); }
     catch (error) {
-      if (hadFile) renameSync(previous, path);
+      if (hadFile) renameSyncWithRetry(previous, path);
       else rmSync(path, { force: true });
       throw error;
     }

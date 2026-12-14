@@ -5,9 +5,13 @@
 // 只能静态导入 node 内置模块和不碰引擎的小工具，main.ts 必须动态导入。
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { installRenameRetry } from "./fs-retry.ts";
 import { engineDir, loreDir, memoryDir, resolveHome } from "./config.ts";
 import { prepareHome } from "./layout.ts";
 import { ensurePlaywrightCli } from "./playwright-cli.ts";
+
+// 必须在加载引擎之前装好：Windows 上 rename 被占用时重试。
+installRenameRetry();
 
 /** 从本机导入时要读的目录（只记路径，不记密钥）。 */
 export interface LocalConfigDirs {

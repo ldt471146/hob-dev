@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import { enableAssistantTopics } from "./actions.ts";
 import { systemDir } from "./config.ts";
@@ -63,7 +64,7 @@ function writeRecord(home: string, record: TopicsMigrationRecord): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`);
-  renameSync(tmp, file);
+  renameSyncWithRetry(tmp, file);
 }
 
 /**

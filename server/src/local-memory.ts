@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import { t } from "../../shared/i18n.ts";
 import type { LocalMemoryEntry, LocalMemoryView, ScratchpadEntry } from "../../shared/types.ts";
@@ -96,7 +97,7 @@ function writeAtomic(dir: string, filePath: string, content: string): void {
   const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     writeFileSync(tmp, content, "utf8");
-    renameSync(tmp, filePath);
+    renameSyncWithRetry(tmp, filePath);
   } catch (error) {
     rmSync(tmp, { force: true });
     throw error;

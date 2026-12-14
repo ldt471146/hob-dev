@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import type { LoginAutoEntry } from "../../shared/types.ts";
 
@@ -19,7 +20,7 @@ function write(home: string, entries: LoginAutoEntry[]): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temp, path);
+  renameSyncWithRetry(temp, path);
 }
 
 export function saveLoginAuto(home: string, entry: Omit<LoginAutoEntry, "at">): LoginAutoEntry {

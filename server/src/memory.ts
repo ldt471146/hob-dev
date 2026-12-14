@@ -4,7 +4,8 @@
 // 两者互斥。Lore 的连接信息只读写 Hob 自己的 `HOB_HOME/lore/config.json`（格式
 // `{ base_url, api_token }`，和 Lore 客户端一致），不读环境变量、不碰别的工具的配置。
 // Token 只写不读：这里的任何返回值都不带明文 Token。
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import type { LoreConnectionInfo, LoreTestResult, MemoryProvider } from "../../shared/types.ts";
 import { loreDir } from "./config.ts";
@@ -163,7 +164,7 @@ export function saveLoreConnection(
   const path = join(dir, "config.json");
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
   return loreConnection(home);
 }
 
@@ -223,7 +224,7 @@ export async function testLoreConnection(
     const path = loreConfigPath(home);
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
   }
   return { ok: true, baseUrl: rawBase };
 }

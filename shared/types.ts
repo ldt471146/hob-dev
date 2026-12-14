@@ -1618,6 +1618,7 @@ export interface AboutInfo {
   version: string; // Hob 的版本（package.json）
   home: string; // 数据目录
   shell?: ShellInfo; // 任务跑命令用的 shell（旧客户端不认就不显示）
+  homeWarning?: string; // 数据目录落在 OneDrive 同步目录里时的提示
   update?: UpdateCheck; // 最近一次版本检查结果（尚未检查完成时省略）
 }
 

@@ -2,7 +2,7 @@ import { net, session, shell } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { accessSync, constants, createReadStream, createWriteStream, lstatSync, realpathSync, renameSync } from "node:fs";
+import { accessSync, constants, createReadStream, createWriteStream, lstatSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -11,6 +11,7 @@ import type { ReadableStream as NodeWebStream } from "node:stream/web";
 import { promisify } from "node:util";
 import type { DesktopUpdateState } from "../../web/src/desktop-bridge.ts";
 import { activateRuntimeBundle, clearActiveRuntime, isSafeZipEntry, pruneRuntimeUpdates } from "./runtime-override.ts";
+import { renameSyncWithRetry } from "../../server/src/fs-retry.ts";
 export { isSafeZipEntry };
 
 type Available = Extract<DesktopUpdateState, { status: "available" }>;
@@ -454,7 +455,7 @@ export class DesktopUpdater {
       const expected = parseSha256Sums(await sums.text()).get(release.assetName);
       if (!expected || hash.digest("hex") !== expected) throw new Error("更新包 SHA-256 校验失败：文件摘要缺失或不匹配，已删除下载文件。");
       signal.throwIfAborted();
-      renameSync(part, final);
+      renameSyncWithRetry(part, final);
       return this.publish({ ...release, status: "ready", downloadedPath: final, sha256: expected });
     } catch (error) {
       await rm(part, { force: true });

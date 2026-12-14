@@ -421,6 +421,7 @@ export function PluginDetail({ id }: { id: string }) {
     </div>
     <Description text={detailDesc} />
     {error && <div className="badline" role="alert">{error}</div>}
+    {source?.error ? <div className="badline">{t("插件源读取失败：{error}", { error: source.error })}</div> : null}
     {latestVersion ? <PluginUpdateRow version={latestVersion} busy={busy} onUpdate={() => void run(() => updatePlugin(id))} /> : null}
 
     {item.plugin.needsApproval ? (

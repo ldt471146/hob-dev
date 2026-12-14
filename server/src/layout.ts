@@ -4,7 +4,8 @@
 // 档案、任务、定时、文件和对话。迁移在启动时自动跑一次，中途断掉也能从备份恢复后重跑；
 // 会话文件一个字节都不改，老路径靠 system/moves.json 在取文件时解析。
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   LAYOUT_VERSION,
@@ -93,7 +94,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 function sha256(path: string): string {
@@ -514,7 +515,7 @@ function moveOne(move: PlannedMove): void {
   if (existsSync(move.to)) throw new Error(`迁移目标已存在：${move.to}`);
   mkdirSync(dirname(move.to), { recursive: true });
   try {
-    renameSync(move.from, move.to);
+    renameSyncWithRetry(move.from, move.to);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
     // 跨设备：复制、核对、再删原件

@@ -1,7 +1,8 @@
 // 社区索引：拉取远程 index.json（带 ETag / Last-Modified 条件请求）、缓存到 HOB_HOME、
 // 断网时回退到上一次成功的目录，并在内存快照上做列表 / 详情 / 包的下载与校验。
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import {
   COMMUNITY_BRANCH_DEFAULT,
@@ -171,7 +172,7 @@ export function saveCommunitySettings(home: string, patch: CommunitySettingsPatc
   const temp = `${path}.${process.pid}.tmp`;
   try {
     writeFileSync(temp, `${JSON.stringify({ settingsVersion: SETTINGS_VERSION, ...next }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temp, path);
+    renameSyncWithRetry(temp, path);
   } finally {
     rmSync(temp, { force: true });
   }
@@ -307,7 +308,7 @@ export class CommunityIndex {
     const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
     try {
       writeFileSync(temp, JSON.stringify(record), { mode: 0o600 });
-      renameSync(temp, path);
+      renameSyncWithRetry(temp, path);
     } finally {
       rmSync(temp, { force: true });
     }
@@ -488,7 +489,7 @@ export class CommunityIndex {
     const temp = `${path}.${process.pid}.tmp`;
     try {
       writeFileSync(temp, bytes, { mode: 0o600 });
-      renameSync(temp, path);
+      renameSyncWithRetry(temp, path);
     } finally {
       rmSync(temp, { force: true });
     }

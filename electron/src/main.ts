@@ -1,10 +1,12 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, powerMonitor, screen, session, shell } from "electron";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { renameSyncWithRetry } from "../../server/src/fs-retry.ts";
 import { issueCookie } from "../../server/src/auth.ts";
 import type { DesktopEnvironment, DesktopPrefs, NotificationTarget } from "../../web/src/desktop-bridge.ts";
 import { hobReleaseRepo } from "../package.json";
 import { contextMenuItems } from "./context-menu.ts";
+import { cleanupUpgradeLeftovers } from "./cleanup.ts";
 import { createShortcutBinding, getDesktopPrefs, setDesktopPrefs } from "./prefs.ts";
 import { clearActiveRuntime, readBundledShellCompat, resolveActiveRuntime } from "./runtime-override.ts";
 import { currentConfig, home, ServerRunner } from "./server-runner.ts";
@@ -218,7 +220,7 @@ function saveBounds(window: BrowserWindow) {
   try {
     const path = stateFile();
     writeFileSync(path + ".tmp", JSON.stringify(window.getNormalBounds()));
-    renameSync(path + ".tmp", path);
+    renameSyncWithRetry(path + ".tmp", path);
   } catch (error) { console.error("保存窗口位置失败", error); }
 }
 
@@ -301,6 +303,23 @@ function installMenu() {
   ]));
 }
 
+/** 启动时清掉升级残留（旧热更新目录、过期下载缓存、安装目录旧文件）。清理失败不能挡住启动。 */
+function cleanupUpgradeLeftoversOnStartup() {
+  if (!app.isPackaged) return;
+  try {
+    const result = cleanupUpgradeLeftovers(app.getPath("userData"), {
+      ...(initialRuntime.isOverride ? { keepRuntimeRoot: initialRuntime.root } : {}),
+      bundledRuntime: { root: bundledRoot, manifestPath: join(process.resourcesPath, "runtime-manifest.json") },
+      installDir: dirname(process.execPath),
+      platform: process.platform,
+    });
+    if (result.removed.length) console.log(`已清理升级残留：${result.removed.length} 项，释放 ${result.freedBytes} 字节`);
+    for (const error of result.errors) console.warn(`清理升级残留失败：${error}`);
+  } catch (error) {
+    console.warn("清理升级残留失败", error);
+  }
+}
+
 async function connect(restart = false, options?: { throwOnError?: boolean }) {
   if (busy || isQuitting || (restart && !runner.managed)) return;
   busy = true;
@@ -370,6 +389,7 @@ if (!app.requestSingleInstanceLock()) {
     void Promise.allSettled([runner.stop(), updater.cancelUpdateDownload()]).then(() => { stopped = true; tray?.destroy(); app.quit(); });
   });
   void app.whenReady().then(() => {
+    cleanupUpgradeLeftoversOnStartup();
     // Cookies are host-scoped. Keep this credential off other loopback ports, including WebSockets.
     session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
       const url = new URL(details.url);

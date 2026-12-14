@@ -1,7 +1,8 @@
 // 待办：一份清单，每项只有「做什么」和「做到哪儿」。
 // 单聊存在助手目录下，群的综合和每个话题各存在自己的群目录下（同一个话题里的成员共用一份）。待办只归助手，任务没有。
 // 一份待办有头有尾：全做完了、被清掉了、话题关了、一轮结束时手上没活了、转交出去，就清空当前这份；收起的那些不进对话，也不进时间线。
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname } from "node:path";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -41,7 +42,7 @@ export function writeTodos(path: string, items: TodoItem[]): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(items, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** 当前这一份和它最后一次更新的时间（只有 update_todos 写这个文件，所以就是文件时间）。 */

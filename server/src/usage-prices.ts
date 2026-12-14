@@ -1,6 +1,7 @@
 // 模型单价：默认从 models.dev 拉，一天最多更新一次；存在 HOB_HOME/cache/usage-prices.json，拉不到就用上次的。
 // 同一份数据里顺便记下每个模型的上下文窗口和单次最多输出：供应商插件没给这两项时拿来补（Magpie、OpenCode 也这样补）。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import type { TokenPrice } from "../../shared/types.ts";
 import { cacheDir } from "./config.ts";
@@ -209,6 +210,6 @@ export class UsagePrices {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(this.file, null, 2)}\n`);
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
   }
 }

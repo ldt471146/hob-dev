@@ -1,6 +1,7 @@
 import { validateMcpEntry, mcpConfigPath } from "./mcp.ts";
 import { newerPluginVersion } from "../../shared/plugin-version.ts";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -84,7 +85,7 @@ export class PluginStore {
     const temp = `${this.path}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
-      renameSync(temp, this.path);
+      renameSyncWithRetry(temp, this.path);
     } finally { rmSync(temp, { force: true }); }
     this.onChanged?.();
   }
@@ -155,12 +156,17 @@ export class PluginStore {
     return { content: readFileSync(actual), type };
   }
   catalog() { return [...this.builtinCatalog(), ...this.sources.catalog()]; }
+  /** 目录里没有这个插件时，优先报插件源自己的错误（比如连不上 GitHub），别只说「没有插件」。 */
+  private missingEntryError(id: string, wanted: string | undefined): Error {
+    const source = wanted && wanted !== BUILTIN_SOURCE ? this.sources.list().find(s => s.id === wanted) : undefined;
+    return new Error(source?.error || `插件源没有插件 ${id}`);
+  }
   /** Copy an official plugin source to an isolated staging directory before provider dependencies are installed. */
   prepareProviderDirectory(id: string, update = false, sourceId?: string): string {
     const installed = this.list().find((plugin) => plugin.id === id);
     const wanted = update ? installed?.source : (sourceId ?? (id === "vault" ? BUILTIN_SOURCE : OFFICIAL_SOURCE));
     const entry = wanted === BUILTIN_SOURCE ? this.builtinEntry(id) : this.catalog().find((item) => item.id === id && item.source === wanted);
-    if (!entry) throw new Error(`插件源没有插件 ${id}`);
+    if (!entry) throw this.missingEntryError(id, wanted);
     if (entry.error) throw new Error(entry.error);
     if (update && installed?.source === "custom") throw new Error("自定义插件不能从插件源更新");
     if (update && !installed) throw new Error(`插件 ${id} 未安装`);
@@ -180,7 +186,7 @@ export class PluginStore {
     const wanted = update ? old?.source : (sourceId ?? (id === "vault" ? BUILTIN_SOURCE : OFFICIAL_SOURCE));
     if (old && update && old.source === "custom") throw new Error("自定义插件不能从插件源更新");
     const entry = wanted === BUILTIN_SOURCE ? this.builtinEntry(id) : this.catalog().find(item => item.id === id && item.source === wanted);
-    if (!entry) throw new Error(`插件源没有插件 ${id}`);
+    if (!entry) throw this.missingEntryError(id, wanted);
     if (entry.error) throw new Error(entry.error);
     const source = preparedSource ?? entry.path;
     const manifest = readJson(join(source, "plugin.json"));
@@ -260,15 +266,15 @@ export class PluginStore {
     try {
       cpSync(source, temp, { recursive: true, errorOnExist: true });
       this.ensureBinExecutable(temp, manifest);
-      if (existsSync(dir)) { renameSync(dir, backup); moved = true; }
+      if (existsSync(dir)) { renameSyncWithRetry(dir, backup); moved = true; }
       try {
-        renameSync(temp, dir);
+        renameSyncWithRetry(temp, dir);
         for (const change of secretChanges) writeSecret(this.home, change.key, change.after);
         this.write({ plugins: [...doc.plugins.filter(p => p.id !== id), next] });
       } catch (error) {
         for (const change of secretChanges) writeSecret(this.home, change.key, change.before ?? "");
         rmSync(dir, { recursive: true, force: true });
-        if (moved) renameSync(backup, dir);
+        if (moved) renameSyncWithRetry(backup, dir);
         throw error;
       }
       rmSync(backup, { recursive: true, force: true });
@@ -322,7 +328,7 @@ export class PluginStore {
     try {
       cpSync(sourceDir, temp, { recursive: true, errorOnExist: true });
       this.ensureBinExecutable(temp, manifest);
-      renameSync(temp, dir);
+      renameSyncWithRetry(temp, dir);
       try {
         this.write({ plugins: [...doc.plugins, next] });
       } catch (error) {
@@ -411,14 +417,14 @@ export class PluginStore {
         if (!checked.valid) throw new Error(checked.reason);
         const dir = this.dir(id);
         // 中断的迁移可能已建目录但还没登记；保留原目录，重新复制这一项。
-        if (existsSync(dir)) renameSync(dir, `${dir}.interrupted-${randomUUID()}`);
+        if (existsSync(dir)) renameSyncWithRetry(dir, `${dir}.interrupted-${randomUUID()}`);
         this.addCustom(id, entry, true);
       } catch (error) {
         errors.push(`${id}：${error instanceof Error ? error.message : String(error)}`);
       }
     }
     if (existsSync(backup)) errors.push("MCP 迁移备份已存在，无法覆盖");
-    if (!errors.length) renameSync(path, backup);
+    if (!errors.length) renameSyncWithRetry(path, backup);
     return [...errors, ...this.migrateProfiles()];
   }
   /** Update the old bundled email service path without changing custom servers. */
@@ -433,7 +439,7 @@ export class PluginStore {
     if (!args.includes(oldPath)) return;
     mcp.mcpServers.email.args = args.map(arg => arg === oldPath ? "${hob.root}/server/mcp/email.mjs" : arg);
     const temp = `${path}.${randomUUID()}.tmp`;
-    try { writeFileSync(temp, `${JSON.stringify(mcp, null, 2)}\n`, { mode: 0o600 }); renameSync(temp, path); }
+    try { writeFileSync(temp, `${JSON.stringify(mcp, null, 2)}\n`, { mode: 0o600 }); renameSyncWithRetry(temp, path); }
     finally { rmSync(temp, { force: true }); }
   }
   migrateProfiles(): string[] {
