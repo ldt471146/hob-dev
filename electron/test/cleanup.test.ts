@@ -153,4 +153,25 @@ describe("运行时清单与清理的约定", () => {
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(join(runtime, "node_modules", "pkg", "index.js"))).toBe(true);
   });
+
+  it("1.24.4 归档布局的清单（只有 runtime.tar.zst + shell-compat.json）同样有效", async () => {
+    const { writeRuntimeManifest } = await import("../scripts/stage-runtime.mjs");
+    const userData = temp();
+    const resources = temp();
+    const runtime = join(resources, "runtime");
+    put(join(runtime, "runtime.tar.zst"), "archive");
+    put(join(runtime, "shell-compat.json"), "{}");
+    const manifestPath = writeRuntimeManifest(resources, runtime, "1.24.4");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version: string; files: string[] };
+    expect(manifest.files).toEqual(["runtime.tar.zst", "shell-compat.json"]);
+
+    // 安装目录里若残留上一版的旧文件，启动时按清单删掉，归档和元数据保留
+    const stale = put(join(runtime, "old", "package.json"), "old");
+    const result = cleanupUpgradeLeftovers(userData, { bundledRuntime: { root: runtime, manifestPath } });
+    expect(result.errors).toEqual([]);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(join(runtime, "old"))).toBe(false);
+    expect(existsSync(join(runtime, "runtime.tar.zst"))).toBe(true);
+    expect(existsSync(join(runtime, "shell-compat.json"))).toBe(true);
+  });
 });
