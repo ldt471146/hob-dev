@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeShellCompat, RUNTIME_BUNDLE_PATHS } from "./runtime-compat.mjs";
+import { pruneRuntime } from "./prune-runtime.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 // electron-builder filters nested node_modules in extraResources. Install directly
@@ -19,6 +20,7 @@ export default function stageRuntime({ appOutDir, packager }) {
     cpSync(join(root, path), join(stage, path), { recursive: true });
   }
   execSync("npm ci --omit=dev --no-audit --no-fund --prefer-offline", { cwd: stage, stdio: "inherit" });
+  pruneRuntime(stage, { platform: targetPlatform, log: message => console.log(message) });
 
   unlinkSync(join(stage, "package-lock.json"));
   writeFileSync(join(stage, "shell-compat.json"), JSON.stringify({

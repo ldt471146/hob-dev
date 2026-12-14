@@ -8,6 +8,11 @@ files:
   - dist/preload.cjs
 electronDist: node_modules/electron/dist
 asar: true
+# 只保留界面实际用到的 Chromium 语言包（其余 52 个 .pak 约 43 MB，运行时用不到）。
+electronLanguages:
+  - en-US
+  - zh-CN
+  - zh-TW
 npmRebuild: false
 extraResources:
   - from: build
