@@ -11,6 +11,7 @@ import { CommunityDetail } from "./CommunityDetail.tsx";
 import { CommunityInstall } from "./CommunityInstall.tsx";
 import { CommunityInstalled } from "./CommunityInstalled.tsx";
 import { CommunityShare } from "./CommunityShare.tsx";
+import { CommunityUpgrade } from "./CommunityUpgrade.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { communityErrorText, communityInstalls, communityKindLabel, communityNewer, communityTagSplit, communityWhen } from "./community-meta.ts";
 import { cachedCommunityInstalls, refreshCommunityInstalls } from "./community-store.ts";
@@ -46,6 +47,7 @@ export function Community({ page, active = true, onSub, onNavigate }: {
 }) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [installId, setInstallId] = useState<string | null>(null);
+  const [upgradeId, setUpgradeId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<{ kind: "assistant" | "group"; id: string } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [installTick, setInstallTick] = useState(0);
@@ -64,16 +66,18 @@ export function Community({ page, active = true, onSub, onNavigate }: {
     if (active) return;
     setDetailId(null);
     setInstallId(null);
+    setUpgradeId(null);
     setSharing(false);
     setShareTarget(null);
   }, [active]);
 
   useEffect(() => {
-    if (installId) onSub({ title: t("安装"), back: () => setInstallId(null) });
+    if (upgradeId) onSub({ title: t("升级"), back: () => setUpgradeId(null) });
+    else if (installId) onSub({ title: t("安装"), back: () => setInstallId(null) });
     else if (detailId) onSub({ title: t("包详情"), back: () => setDetailId(null) });
     else if (sharing) onSub({ title: t("分享到社区"), back: () => setSharing(false) });
     else onSub(null);
-  }, [installId, detailId, sharing, onSub]);
+  }, [upgradeId, installId, detailId, sharing, onSub]);
 
   // 已安装标记：服务端账本（先做一次 localStorage 迁移）
   const [installs, setInstalls] = useState(() => cachedCommunityInstalls());
@@ -90,6 +94,15 @@ export function Community({ page, active = true, onSub, onNavigate }: {
 
   if (sharing) {
     return <CommunityShare target={shareTarget} onClose={() => { setSharing(false); setShareTarget(null); }} />;
+  }
+  if (upgradeId) {
+    return (
+      <CommunityUpgrade
+        id={upgradeId}
+        onBack={() => setUpgradeId(null)}
+        onOpenInstalled={() => { setUpgradeId(null); setDetailId(null); setInstallTick((n) => n + 1); onNavigate("communityInstalled"); }}
+      />
+    );
   }
   if (installId) {
     return (
@@ -108,6 +121,7 @@ export function Community({ page, active = true, onSub, onNavigate }: {
         installedVersion={installed.get(detailId) ?? null}
         onBack={() => setDetailId(null)}
         onInstall={(id) => setInstallId(id)}
+        onUpgrade={(id) => setUpgradeId(id)}
         onInstalledList={() => { setDetailId(null); onNavigate("communityInstalled"); }}
       />
     );
@@ -116,6 +130,7 @@ export function Community({ page, active = true, onSub, onNavigate }: {
     return (
       <CommunityInstalled
         onOpenDetail={(id) => setDetailId(id)}
+        onUpgrade={(id) => setUpgradeId(id)}
         onDiscover={() => onNavigate("community")}
         onChanged={() => setInstallTick((n) => n + 1)}
       />

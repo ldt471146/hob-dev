@@ -27,11 +27,12 @@ function useClamp(text: string) {
   return { open, clipped, ref, toggle: () => setOpen((value) => !value) };
 }
 
-export function CommunityDetail({ id, installedVersion, onBack, onInstall, onInstalledList }: {
+export function CommunityDetail({ id, installedVersion, onBack, onInstall, onUpgrade, onInstalledList }: {
   id: string;
   installedVersion: string | null;
   onBack: () => void;
   onInstall: (id: string) => void;
+  onUpgrade: (id: string) => void;
   onInstalledList: () => void;
 }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
@@ -91,14 +92,15 @@ export function CommunityDetail({ id, installedVersion, onBack, onInstall, onIns
     );
   }
 
-  return <DetailBody detail={load.detail} installedVersion={installedVersion} onBack={onBack} onInstall={onInstall} onInstalledList={onInstalledList} />;
+  return <DetailBody detail={load.detail} installedVersion={installedVersion} onBack={onBack} onInstall={onInstall} onUpgrade={onUpgrade} onInstalledList={onInstalledList} />;
 }
 
-function DetailBody({ detail, installedVersion, onBack, onInstall, onInstalledList }: {
+function DetailBody({ detail, installedVersion, onBack, onInstall, onUpgrade, onInstalledList }: {
   detail: CommunityDetailResult;
   installedVersion: string | null;
   onBack: () => void;
   onInstall: (id: string) => void;
+  onUpgrade: (id: string) => void;
   onInstalledList: () => void;
 }) {
   const { item, inspection } = detail;
@@ -126,7 +128,7 @@ function DetailBody({ detail, installedVersion, onBack, onInstall, onInstalledLi
             <button className="hob-btn" onClick={() => onInstall(item.id)}>{t("重新导入")}</button>
             <button className="hob-btn hob-btn-primary" disabled>{t("已安装")}</button>
           </>
-        : <button className="hob-btn hob-btn-primary" onClick={() => onInstall(item.id)}>
+        : <button className="hob-btn hob-btn-primary" onClick={() => (hasUpdate ? onUpgrade(item.id) : onInstall(item.id))}>
             {hasUpdate ? t("更新到 v{version}", { version: item.version }) : t("安装")}
           </button>;
 
@@ -165,7 +167,7 @@ function DetailBody({ detail, installedVersion, onBack, onInstall, onInstalledLi
       {hasUpdate ? (
         <div className="community-inline-note" role="note">
           <Icon name="info" size={14} />
-          <span>{t("本地装的是 v{old}；更新会作为新的助手/群导入，原来的不会被改动。", { old: installedVersion ?? "" })}</span>
+          <span>{t("本地装的是 v{old}；更新会原地升级，升级前自动拍快照，随时可以回滚。", { old: installedVersion ?? "" })}</span>
           <button type="button" className="hobpack-link" onClick={onInstalledList}>{t("查看我安装的")}</button>
         </div>
       ) : null}

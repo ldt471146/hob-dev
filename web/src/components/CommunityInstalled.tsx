@@ -2,10 +2,10 @@
 // 卸载走 POST /api/community/installs/:id/uninstall：服务端按「先校验 → 再归档 → 最后删」执行，失败会报已经做完哪几步。
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
-import type { CommunityInstallSkillView, CommunityInstallView, CommunityUninstallResult } from "../../../shared/community.ts";
+import type { CommunityInstallSkillView, CommunityInstallView, CommunityRollbackResult, CommunityUninstallResult } from "../../../shared/community.ts";
 import { community, realApi } from "../api.ts";
 import { Icon } from "../icons.tsx";
-import { fmtWhen } from "../util.ts";
+import { fmtBytes, fmtWhen } from "../util.ts";
 import { setNotice } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
@@ -25,7 +25,7 @@ function localOwnerOf(record: CommunityInstallView, skill: CommunityInstallSkill
   return assistant ? { assistantId: assistant.id } : {};
 }
 
-export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { onOpenDetail: (id: string) => void; onDiscover: () => void; onChanged: () => void }) {
+export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChanged }: { onOpenDetail: (id: string) => void; onUpgrade: (id: string) => void; onDiscover: () => void; onChanged: () => void }) {
   const [records, setRecords] = useState<CommunityInstallView[]>(() => cachedCommunityInstalls());
   const [loading, setLoading] = useState(!cachedCommunityInstalls().length);
   const [updates, setUpdates] = useState<Record<string, Update>>({});
@@ -37,6 +37,8 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
   const [steps, setSteps] = useState<CommunityUninstallResult["steps"]>([]);
   const [activating, setActivating] = useState<{ record: CommunityInstallView; skill: CommunityInstallSkillView } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackNotice, setRollbackNotice] = useState<{ communityId: string; result: CommunityRollbackResult } | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -131,6 +133,22 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
     }
   };
 
+  const runRollback = async (record: CommunityInstallView, snapshotId: string) => {
+    setRollbackBusy(true);
+    setError("");
+    try {
+      const result = await community.rollback(record.communityId, { snapshotId });
+      setRollbackNotice({ communityId: record.communityId, result });
+      setNotice(t("已回滚到快照 {snapshot}", { snapshot: result.restoredSnapshot }));
+      await reload();
+      onChanged();
+    } catch (failure) {
+      setError(communityErrorText(failure));
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
+
   const mergeMemory = async (record: CommunityInstallView, entryId: string) => {
     try {
       await community.mergeMemory(record.communityId, entryId);
@@ -222,6 +240,43 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
                   </div>
                 </details>
               ) : null}
+              {record.snapshots.length ? (
+                <details className="community-installed-memory">
+                  <summary>{t("快照：{n} 份", { n: record.snapshots.length })}</summary>
+                  <div className="community-installed-memory-list">
+                    {record.snapshots.map((snap) => (
+                      <div className="community-installed-skill" key={snap.id}>
+                        <span className="community-installed-memory-text">
+                          v{snap.version} · {fmtWhen(snap.at)} · {fmtBytes(snap.bytes)}
+                          {snap.truncated ? ` · ${t("知识库没有完整备份")}` : ""}
+                        </span>
+                        <button
+                          type="button"
+                          className="hob-btn small"
+                          disabled={rollbackBusy}
+                          onClick={(event) => { event.stopPropagation(); void runRollback(record, snap.id); }}
+                        >
+                          {t("回滚到这一版")}
+                        </button>
+                      </div>
+                    ))}
+                    {rollbackNotice?.communityId === record.communityId ? (
+                      <div className="community-inline-note" role="note">
+                        <Icon name="info" size={14} />
+                        <span>{t("已回滚到快照 {snapshot}。", { snapshot: rollbackNotice.result.restoredSnapshot })}</span>
+                        <button
+                          type="button"
+                          className="hob-btn small"
+                          disabled={rollbackBusy}
+                          onClick={(event) => { event.stopPropagation(); void runRollback(record, rollbackNotice.result.undoSnapshot); }}
+                        >
+                          {t("撤销回滚")}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                </details>
+              ) : null}
               <div className="community-installed-skills">
                 {record.skills.map((skill) => {
                   const owner = localOwnerOf(record, skill);
@@ -271,7 +326,7 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
                   <button
                     type="button"
                     className="hob-btn plugin-install"
-                    onClick={(event) => { event.stopPropagation(); onOpenDetail(record.communityId); }}
+                    onClick={(event) => { event.stopPropagation(); onUpgrade(record.communityId); }}
                   >
                     {t("更新")}
                   </button>

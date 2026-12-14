@@ -228,3 +228,19 @@
   .community-more-row .hob-btn { height: 40px; padding: 0 24px; }
   .community-steps { margin-top: 12px; }
 }
+
+/* 原地升级页（§5.4） */
+.community-upgrade-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.community-upgrade-stat { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 8px; border: 1px solid var(--line, #e5e5e5); border-radius: 10px; }
+.community-upgrade-stat .n { font-size: 20px; font-weight: 600; }
+.community-upgrade-stat .k { font-size: 12px; opacity: .7; }
+.community-upgrade-stat.conflict .n { color: #c2410c; }
+.community-upgrade-list { display: flex; flex-direction: column; gap: 8px; }
+.community-upgrade-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line, #e5e5e5); flex-wrap: wrap; }
+.community-upgrade-item:last-child { border-bottom: 0; }
+.community-upgrade-item-main { min-width: 0; flex: 1 1 240px; }
+.community-upgrade-choices { display: flex; gap: 6px; flex-wrap: wrap; }
+.community-upgrade-tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eef2ff; color: #3730a3; }
+.community-upgrade-tag.conflict { background: #ffedd5; color: #9a3412; }
+.community-upgrade-tag.removedByAuthor { background: #f3f4f6; color: #4b5563; }
+.community-upgrade-confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--line, #e5e5e5); border-radius: 10px; }

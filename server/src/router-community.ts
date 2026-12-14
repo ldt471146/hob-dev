@@ -27,6 +27,7 @@ import { communityToken } from "./community-index.ts";
 import { activateInstallSkill } from "./community-activate.ts";
 import { importLocalInstalls, installsView, mergeInstallMemory, removeInstall } from "./community-installs.ts";
 import { uninstallInstall } from "./community-uninstall.ts";
+import { applyUpgrade, planUpgrade, rollbackInstall } from "./hobpack-upgrade.ts";
 import { stageImport } from "./hobpack-import.ts";
 import { writeGuard } from "./router-write-guard.ts";
 import type { HobRuntime } from "./runtime.ts";
@@ -308,6 +309,41 @@ export function mountCommunityRoutes(app: Hono, runtime: HobRuntime): void {
     try {
       const result = await uninstallInstall(runtime, c.req.param("id"), { deleteSkills: body?.deleteSkills === true });
       return c.json(result, 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 原地升级（§3.2）：计划 → 执行；回滚（§3.3）
+  app.post("/api/community/installs/:id/upgrade/plan", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = (await c.req.json().catch(() => ({}))) as { version?: unknown } | null;
+    const version = body && typeof body.version === "string" && body.version ? body.version : undefined;
+    try {
+      return c.json(await planUpgrade(runtime, c.req.param("id"), { ...(version ? { version } : {}) }), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  app.post("/api/community/installs/:id/upgrade", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = await c.req.json().catch(() => null);
+    try {
+      return c.json(await applyUpgrade(runtime, c.req.param("id"), body), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  app.post("/api/community/installs/:id/rollback", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = await c.req.json().catch(() => null);
+    try {
+      return c.json(await rollbackInstall(runtime, c.req.param("id"), body), 200, NO_STORE);
     } catch (error) {
       return mapError(c, error);
     }

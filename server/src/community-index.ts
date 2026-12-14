@@ -169,9 +169,18 @@ export function saveCommunitySettings(home: string, patch: CommunitySettingsPatc
   else next.indexUrl = checkIndexUrl(next.indexUrl, next.allowInsecureIndex, allowPrivate);
   mkdirSync(join(home, "system"), { recursive: true });
   const path = communitySettingsFile(home);
+  // 保留手工配的快照保留策略等未知字段（save 只改自己管的几个键）
+  let extra: Record<string, unknown> = {};
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const { indexUrl: _indexUrl, repo: _repo, branch: _branch, allowInsecureIndex: _allow, settingsVersion: _version, ...rest } = raw as Record<string, unknown>;
+      extra = rest;
+    }
+  } catch { /* 没有或坏了就不保留 */ }
   const temp = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(temp, `${JSON.stringify({ settingsVersion: SETTINGS_VERSION, ...next }, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(temp, `${JSON.stringify({ ...extra, settingsVersion: SETTINGS_VERSION, ...next }, null, 2)}\n`, { mode: 0o600 });
     renameSyncWithRetry(temp, path);
   } finally {
     rmSync(temp, { force: true });
@@ -466,7 +475,8 @@ export class CommunityIndex {
       response = await this.safeFetch(url.toString(), {
         headers: { accept: "application/zip, application/octet-stream" },
         timeoutMs: this.timeoutMs * 3,
-        allowInsecure: false,
+        // 只有显式打开自测开关时才允许回环 http 包地址（与 checkArtifactUrl 同一条件）
+        allowInsecure: this.allowLoopbackHttp,
         allowPrivate: this.allowLoopbackHttp,
       });
     } catch (error) {

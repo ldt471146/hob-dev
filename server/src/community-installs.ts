@@ -73,6 +73,8 @@ export interface CommunityInstallBaseline {
   skills?: Record<string, string>;
   /** 记忆条目 id（本地生成）→ 文本哈希。 */
   memory?: Record<string, string>;
+  /** 规则键（包内 ref 或 owner/ref）→ 本地规则 id（升级时定位「我的那份」用）。 */
+  ruleIds?: Record<string, string>;
   /** 包内知识库条目 id → 内容哈希。 */
   knowledge?: Record<string, string>;
 }
@@ -116,6 +118,8 @@ export interface CommunityInstallRecord {
   snapshots: CommunityInstallSnapshotRecord[];
   /** 导入时那次暂存 / 导入记录 id（排查用）。 */
   importId?: string;
+  /** 正在升级的标记（R8）：文件锁之外的第二道保险，进程崩了按 expiresAt 过期。 */
+  upgrading?: { at: string; expiresAt: string; planRevision?: number };
 }
 
 export interface CommunityInstallsFile {
@@ -164,7 +168,7 @@ export function readInstalls(home: string): CommunityInstallsFile {
 }
 
 /** 原子写：临时文件 + rename；超过上限或条数就拒绝（设计 §2.2 约束）。 */
-function writeFile(home: string, file: CommunityInstallsFile): void {
+export function writeFile(home: string, file: CommunityInstallsFile): void {
   if (file.installs.length > COMMUNITY_INSTALLS_MAX) {
     throw new CommunityError(409, COMMUNITY_ERROR_CODES.tooLarge, `安装记录超过 ${COMMUNITY_INSTALLS_MAX} 条，先清理一些再装。`);
   }
@@ -183,6 +187,11 @@ function writeFile(home: string, file: CommunityInstallsFile): void {
     rmSync(temp, { force: true });
     throw error;
   }
+}
+
+/** 在已持锁的事务里立刻落盘（升级要在写 upgrading 标记 / 快照后中途落盘）。 */
+export function persistInstalls(home: string, file: CommunityInstallsFile): void {
+  writeFile(home, file);
 }
 
 /** 进程内正在写账本的标记：同一个进程里先串行，跨进程再靠锁文件。 */
@@ -459,7 +468,7 @@ export function installsView(runtime: HobRuntime): CommunityInstallView[] {
       ...(record.memory.entries?.length ? { entries: memoryEntriesView(runtime, record) } : {}),
     },
     knowledge: { entries: record.knowledge.entries.length, collections: record.knowledge.createdCollections.length },
-    snapshots: record.snapshots.map((snapshot) => ({ id: snapshot.id, at: snapshot.at, version: snapshot.version, bytes: snapshot.bytes, truncated: snapshot.truncated })),
+    snapshots: record.snapshots.map((snapshot) => ({ id: snapshot.id, at: snapshot.at, version: snapshot.version, bytes: snapshot.bytes, truncated: snapshot.truncated, reason: snapshot.reason })),
     ...(record.baseline.hashVersion === "unknown" ? { baselineUnknown: true } : {}),
   }));
 }

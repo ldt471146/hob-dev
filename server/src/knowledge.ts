@@ -813,6 +813,186 @@ export class KnowledgeStore {
     });
   }
 
+  /** 快照用：按本地条目 id 读条目和正文（读不出来 / 文件没了就跳过）。 */
+  async exportEntriesByIds(ids: string[]): Promise<{ entry: KnowledgeEntry; content: Uint8Array }[]> {
+    return this.enqueue(() => {
+      const wanted = new Set(ids);
+      const out: { entry: KnowledgeEntry; content: Uint8Array }[] = [];
+      for (const entry of this.entries()) {
+        if (!wanted.has(entry.id)) continue;
+        try { out.push({ entry, content: new Uint8Array(readFileSync(entry.path)) }); } catch { /* 文件不在就跳过 */ }
+      }
+      return out;
+    });
+  }
+
+  /**
+   * 升级 / 回滚后写知识库（设计 §2.4 knowledge）：按包内 collection 名复用或新建库；
+   * replace 且 localEntryId 存在时覆盖那条内容（旧内容进快照），否则新建；同库同内容自动复用。
+   */
+  async applyPackEntries(input: {
+    assistantId: string;
+    collections: { id: string; name: string; description?: string; domain?: string }[];
+    entries: { id: string; name: string; description?: string; kind: string; collection: string; tags?: string[]; sourceRef?: string; hash: string; size: number; content: Uint8Array; localEntryId?: string; replace?: boolean }[];
+  }): Promise<{ entryIds: Record<string, string>; createdEntryIds: string[]; collectionIds: Record<string, string>; createdCollections: string[] }> {
+    return this.enqueue(() => {
+      const collections = this.collections();
+      const collectionMap = new Map<string, string>();
+      const createdCollections: string[] = [];
+      for (const item of input.collections) {
+        const existing = collections.find((value) => value.name === item.name);
+        if (existing) { collectionMap.set(item.id, existing.id); continue; }
+        const created: Collection = {
+          id: newId("kc-"), name: item.name,
+          ...(item.description ? { description: item.description } : {}),
+          domain: item.domain === "project" || item.domain === "personal" ? item.domain : "material",
+          scope: "global", createdAt: new Date().toISOString(),
+        };
+        collections.push(created);
+        collectionMap.set(item.id, created.id);
+        createdCollections.push(created.id);
+      }
+      const entries = this.entries();
+      const entryIds: Record<string, string> = {};
+      const createdEntryIds: string[] = [];
+      let changed = false;
+      for (const item of input.entries) {
+        const collectionId = collectionMap.get(item.collection);
+        if (!collectionId) continue;
+        const actualHash = createHash("sha256").update(item.content).digest("hex");
+        if (actualHash !== item.hash || item.content.byteLength !== item.size) continue;
+        const target = item.replace && item.localEntryId ? entries.find((entry) => entry.id === item.localEntryId) : undefined;
+        const now = this.timestamp(entries);
+        if (target) {
+          const text = Buffer.from(item.content).toString("utf8");
+          if (target.hash !== actualHash) {
+            const oldHash = target.hash;
+            target.versions = [...(target.versions ?? []), { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt }];
+            target.path = this.writeEntryBlob(actualHash, text);
+            target.hash = actualHash;
+            target.size = item.size;
+            target.index = { state: "queued" };
+            this.schedule(target);
+            this.removeUnusedIndex(oldHash, entries);
+          }
+          target.name = item.name;
+          if (item.description) target.description = item.description; else delete target.description;
+          target.kind = (item.kind === "markdown" || item.kind === "text" || item.kind === "code" || item.kind === "csv" || item.kind === "json" || item.kind === "html" || item.kind === "xml" ? item.kind : "text") as FileKind;
+          if (item.tags?.length) target.tags = item.tags.slice(0, 30); else delete target.tags;
+          if (item.sourceRef) target.sourceRef = item.sourceRef; else delete target.sourceRef;
+          target.author = { assistantId: input.assistantId };
+          target.source = { assistantId: input.assistantId };
+          target.collections = [...new Set([...target.collections, collectionId])];
+          target.updatedAt = now;
+          entryIds[item.id] = target.id;
+          changed = true;
+          continue;
+        }
+        const duplicate = entries.find((entry) => entry.hash === actualHash && entry.collections.includes(collectionId));
+        if (duplicate) { entryIds[item.id] = duplicate.id; continue; }
+        const text = Buffer.from(item.content).toString("utf8");
+        const path = this.writeEntryBlob(actualHash, text);
+        const entry: Entry = {
+          id: newId("k-"), origin: "assistant", name: item.name,
+          ...(item.description ? { description: item.description } : {}),
+          kind: (item.kind === "markdown" || item.kind === "text" || item.kind === "code" || item.kind === "csv" || item.kind === "json" || item.kind === "html" || item.kind === "xml" ? item.kind : "text") as FileKind,
+          path, hash: actualHash, size: item.size, createdAt: now, updatedAt: now, collections: [collectionId],
+          author: { assistantId: input.assistantId },
+          source: { assistantId: input.assistantId },
+          ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),
+          ...(item.tags?.length ? { tags: item.tags.slice(0, 30) } : {}),
+          index: { state: "queued" },
+        };
+        entries.push(entry);
+        this.schedule(entry);
+        entryIds[item.id] = entry.id;
+        createdEntryIds.push(entry.id);
+        changed = true;
+      }
+      if (createdCollections.length) this.write("collections.json", collections);
+      if (changed) {
+        this.write("entries.json", entries);
+        this.changed();
+      }
+      return { entryIds, createdEntryIds, collectionIds: Object.fromEntries(collectionMap), createdCollections };
+    });
+  }
+
+  /** 回滚：按快照里保存的条目对象逐条恢复（同 id 覆盖，快照里没有的本地条目不动）。 */
+  async restoreEntries(snapshotEntries: { entry: KnowledgeEntry; content: Uint8Array }[]): Promise<string[]> {
+    return this.enqueue(() => {
+      const collections = this.collections();
+      const entries = this.entries();
+      const restored: string[] = [];
+      let collectionsChanged = false;
+      for (const { entry: saved, content } of snapshotEntries) {
+        const actualHash = createHash("sha256").update(content).digest("hex");
+        const text = Buffer.from(content).toString("utf8");
+        const path = this.writeEntryBlob(actualHash, text);
+        // 内容寻址文件可能被用户手工改过：恢复时强制把正文写回快照里的那份
+        writeFileSync(path, content, { mode: 0o600 });
+        const textPath = join(this.root, "text", `${actualHash}.txt`);
+        mkdirSync(join(this.root, "text"), { recursive: true });
+        writeFileSync(textPath, Buffer.from(text).subarray(0, 64 * 1024), { mode: 0o600 });
+        const wantedCollections = [...new Set(saved.collections ?? [])];
+        for (const id of wantedCollections) {
+          if (collections.some((collection) => collection.id === id)) continue;
+          collections.push({ id, name: "恢复的资料", domain: "material", scope: "global", createdAt: new Date().toISOString() });
+          collectionsChanged = true;
+        }
+        const existing = entries.find((entry) => entry.id === saved.id);
+        const now = new Date().toISOString();
+        if (existing) {
+          if (existing.hash !== actualHash) {
+            existing.versions = [...(existing.versions ?? []), { hash: existing.hash, path: existing.path, size: existing.size, at: existing.updatedAt }];
+          }
+          existing.name = saved.name;
+          if (saved.description) existing.description = saved.description; else delete existing.description;
+          existing.kind = saved.kind;
+          existing.path = path;
+          existing.hash = actualHash;
+          existing.size = content.byteLength;
+          existing.collections = wantedCollections;
+          if (saved.tags?.length) existing.tags = [...saved.tags]; else delete existing.tags;
+          if (saved.sourceRef) existing.sourceRef = saved.sourceRef; else delete existing.sourceRef;
+          if (saved.author) existing.author = saved.author;
+          if (saved.source) existing.source = saved.source;
+          existing.updatedAt = saved.updatedAt ?? now;
+          existing.index = { state: "queued" };
+          this.schedule(existing);
+        } else {
+          const created: Entry = {
+            id: saved.id,
+            origin: saved.origin ?? "assistant",
+            name: saved.name,
+            ...(saved.description ? { description: saved.description } : {}),
+            kind: saved.kind,
+            path,
+            hash: actualHash,
+            size: content.byteLength,
+            createdAt: saved.createdAt ?? now,
+            updatedAt: saved.updatedAt ?? now,
+            collections: wantedCollections,
+            ...(saved.sourceRef ? { sourceRef: saved.sourceRef } : {}),
+            ...(saved.tags?.length ? { tags: [...saved.tags] } : {}),
+            ...(saved.author ? { author: saved.author } : {}),
+            ...(saved.source ? { source: saved.source } : {}),
+            index: { state: "queued" },
+          };
+          entries.push(created);
+          this.schedule(created);
+        }
+        restored.push(saved.id);
+      }
+      if (collectionsChanged) this.write("collections.json", collections);
+      if (restored.length) {
+        this.write("entries.json", entries);
+        this.changed();
+      }
+      return restored;
+    });
+  }
+
   /** 删助手写的条目（delete_knowledge）：blob 没有别的条目引用就一起删掉。 */
   deleteAssistantEntry(id: string): Promise<boolean> {
     return this.enqueue(() => {

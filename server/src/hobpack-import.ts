@@ -823,6 +823,7 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
   // 账本里要记的基线（§2.2）：从这次实际写进去的东西算，不再读一遍磁盘
   const baseline: CommunityInstallBaseline = { hashVersion: 1 };
   const baselineRules: Record<string, string> = {};
+  const baselineRuleIds: Record<string, string> = {};
   const baselineMemory: Record<string, string> = {};
   const baselineSkills: Record<string, string> = {};
   const baselineKnowledge: Record<string, string> = {};
@@ -862,9 +863,14 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
       if (assistant.workingNotes) baseline.workingNotes = { sha256: communityInstallTextHash(assistant.workingNotes) };
       baseline.abilities = { exec: Boolean(assistant.abilities?.exec), write: Boolean(assistant.abilities?.write), image: Boolean(assistant.abilities?.image) };
     }
+    const savedRules = rules.size ? runtime.store.rules(id) : [];
+    let savedRuleIndex = 0;
     for (const rule of source.rules) {
       if (!rules.has(rule.ref)) continue;
-      baselineRules[record.assistants.length === 1 ? rule.ref : `assistant:${member.ref}/${rule.ref}`] = communityInstallTextHash(rule.text);
+      const key = record.assistants.length === 1 ? rule.ref : `assistant:${member.ref}/${rule.ref}`;
+      baselineRules[key] = communityInstallTextHash(rule.text);
+      const saved = savedRules[savedRuleIndex++];
+      if (saved) baselineRuleIds[key] = saved.id;
     }
     if (source.profile.avatarImage) {
       const data = readStaged(record.dir, source.profile.avatarImage.path);
@@ -958,6 +964,11 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     const acceptedGroupRules = new Set(record.group.rules.filter((rule) => acceptsRule("group", rule.ref)).map((rule) => rule.ref));
     for (const rule of record.group.rules) if (acceptedGroupRules.has(rule.ref)) baselineRules[`group/${rule.ref}`] = communityInstallTextHash(rule.text);
     const { map } = importRules(record.group.rules, acceptedGroupRules, (rules) => runtime.store.saveGroupRules(groupId, rules));
+    for (const rule of record.group.rules) {
+      if (!acceptedGroupRules.has(rule.ref)) continue;
+      const id = map.byRef.get(rule.ref);
+      if (id) baselineRuleIds[`group/${rule.ref}`] = id;
+    }
     createdGroupIds.push(groupId);
     createdGroup = { id: groupId, name: group.name };
     for (const topic of resolution.topics) {
@@ -993,7 +1004,11 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
         }
         const own = topic.ruleOverrides.own
           .filter((rule) => acceptsRule(`topic:${topic.ref}`, rule.ref))
-          .map((rule) => ({ id: newId("r-"), text: rule.text, changedAt: now }));
+          .map((rule) => {
+            const id = newId("r-");
+            baselineRuleIds[`topic:${topic.ref}/${rule.ref}`] = id;
+            return { id, text: rule.text, changedAt: now };
+          });
         const changed: Record<string, { text: string; changedAt: string }> = {};
         for (const [ref, text] of Object.entries(topic.ruleOverrides.changed)) {
           const id = map.byRef.get(ref);
@@ -1121,6 +1136,7 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
   // 安装账本（§4.1）：和导入同生共死——写账本失败就进 catch 清掉这次建的东西
   if (origin) {
     if (Object.keys(baselineRules).length) baseline.rules = baselineRules;
+    if (Object.keys(baselineRuleIds).length) baseline.ruleIds = baselineRuleIds;
     if (Object.keys(baselineSkills).length) baseline.skills = baselineSkills;
     if (Object.keys(baselineMemory).length) baseline.memory = baselineMemory;
     if (Object.keys(baselineKnowledge).length) baseline.knowledge = baselineKnowledge;

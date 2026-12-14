@@ -294,7 +294,7 @@ export interface CommunityInstallView {
   /** 导入的记忆条数 / 已并入全局记忆的条数；entries 给「逐条并入」用（只在本机返回）。 */
   memory: { count: number; merged: number; entries?: CommunityInstallMemoryEntry[] };
   knowledge: { entries: number; collections: number };
-  snapshots: { id: string; at: string; version: string; bytes: number; truncated: boolean }[];
+  snapshots: { id: string; at: string; version: string; bytes: number; truncated: boolean; reason?: string }[];
   /** 索引里的最新版本（服务端不查索引时是 undefined，由前端按详情页查；见 §3.1 注）。 */
   latestVersion?: string;
   updateError?: string;
@@ -343,6 +343,75 @@ export interface CommunityActivateResult {
 /** 把一条导入记忆并进全局记忆（§3.1）。 */
 export interface CommunityMemoryMergeResult {
   merged: boolean;
+}
+
+// ---------- 原地升级与快照回滚（设计 §2.3 / §2.4 / §3.2 / §3.3） ----------
+
+export type CommunityUpgradeDecision = "takeTheirs" | "keepMine" | "addBoth" | "skip";
+
+export interface CommunityUpgradeItem {
+  id: string;
+  area: "persona" | "profile" | "rules" | "skills" | "memory" | "knowledge" | "group" | "topics";
+  label: string;
+  change: "added" | "updated" | "conflict" | "removedByAuthor";
+  decisions: CommunityUpgradeDecision[];
+  defaultDecision: CommunityUpgradeDecision;
+  preview?: { title?: string; chars?: number; hash?: string; oldHash?: string };
+}
+
+export interface CommunityUpgradeBlock {
+  code: string;
+  message: string;
+  action?: string;
+}
+
+export interface CommunityUpgradePlan {
+  communityId: string;
+  from: string;
+  to: string;
+  kind: CommunityKind;
+  packageSha256: string;
+  planRevision: number;
+  expiresAt: string;
+  items: CommunityUpgradeItem[];
+  summary: { added: number; updated: number; conflicts: number; removed: number; untouched: number };
+  /** 不能升级时的硬阻塞（running job / 类型变了 / 目标全没了 / 已归档）。 */
+  blocked?: CommunityUpgradeBlock[];
+  snapshot: { willCreate: true; estimatedBytes: number; willTruncateKnowledge: boolean };
+  warnings?: string[];
+}
+
+export interface CommunityUpgradeRequest {
+  packageSha256: string;
+  planRevision: number;
+  decisions: Record<string, CommunityUpgradeDecision>;
+  snapshotAck: true;
+}
+
+export interface CommunityUpgradeResult {
+  communityId: string;
+  from: string;
+  to: string;
+  applied: { itemId: string; decision: CommunityUpgradeDecision; ok: boolean; note?: string }[];
+  snapshotId: string;
+  /** 失败并已自动回滚时为 false。 */
+  ok: boolean;
+  error?: { code: string; message: string };
+  /** 恢复也失败时给用户手工恢复用的快照目录（HOB_HOME 相对路径）。 */
+  snapshotPath?: string;
+}
+
+export interface CommunityRollbackRequest {
+  snapshotId: string;
+}
+
+export interface CommunityRollbackResult {
+  communityId: string;
+  restoredSnapshot: string;
+  /** 回滚前自动拍的那张，用于「撤销这次回滚」。 */
+  undoSnapshot: string;
+  restored: { item: string; ok: boolean; note?: string }[];
+  skipped: { item: string; reason: string }[];
 }
 
 /** 卸载：先校验 → 再归档 → 最后删（R9）。每一步都报回来，失败就停。 */
@@ -395,6 +464,9 @@ export const COMMUNITY_ERROR_CODES = {
   targetArchived: "COMMUNITY_TARGET_ARCHIVED",
   kindChanged: "COMMUNITY_KIND_CHANGED",
   approvalRequired: "HOBPACK_APPROVAL_REQUIRED",
+  // 原地升级 / 回滚（§3.7）
+  upgradeBlocked: "COMMUNITY_UPGRADE_BLOCKED",
+  snapshotUnavailable: "COMMUNITY_SNAPSHOT_UNAVAILABLE",
 } as const;
 
 // ---------- 规范化 ----------

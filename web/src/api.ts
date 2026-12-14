@@ -27,10 +27,15 @@ import type {
   CommunityLocalInstallRecordV1,
   CommunityPublishRequest,
   CommunityPublishResult,
+  CommunityRollbackRequest,
+  CommunityRollbackResult,
   CommunitySettingsPatch,
   CommunitySettingsView,
   CommunitySnapshot,
   CommunityUninstallResult,
+  CommunityUpgradePlan,
+  CommunityUpgradeRequest,
+  CommunityUpgradeResult,
 } from "../../shared/community.ts";
 import type {
   HobpackChoices,
@@ -1177,6 +1182,18 @@ export const community = {
   /** 卸载：服务端按「先校验 → 再归档 → 最后删」执行，返回每一步的结果。 */
   uninstall(id: string, body: { deleteSkills?: boolean } = {}): Promise<CommunityUninstallResult> {
     return req<CommunityUninstallResult>(`/api/community/installs/${encodeURIComponent(id)}/uninstall`, json(body, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+
+  upgradePlan(id: string, version?: string): Promise<CommunityUpgradePlan> {
+    return req<CommunityUpgradePlan>(`/api/community/installs/${encodeURIComponent(id)}/upgrade/plan`, json(version ? { version } : {}, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+
+  upgrade(id: string, body: CommunityUpgradeRequest): Promise<CommunityUpgradeResult> {
+    return req<CommunityUpgradeResult>(`/api/community/installs/${encodeURIComponent(id)}/upgrade`, json(body, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+
+  rollback(id: string, body: CommunityRollbackRequest): Promise<CommunityRollbackResult> {
+    return req<CommunityRollbackResult>(`/api/community/installs/${encodeURIComponent(id)}/rollback`, json(body, "POST", COMMUNITY_WRITE_HEADERS));
   },
   /** 把一条导入记忆并进全局记忆（逐条选，不自动并）。 */
   mergeMemory(id: string, entryId: string): Promise<CommunityMemoryMergeResult> {

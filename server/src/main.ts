@@ -8,6 +8,7 @@ import { engineDir, loadConfig, resolveHome } from "./config.ts";
 import { installRenameRetry } from "./fs-retry.ts";
 import { oneDriveWarning } from "./home-warning.ts";
 import { startCleanupSchedule } from "./cleanup.ts";
+import { pruneCommunitySnapshots } from "./community-snapshots.ts";
 import { createApp } from "./http.ts";
 import { prepareHome } from "./layout.ts";
 import { createDesktopUpgrade } from "./desktop-control.ts";
@@ -116,6 +117,8 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   runtime.pluginUpdates.start();
   // 数据目录清理：启动 3 分钟后跑一次，之后每 24 小时一次（策略在 system/cleanup.json，可关）
   const stopCleanup = startCleanupSchedule(home, (line) => console.log(line));
+  // 社区快照按保留策略清一次（独立于 cleanup 的边界，见 community-snapshots.ts）
+  void Promise.resolve().then(() => pruneCommunitySnapshots(home)).catch((error) => console.error("社区快照启动清理失败：", error));
 
   const app = createApp(runtime, { webDir: options.webDir ?? fileURLToPath(new URL("../../dist/web", import.meta.url)), home });
   const port = options.port ?? Number(env.HOB_PORT ?? config.port);
