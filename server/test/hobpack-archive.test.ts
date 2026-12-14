@@ -124,7 +124,7 @@ describe("hobpack 清单校验", () => {
   });
 
   it("不认识的 schemaVersion 拒绝", () => {
-    const raw = parseStrictJson(new TextDecoder().decode(readZip(appendixBPack({ schemaVersion: 2 })).find((entry) => entry.path === "manifest.json")!.data));
+    const raw = parseStrictJson(new TextDecoder().decode(readZip(appendixBPack({ schemaVersion: 3 })).find((entry) => entry.path === "manifest.json")!.data));
     try {
       validateManifest(raw, current);
       throw new Error("应该拒绝");

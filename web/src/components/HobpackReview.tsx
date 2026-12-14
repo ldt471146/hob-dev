@@ -92,6 +92,7 @@ export function HobpackReview({
   const [topics, setTopics] = useState<Record<string, boolean>>({});
   const [ruleKeep, setRuleKeep] = useState<Record<string, boolean>>({});
   const [instructionKeep, setInstructionKeep] = useState<Record<string, boolean>>({});
+  const [memoryMerge, setMemoryMerge] = useState<Record<string, boolean>>({});
   const [texts, setTexts] = useState<Record<string, TextState>>(emptyTexts);
   const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({});
   const revisionRef = useRef(inspect.planRevision);
@@ -115,6 +116,7 @@ export function HobpackReview({
     setTopics({});
     setRuleKeep({});
     setInstructionKeep({});
+    setMemoryMerge({});
     setTexts(emptyTexts);
     setOpenFiles({});
   }, []);
@@ -129,8 +131,9 @@ export function HobpackReview({
       }),
       skillChoices: preview.skills.map((skill) => ({ owner: skill.owner, name: skill.name, include: Boolean(picked[skillKey(skill)]) })),
       topicRefs: preview.topics.filter((topic) => topics[topic.ref]).map((topic) => topic.ref),
+      memory: Object.fromEntries(preview.memory.filter((entry) => memoryMerge[entry.id] === true).map((entry) => [entry.id, true])),
     };
-  }, [preview, members, picked, topics]);
+  }, [preview, members, picked, topics, memoryMerge]);
   const choicesKey = JSON.stringify(choices);
   const choicesRef = useRef<HobpackChoices>(choices);
   choicesRef.current = choices;
@@ -266,6 +269,8 @@ export function HobpackReview({
     preview.kind === "group" ? t("{n} 个群", { n: preview.writeCount.groups }) : "",
     t("{n} 个技能", { n: keptSkills.length }),
     t("{n} 个脚本", { n: keptSkills.reduce((sum, skill) => sum + skill.scripts.length, 0) }),
+    preview.memory.length ? t("{n} 条记忆", { n: preview.memory.length }) : "",
+    preview.knowledgeCount ? t("{n} 篇知识", { n: preview.knowledgeCount }) : "",
     preview.topics.length ? t("{n} 个空话题", { n: preview.writeCount.topics }) : "",
   ].filter(Boolean);
 
@@ -304,6 +309,36 @@ export function HobpackReview({
           <Icon name="info" size={15} />
           <span>{t("这个包你在 {time} 导入过；再导入会再建一份（同名助手会自动加编号）。", { time: fmtWhen(seen.at) })}</span>
         </div>
+      ) : null}
+
+      {preview.memory.length ? (
+        <section className="hobpack-section">
+          <h2>{t("记忆")} <span className="hobpack-count">{t("默认全部放入助手专属文件；勾选后逐条并入本机全局记忆。")}</span></h2>
+          <div className="hobpack-memory">
+            {preview.memory.map((entry) => (
+              <label className="hobpack-memory-row" key={entry.id}>
+                <input type="checkbox" checked={memoryMerge[entry.id] === true} onChange={(event) => setMemoryMerge((now) => ({ ...now, [entry.id]: event.target.checked }))} />
+                <span className="hobpack-memory-text">{entry.text.slice(0, 180)}{entry.chars > 180 ? "…" : ""}</span>
+                <span className="hobpack-count">{t("{n} 字", { n: entry.chars })}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {preview.knowledge.length ? (
+        <section className="hobpack-section">
+          <h2>{t("知识库")} <span className="hobpack-count">{t("{n} 篇知识", { n: preview.knowledge.length })}</span></h2>
+          <div className="hobpack-note">{t("这些文本资料会存进本机知识库，归到导入后的助手名下；同名知识库会复用。")}</div>
+          <div className="hobpack-memory">
+            {preview.knowledge.map((item, index) => (
+              <div className="hobpack-memory-row" key={`${index}:${item.name}`}>
+                <span className="hobpack-memory-text">{item.name}</span>
+                <span className="hobpack-count">{[item.collection, t("{n} 字", { n: item.chars })].filter(Boolean).join(" · ")}</span>
+              </div>
+            ))}
+          </div>
+        </section>
       ) : null}
 
       <HobpackIssues issues={preview.issues} />

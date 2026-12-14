@@ -1071,7 +1071,7 @@ const PERSONA_WRITE_HEADERS = { [PERSONA_WRITE_HEADER]: PERSONA_WRITE_HEADER_VAL
 
 export const hobpack = {
   /** 导出预览：返回清单、脱敏检查结果和一次性 exportId（有它才能下载）。 */
-  exportPreview(body: { kind: HobpackKind; id: string; metadata?: { description?: string; author?: string; version?: string; sourceUrl?: string } }): Promise<HobpackExportPreview> {
+  exportPreview(body: { kind: HobpackKind; id: string; metadata?: { description?: string; author?: string; version?: string; sourceUrl?: string }; selection?: { includeMemory?: boolean; includeKnowledge?: boolean } }): Promise<HobpackExportPreview> {
     return req<HobpackExportPreview>("/api/packs/export/preview", json(body, "POST", PACK_WRITE_HEADERS));
   },
   /** 下载预览时算过哈希的那份字节；过期（410）会抛 ApiError。 */

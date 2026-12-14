@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileKind, isTextKind } from "../../shared/files.ts";
 import { knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeDomain, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeScope } from "../../shared/knowledge.ts";
-import type { Assistant, EmbeddingSettings } from "../../shared/types.ts";
+import type { Assistant, EmbeddingSettings, FileKind } from "../../shared/types.ts";
 import { embed, embeddingKey, embeddingModel } from "./embedding.ts";
 import { extractChunks, UnsupportedIndex, type IndexedChunk } from "./knowledge-index.ts";
 import type { Bus } from "./bus.ts";
@@ -23,6 +23,11 @@ function jobIdFromPath(rel: string): string | undefined {
 }
 
 type Entry = KnowledgeEntry & { sourceKey?: string };
+export interface KnowledgePackCandidate {
+  entry: KnowledgeEntry;
+  collection: { id: string; name: string; description?: string; domain?: string };
+  content: Uint8Array;
+}
 type CollectInput = { origin: "output" | "chat"; path: string; name?: string; description?: string; assistantId: string; itemId?: string; jobId?: string; topicId?: string };
 /** 助手写一条（save_knowledge）：正文、标题、说明是必填，来源和标签可选。 */
 export type AssistantEntryInput = { collectionId: string; name: string; content: string; description: string; sourceRef?: string; tags?: string[]; author: { assistantId: string; jobId?: string } };
@@ -350,6 +355,78 @@ export class KnowledgeStore {
     const selected = chunk === undefined ? undefined : index?.chunks.find((c) => c.index === chunk);
     const displayed = selected && index?.name && selected.heading.startsWith(index.name) ? { ...selected, heading: entry.name + selected.heading.slice(index.name.length) } : selected;
     return { entry, ...(displayed ? { chunk: displayed } : {}) };
+  }
+
+  /** 导出助手拥有的文本知识；调用方再按 .hobpack 的预算和包内 id 编排。 */
+  async exportForAssistants(assistantIds: string[]): Promise<{ candidates: KnowledgePackCandidate[]; skipped: { name: string; reason: string }[] }> {
+    const wanted = new Set(assistantIds);
+    const collections = new Map(this.collections().map((collection) => [collection.id, collection]));
+    const candidates: KnowledgePackCandidate[] = [];
+    const skipped: { name: string; reason: string }[] = [];
+    for (const entry of this.entries().filter((item) => item.source?.assistantId && wanted.has(item.source.assistantId) || item.author?.assistantId && wanted.has(item.author.assistantId)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+      if (!isTextKind(entry.kind)) { skipped.push({ name: entry.name, reason: "非文本资料" }); continue; }
+      const collectionId = entry.collections.find((id) => collections.has(id));
+      const collection = collectionId ? collections.get(collectionId) : undefined;
+      if (!collection) { skipped.push({ name: entry.name, reason: "没有所属知识库" }); continue; }
+      try {
+        const data = readFileSync(entry.path);
+        candidates.push({ entry, collection, content: new Uint8Array(data) });
+      } catch { skipped.push({ name: entry.name, reason: "正文文件读不出来" }); }
+    }
+    return { candidates, skipped };
+  }
+
+  /** 导入一个经过 .hobpack 白名单/哈希校验的文本资料批次，知识库只落在本地 HOB_HOME。 */
+  importHobpack(input: {
+    assistantId: string;
+    collections: { id: string; name: string; description?: string; domain?: string }[];
+    entries: { id: string; name: string; description?: string; kind: string; collection: string; tags?: string[]; sourceRef?: string; hash: string; size: number; content: Uint8Array }[];
+  }): Promise<number> {
+    return this.enqueue(() => {
+      const collections = this.collections();
+      const collectionMap = new Map<string, string>();
+      for (const item of input.collections) {
+        const existing = collections.find((value) => value.name === item.name);
+        if (existing) { collectionMap.set(item.id, existing.id); continue; }
+        const created: Collection = {
+          id: newId("kc-"), name: item.name,
+          ...(item.description ? { description: item.description } : {}),
+          domain: item.domain === "project" || item.domain === "personal" ? item.domain : "material",
+          scope: "global", createdAt: new Date().toISOString(),
+        };
+        collections.push(created);
+        collectionMap.set(item.id, created.id);
+      }
+      if (!collectionMap.size) return 0;
+      const existingEntries = this.entries();
+      const now = this.timestamp(existingEntries);
+      let imported = 0;
+      for (const item of input.entries) {
+        const collectionId = collectionMap.get(item.collection);
+        if (!collectionId || createHash("sha256").update(item.content).digest("hex") !== item.hash || item.content.byteLength !== item.size) continue;
+        const hashDuplicate = existingEntries.find((entry) => entry.hash === item.hash && entry.collections.includes(collectionId));
+        if (hashDuplicate) continue;
+        const path = this.writeEntryBlob(item.hash, Buffer.from(item.content).toString("utf8"));
+        const entry: Entry = {
+          id: newId("k-"), origin: "assistant", name: item.name,
+          ...(item.description ? { description: item.description } : {}),
+          kind: (item.kind === "markdown" || item.kind === "text" || item.kind === "code" || item.kind === "csv" || item.kind === "json" || item.kind === "html" || item.kind === "xml" ? item.kind : "text") as FileKind,
+          path, hash: item.hash, size: item.size, createdAt: now, updatedAt: now, collections: [collectionId],
+          author: { assistantId: input.assistantId },
+          source: { assistantId: input.assistantId },
+          ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),
+          ...(item.tags?.length ? { tags: item.tags.slice(0, 30) } : {}),
+        };
+        existingEntries.push(entry);
+        entry.index = { state: "queued" };
+        this.schedule(entry);
+        imported += 1;
+      }
+      this.write("collections.json", collections);
+      this.write("entries.json", existingEntries);
+      if (imported) this.changed();
+      return imported;
+    });
   }
 
   /** 给统计用：现在有哪些条目、叫什么、归哪些库。 */

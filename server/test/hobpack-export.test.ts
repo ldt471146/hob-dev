@@ -72,7 +72,8 @@ describe("导出 .hobpack", () => {
       expect(built.issues.some((entry) => entry.code === "export.rule.authorization")).toBe(true);
       // profile 白名单字段
       const profile = JSON.parse(decoder.decode(built.files.find((file) => file.path === "assistants/a1/profile.json")!.data)) as Record<string, unknown>;
-      expect(profile).toMatchObject({ name: "写作", duty: "写东西", dutyLong: "写长文", instructions: "先列大纲", topics: true });
+      expect(profile).toMatchObject({ name: "写作", duty: "写东西", dutyLong: "写长文", persona: "先列大纲", topics: true });
+      expect(profile).not.toHaveProperty("instructions");
       expect(profile.abilities).toEqual({ exec: true, write: false, image: true });
       expect(profile).not.toHaveProperty("id");
       expect(profile).not.toHaveProperty("cwd");

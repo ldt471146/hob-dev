@@ -1,6 +1,6 @@
 // 导入：分两步——stage（校验 ZIP/清单/哈希/内容/脱敏，落到暂存目录）与 commit（按用户的选择建实体）。
 // 原则：先校验后写入；不调现有的 HTTP 创建流程；技能只进隔离区、不写技能索引；一切名字/ID 在目标侧重新分配。
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -38,12 +38,14 @@ import { assistantSkillsDir, listSkills } from "./assistant-skills.ts";
 import { generalSkillsDir } from "./skills.ts";
 import { assistantDir, groupDir, hobpackImportsFile, hobpackQuarantineDir, hobpackStagingDir } from "./config.ts";
 import { newId } from "./ids.ts";
-import { HobpackError, issue, parseStrictJson, validateGroupFile, validateManifest, validateProfile, validateRules, validateTopicsFile } from "./hobpack-schema.ts";
+import { HobpackError, issue, parseStrictJson, validateGroupFile, validateKnowledgeFiles, validateManifest, validateMemoryFile, validateProfile, validateRules, validateTopicsFile } from "./hobpack-schema.ts";
 import { hasBlockingIssue, scanJson, scanText } from "./hobpack-scan.ts";
 import { decodeUtf8Text, parseSkillHead, type SkillHead } from "./hobpack-skills.ts";
 import { readZip, sha256Hex } from "./hobpack-zip.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { readCurrentVersion } from "./update-check.ts";
+import { validateMemoryText } from "./community-memory.ts";
+import { mergeImportedLongTermMemory } from "./local-memory.ts";
 
 export interface StagedSkill {
   /** "assistant:a1" 或 "group"。 */
@@ -67,6 +69,8 @@ export interface StagedImport {
   assistants: { ref: string; profile: HobpackProfile; rules: HobpackRule[] }[];
   group?: { file: HobpackGroupFile; rules: HobpackRule[]; topics: HobpackTopicFile[] };
   skills: StagedSkill[];
+  memory: Map<string, string>;
+  knowledge?: { entries: { id: string; name: string; description?: string; kind: string; collection: string; tags?: string[]; sourceRef?: string; hash: string; size: number }[]; collections: { id: string; name: string; description?: string; domain?: string }[]; blobs: Map<string, Uint8Array> };
   issues: HobpackIssue[];
   choices: HobpackChoices;
 }
@@ -138,6 +142,8 @@ export function stageImport(runtime: HobRuntime, bytes: Uint8Array): HobpackInsp
   const assistants: { ref: string; profile: HobpackProfile; rules: HobpackRule[] }[] = [];
   let group: StagedImport["group"];
   const skills: StagedSkill[] = [];
+  const memory = new Map<string, string>();
+  let knowledge: StagedImport["knowledge"];
 
   // 头像：文件名就是内容哈希，且必须是静态 WebP
   const checkAsset = (path: string): void => {
@@ -205,6 +211,14 @@ export function stageImport(runtime: HobRuntime, bytes: Uint8Array): HobpackInsp
     assistants.push({ ref, profile, rules });
     if (profile.avatarImage) checkAsset(profile.avatarImage.path);
     collectSkillFiles(`assistants/${ref}`, `assistant:${ref}`);
+    const memoryPath = `assistants/${ref}/memory.md`;
+    if (manifest.schemaVersion === 1 && profile.persona !== undefined) throw new HobpackError(422, HOBPACK_ERROR_CODES.contentRejected, "v1 档案不能包含 v2 persona 字段");
+    if (byPath.has(memoryPath)) {
+      const memoryText = decode(byPath.get(memoryPath)!, memoryPath);
+      validateMemoryFile(memoryText, memoryPath);
+      validateMemoryText(memoryText);
+      memory.set(ref, memoryText);
+    }
   } else {
     const { file, rules, topics } = (() => {
       const groupFile = validateGroupFile(json("group/group.json"), "group/group.json");
@@ -218,12 +232,20 @@ export function stageImport(runtime: HobRuntime, bytes: Uint8Array): HobpackInsp
       const profilePath = `assistants/${memberRef}/profile.json`;
       if (!byPath.has(profilePath)) throw new HobpackError(422, HOBPACK_ERROR_CODES.manifest, "群成员缺少档案", [issue("block", "pack.group.member", "每个群成员都要有自己的 profile.json", { path: profilePath, action: "blocked" })]);
       const { profile, issues: profileIssues } = validateProfile(json(profilePath), profilePath);
+      if (manifest.schemaVersion === 1 && profile.persona !== undefined) throw new HobpackError(422, HOBPACK_ERROR_CODES.contentRejected, "v1 档案不能包含 v2 persona 字段");
       issues.push(...profileIssues);
       const rulesPath = `assistants/${memberRef}/rules.json`;
       const memberRules = byPath.has(rulesPath) ? validateRules(json(rulesPath), rulesPath) : [];
       assistants.push({ ref: memberRef, profile, rules: memberRules });
       if (profile.avatarImage) checkAsset(profile.avatarImage.path);
       collectSkillFiles(`assistants/${memberRef}`, `assistant:${memberRef}`);
+      const memoryPath = `assistants/${memberRef}/memory.md`;
+      if (byPath.has(memoryPath)) {
+        const memoryText = decode(byPath.get(memoryPath)!, memoryPath);
+        validateMemoryFile(memoryText, memoryPath);
+        validateMemoryText(memoryText);
+        memory.set(memberRef, memoryText);
+      }
     }
     if (manifest.icon) checkAsset(manifest.icon.path);
     collectSkillFiles("group", "group");
@@ -243,6 +265,23 @@ export function stageImport(runtime: HobRuntime, bytes: Uint8Array): HobpackInsp
     if (group.topics.length) referenced.add("group/topics.json");
   }
   if (manifest.icon) referenced.add(manifest.icon.path);
+  for (const ref of memory.keys()) referenced.add(`assistants/${ref}/memory.md`);
+  if (manifest.schemaVersion === 2 && (byPath.has("knowledge/entries.json") || byPath.has("knowledge/collections.json"))) {
+    if (!byPath.has("knowledge/entries.json") || !byPath.has("knowledge/collections.json")) throw new HobpackError(422, HOBPACK_ERROR_CODES.manifest, "v2 知识库必须同时包含 entries.json 与 collections.json");
+    const knowledgeEntries = parseStrictJson(decode(byPath.get("knowledge/entries.json")!, "knowledge/entries.json"), { path: "knowledge/entries.json" });
+    const knowledgeCollections = parseStrictJson(decode(byPath.get("knowledge/collections.json")!, "knowledge/collections.json"), { path: "knowledge/collections.json" });
+    const parsed = validateKnowledgeFiles(knowledgeEntries, knowledgeCollections, manifest.files);
+    const blobs = new Map<string, Uint8Array>();
+    for (const path of parsed.blobPaths) {
+      const data = byPath.get(path);
+      if (!data) throw new HobpackError(422, HOBPACK_ERROR_CODES.hashMismatch, `知识正文缺失：${path}`);
+      blobs.set(path, data);
+      referenced.add(path);
+    }
+    referenced.add("knowledge/entries.json");
+    referenced.add("knowledge/collections.json");
+    knowledge = { entries: parsed.entries, collections: parsed.collections, blobs };
+  }
   for (const skill of skills) {
     const ownerPath = skill.owner === "group" ? "group" : `assistants/${skill.owner.slice("assistant:".length)}`;
     for (const file of skill.files) referenced.add(`${ownerPath}/skills/${skill.name}/${file.path}`);
@@ -296,6 +335,8 @@ export function stageImport(runtime: HobRuntime, bytes: Uint8Array): HobpackInsp
     assistants,
     group,
     skills,
+    memory,
+    knowledge,
     issues,
     choices: {},
   };
@@ -482,9 +523,22 @@ function buildPreview(runtime: HobRuntime, record: StagedImport, choices: Hobpac
   const includedSkills = skillPlans.filter((skill) => skill.includeByDefault);
   const rules: { owner: string; ref: string; text: string }[] = [];
   const instructions: { owner: string; text: string }[] = [];
+  const memory = [...record.memory.entries()].flatMap(([ref, content]) => {
+    const owner = `assistant:${ref}`;
+    return validateMemoryText(content).entries.map((entry, index) => ({ owner, id: `${owner}:${index}:${createHash("sha256").update(entry.raw, "utf8").digest("hex").slice(0, 12)}`, text: entry.text, chars: [...entry.text].length, ...(entry.source ? { source: entry.source } : {}) }));
+  });
+  const knowledge = (record.knowledge?.entries ?? []).flatMap((entry) => {
+    const blob = record.knowledge!.blobs;
+    const path = [...blob.keys()].find((candidate) => candidate.startsWith(`knowledge/blobs/${entry.hash}.`));
+    const content = path ? blob.get(path) : undefined;
+    if (!content) return [];
+    const collection = record.knowledge!.collections.find((item) => item.id === entry.collection)?.name ?? "";
+    return [{ name: entry.name, collection, chars: [...new TextDecoder("utf-8").decode(content)].length }];
+  });
   for (const assistant of record.assistants) {
     for (const rule of assistant.rules) rules.push({ owner: `assistant:${assistant.ref}`, ref: rule.ref, text: rule.text });
-    if (assistant.profile.instructions) instructions.push({ owner: `assistant:${assistant.ref}`, text: assistant.profile.instructions });
+    const prompt = assistant.profile.persona ?? assistant.profile.instructions;
+    if (prompt) instructions.push({ owner: `assistant:${assistant.ref}`, text: prompt });
   }
   if (record.group) {
     for (const rule of record.group.rules) rules.push({ owner: "group", ref: rule.ref, text: rule.text });
@@ -516,6 +570,10 @@ function buildPreview(runtime: HobRuntime, record: StagedImport, choices: Hobpac
     skills: skillPlans,
     rules,
     instructions,
+    memory,
+    memoryCount: memory.length,
+    knowledge,
+    knowledgeCount: knowledge.length,
     writeCount: {
       assistants: resolution.members.filter((member) => member.mode === "create" || member.mode === "copy").length,
       groups: record.group ? 1 : 0,
@@ -588,7 +646,9 @@ function writeAssistant(runtime: HobRuntime, id: string, name: string, profile: 
     name,
     duty: clampDuty(profile.duty ?? "") || "专属助手",
     ...(profile.dutyLong ? { dutyLong: profile.dutyLong } : {}),
-    ...(accepted.instructions && profile.instructions ? { instructions: profile.instructions } : {}),
+    ...(accepted.instructions && profile.persona ? { persona: profile.persona } : {}),
+    ...(accepted.instructions && !profile.persona && profile.instructions ? { instructions: profile.instructions } : {}),
+    ...(profile.workingNotes ? { workingNotes: profile.workingNotes } : {}),
     sprite: profile.sprite ?? distinctPetSprite(undefined, taken),
     primary: false,
     pinned: false,
@@ -777,9 +837,31 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     localIds.set(member.ref, id);
     createdAssistantIds.push(id);
     createdAssistants.push({ ref: member.ref, id, name: assistant.name, mode: member.mode });
+    const memoryEntries = preview.memory.filter((entry) => entry.owner === `assistant:${member.ref}`);
+    if (memoryEntries.length) {
+      const selectedMemory = record.memory.get(member.ref);
+      if (selectedMemory) {
+        const selectedIds = new Set(memoryEntries.map((entry) => entry.id));
+        const blocks = validateMemoryText(selectedMemory).entries;
+        const imported = blocks.filter((block, index) => selectedIds.has(`assistant:${member.ref}:${index}:${createHash("sha256").update(block.raw, "utf8").digest("hex").slice(0, 12)}`));
+        if (imported.length) {
+          const memoryDir = join(assistantDir(runtime.home, id), "imported-memory");
+          mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
+          const content = `${imported.map((block) => block.raw).join("\n\n")}\n`;
+          const contentHash = createHash("sha256").update(content, "utf8").digest("hex");
+          const safeOwner = createHash("sha256").update(member.ref, "utf8").digest("hex").slice(0, 12);
+          writeFileSync(join(memoryDir, `${record.packageSha256}-${safeOwner}-${contentHash.slice(0, 12)}.md`), content, { mode: 0o600, flag: "wx" });
+        }
+      }
+    }
   }
   if (!createdAssistants.length) throw new HobpackError(400, HOBPACK_ERROR_CODES.badRequest, "没有要导入的助手");
-
+  for (const entry of preview.memory) {
+    if (choices.memory?.[entry.id] !== true) continue;
+    // 成员被跳过时它的记忆也不该进全局记忆
+    if (!localIds.has(entry.owner.slice("assistant:".length))) continue;
+    mergeImportedLongTermMemory(runtime.home, entry.text, entry.id);
+  }
   let createdGroup: { id: string; name: string } | undefined;
   const createdTopics: HobpackImportResult["topics"] = [];
   if (record.group) {
@@ -868,6 +950,15 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
       createdGroupIds.push(topicId);
       createdTopics.push({ ref: topic.ref, id: topicId, name: topic.name });
     }
+  }
+
+  if (record.knowledge && createdAssistants.length) {
+    const knowledgeEntries = record.knowledge.entries.flatMap((entry) => {
+      const path = [...record.knowledge!.blobs.keys()].find((candidate) => candidate.startsWith(`knowledge/blobs/${entry.hash}.`));
+      const content = path ? record.knowledge!.blobs.get(path) : undefined;
+      return content ? [{ ...entry, content }] : [];
+    });
+    await runtime.knowledge.importHobpack({ assistantId: createdAssistants[0]!.id, collections: record.knowledge.collections, entries: knowledgeEntries });
   }
 
   // 技能：只进隔离区，不写技能索引、默认停用

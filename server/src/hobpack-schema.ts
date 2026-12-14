@@ -1,8 +1,9 @@
 // 分享包的清单与包内 JSON 校验：严格对象模式，拒绝重复键、未声明字段、
 // __proto__/constructor/prototype，以及超长、超深、非 NFC 的文本。
-import { HOBPACK_MAX_JSON_BYTES, HOBPACK_MAX_JSON_DEPTH, HOBPACK_MAX_RULE_CHARS, HOBPACK_MAX_RULES, HOBPACK_MAX_MEMBERS, HOBPACK_MAX_TOPICS, HOBPACK_REF_RE, HOBPACK_SCHEMA_VERSION, HOBPACK_ASSET_RE, HOBPACK_MAX_ATTACHMENT_BYTES, HOBPACK_MAX_ATTACHMENTS, HOBPACK_MAX_IMAGE_BYTES, HOBPACK_MAX_SKILL_BODY_CHARS, HOBPACK_MAX_SKILL_MD_BYTES, HOBPACK_MAX_SKILLS, HOBPACK_ERROR_CODES, HOBPACK_SKILL_NAME_RE, packPathAllowed, type HobpackGroupFile, type HobpackIssue, type HobpackManifest, type HobpackModelUse, type HobpackProfile, type HobpackRule, type HobpackTopicFile } from "../../shared/hobpack.ts";
+import { HOBPACK_MAX_JSON_BYTES, HOBPACK_MAX_JSON_DEPTH, HOBPACK_MAX_RULE_CHARS, HOBPACK_MAX_RULES, HOBPACK_MAX_MEMBERS, HOBPACK_MAX_TOPICS, HOBPACK_REF_RE, HOBPACK_SCHEMA_VERSION, HOBPACK_SCHEMA_SUPPORTED, HOBPACK_ASSET_RE, HOBPACK_MAX_ATTACHMENT_BYTES, HOBPACK_MAX_ATTACHMENTS, HOBPACK_MAX_IMAGE_BYTES, HOBPACK_MAX_SKILL_BODY_CHARS, HOBPACK_MAX_SKILL_MD_BYTES, HOBPACK_MAX_SKILLS, HOBPACK_ERROR_CODES, HOBPACK_SKILL_NAME_RE, HOBPACK_MAX_MEMORY_BYTES, HOBPACK_MAX_MEMORY_ENTRIES, HOBPACK_MAX_MEMORY_ENTRY_CHARS, HOBPACK_MAX_KNOWLEDGE_ENTRIES, HOBPACK_MAX_KNOWLEDGE_ENTRIES_BYTES, HOBPACK_MAX_KNOWLEDGE_BLOBS, HOBPACK_MAX_KNOWLEDGE_BYTES, HOBPACK_MAX_KNOWLEDGE_COLLECTIONS, HOBPACK_MAX_KNOWLEDGE_COLLECTIONS_BYTES, packPathAllowed, type HobpackGroupFile, type HobpackIssue, type HobpackManifest, type HobpackModelUse, type HobpackProfile, type HobpackRule, type HobpackTopicFile, type HobpackKnowledgeCollection, type HobpackKnowledgeEntry } from "../../shared/hobpack.ts";
 import { isSemver, newerPluginVersion } from "../../shared/plugin-version.ts";
 import { parsePetDirect } from "../../shared/pet.ts";
+import { WORKING_NOTES_MAX_CHARS } from "../../shared/persona.ts";
 import type { GroupReplyMode, ModelPick, ThinkingLevel } from "../../shared/types.ts";
 
 /** 带稳定 code 和可定位问题的包错误；HTTP 层直接按它回 {code,error,issues}。 */
@@ -188,11 +189,13 @@ export function validateRules(raw: unknown, path?: string): HobpackRule[] {
 }
 
 export function validateProfile(raw: unknown, path: string): { profile: HobpackProfile; issues: HobpackIssue[] } {
-  const record = object(raw, "profile.json", ["name", "duty", "dutyLong", "instructions", "sprite", "avatarImage", "abilities", "topics", "models"], path);
+  const record = object(raw, "profile.json", ["name", "duty", "dutyLong", "persona", "workingNotes", "instructions", "sprite", "avatarImage", "abilities", "topics", "models"], path);
   const issues: HobpackIssue[] = [];
   const profile: HobpackProfile = { name: text(record.name, "profile.name", 40, { path, min: 1 }) };
   if (record.duty !== undefined) profile.duty = text(record.duty, "profile.duty", 8, { path });
   if (record.dutyLong !== undefined) profile.dutyLong = text(record.dutyLong, "profile.dutyLong", 4000, { path });
+  if (record.persona !== undefined) profile.persona = text(record.persona, "profile.persona", 20_000, { path });
+  if (record.workingNotes !== undefined) profile.workingNotes = text(record.workingNotes, "profile.workingNotes", WORKING_NOTES_MAX_CHARS, { path });
   if (record.instructions !== undefined) profile.instructions = text(record.instructions, "profile.instructions", 20_000, { path });
   if (record.sprite !== undefined) {
     if (typeof record.sprite === "string" && parsePetDirect(record.sprite)) profile.sprite = record.sprite;
@@ -326,14 +329,100 @@ export interface ParsedManifest {
   issues: HobpackIssue[];
 }
 
+/** v2 独立记忆文件沿用助手记忆注释格式，但不写入全局 MEMORY.md。 */
+export function validateMemoryFile(raw: string, path: string): void {
+  if (Buffer.byteLength(raw, "utf8") > HOBPACK_MAX_MEMORY_BYTES) fail(HOBPACK_ERROR_CODES.contentRejected, "memory.md 超过 256 KiB", { path });
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  const header = /^<!-- (?:(?:last updated: )?\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|HANDOFF \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[([^\]\r\n]+)\] -->$/;
+  let count = 0; let body = ""; let seenHeader = false;
+  const flush = () => {
+    if (!body.trim()) { body = ""; return; }
+    if (!seenHeader) fail(HOBPACK_ERROR_CODES.contentRejected, "memory.md 记忆条目格式无效", { path });
+    count += 1;
+    if ([...body.trim()].length > HOBPACK_MAX_MEMORY_ENTRY_CHARS) fail(HOBPACK_ERROR_CODES.contentRejected, "memory.md 单条记忆超过 20000 字", { path });
+    body = "";
+  };
+  for (const line of lines) {
+    const match = header.exec(line);
+    if (match) {
+      flush();
+      seenHeader = true;
+      if (match[1] === "user" || match[1] === "[user]") fail(HOBPACK_ERROR_CODES.contentRejected, "memory.md 不能包含 user 记忆", { path });
+      continue;
+    }
+    body += `${line}\n`;
+  }
+  flush();
+  if (!seenHeader && raw.trim()) fail(HOBPACK_ERROR_CODES.contentRejected, "memory.md 记忆条目格式无效", { path });
+  if (count > HOBPACK_MAX_MEMORY_ENTRIES) fail(HOBPACK_ERROR_CODES.contentRejected, `memory.md 超过 ${HOBPACK_MAX_MEMORY_ENTRIES} 条`, { path });
+}
+
+const KNOWLEDGE_KINDS = new Set(["markdown", "text", "code", "csv", "json", "html", "xml"]);
+const KNOWLEDGE_EXTENSIONS = new Set(["md", "markdown", "txt", "text", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sh", "bash", "css", "html", "htm", "xml", "json", "csv", "yaml", "yml", "toml", "sql", "rs", "go", "java", "c", "h", "cpp", "hpp", "rb", "php", "swift", "kt", "vue", "svelte"]);
+
+export function validateKnowledgeFiles(
+  entriesRaw: unknown,
+  collectionsRaw: unknown,
+  files: Record<string, { size: number; sha256: string }>,
+): { entries: HobpackKnowledgeEntry[]; collections: HobpackKnowledgeCollection[]; blobPaths: string[] } {
+  if (!Array.isArray(entriesRaw) || entriesRaw.length > HOBPACK_MAX_KNOWLEDGE_ENTRIES) fail(HOBPACK_ERROR_CODES.contentRejected, `knowledge/entries.json 最多 ${HOBPACK_MAX_KNOWLEDGE_ENTRIES} 篇`);
+  if (!Array.isArray(collectionsRaw) || collectionsRaw.length > HOBPACK_MAX_KNOWLEDGE_COLLECTIONS) fail(HOBPACK_ERROR_CODES.contentRejected, `knowledge/collections.json 最多 ${HOBPACK_MAX_KNOWLEDGE_COLLECTIONS} 个库`);
+  const collections = collectionsRaw.map((raw, index): HobpackKnowledgeCollection => {
+    const item = object(raw, `knowledge.collections[${index}]`, ["id", "name", "description", "domain"], "knowledge/collections.json");
+    const id = text(item.id, "collection.id", 8, { min: 3 });
+    if (!/^kc[1-9][0-9]*$/.test(id)) fail(HOBPACK_ERROR_CODES.manifest, "知识库包内 id 无效");
+    const name = text(item.name, "collection.name", 120, { min: 1 });
+    const description = item.description === undefined ? undefined : text(item.description, "collection.description", 300);
+    const domain = item.domain === undefined ? undefined : text(item.domain, "collection.domain", 20);
+    if (domain !== undefined && !["project", "personal", "material"].includes(domain)) fail(HOBPACK_ERROR_CODES.manifest, "知识库 domain 无效");
+    return { id, name, ...(description ? { description } : {}), ...(domain ? { domain } : {}) };
+  });
+  if (new TextEncoder().encode(JSON.stringify(collectionsRaw)).byteLength > HOBPACK_MAX_KNOWLEDGE_COLLECTIONS_BYTES) fail(HOBPACK_ERROR_CODES.contentRejected, "knowledge/collections.json 超过 16 KiB");
+  if (new Set(collections.map((item) => item.id)).size !== collections.length) fail(HOBPACK_ERROR_CODES.manifest, "知识库包内 id 重复");
+  const collectionIds = new Set(collections.map((item) => item.id));
+  const ids = new Set<string>();
+  const blobPaths: string[] = [];
+  let totalBytes = 0;
+  const entries = entriesRaw.map((raw, index): HobpackKnowledgeEntry => {
+    const item = object(raw, `knowledge.entries[${index}]`, ["id", "name", "description", "kind", "collection", "tags", "sourceRef", "hash", "size"], "knowledge/entries.json");
+    const id = text(item.id, "entry.id", 8, { min: 2 });
+    if (!/^k[1-9][0-9]*$/.test(id) || ids.has(id)) fail(HOBPACK_ERROR_CODES.manifest, "知识文档包内 id 无效或重复");
+    ids.add(id);
+    const name = text(item.name, "entry.name", 500, { min: 1 });
+    const description = item.description === undefined ? undefined : text(item.description, "entry.description", 2000);
+    const kind = text(item.kind, "entry.kind", 20, { min: 1 });
+    if (!KNOWLEDGE_KINDS.has(kind)) fail(HOBPACK_ERROR_CODES.contentRejected, "知识文档不是支持的文本类型");
+    const collection = text(item.collection, "entry.collection", 8, { min: 3 });
+    if (!collectionIds.has(collection)) fail(HOBPACK_ERROR_CODES.manifest, "知识文档引用的知识库不存在");
+    const tags = item.tags === undefined ? undefined : (() => {
+      if (!Array.isArray(item.tags) || item.tags.length > 30) fail(HOBPACK_ERROR_CODES.manifest, "知识文档 tags 无效");
+      return item.tags.map((tag, tagIndex) => text(tag, `entry.tags[${tagIndex}]`, 80, { min: 1 }));
+    })();
+    const sourceRef = item.sourceRef === undefined ? undefined : text(item.sourceRef, "entry.sourceRef", 1000);
+    const hash = hex64(item.hash, "entry.hash");
+    if (typeof item.size !== "number" || !Number.isInteger(item.size) || item.size < 0 || item.size > HOBPACK_MAX_KNOWLEDGE_BLOBS) fail(HOBPACK_ERROR_CODES.contentRejected, "知识文档超过 512 KiB");
+    totalBytes += item.size;
+    if (totalBytes > HOBPACK_MAX_KNOWLEDGE_BYTES) fail(HOBPACK_ERROR_CODES.contentRejected, "知识库文档总量超过 5 MiB");
+    const path = Object.keys(files).find((candidate) => candidate.startsWith(`knowledge/blobs/${hash}.`));
+    if (!path || !KNOWLEDGE_EXTENSIONS.has(path.slice(path.lastIndexOf(".") + 1).toLowerCase()) || files[path]!.size !== item.size || files[path]!.sha256 !== hash) {
+      fail(HOBPACK_ERROR_CODES.hashMismatch, "知识文档正文与哈希清单不一致");
+    }
+    blobPaths.push(path);
+    return { id, name, ...(description ? { description } : {}), kind, collection, ...(tags?.length ? { tags } : {}), ...(sourceRef ? { sourceRef } : {}), hash, size: item.size };
+  });
+  if (new TextEncoder().encode(JSON.stringify(entriesRaw)).byteLength > HOBPACK_MAX_KNOWLEDGE_ENTRIES_BYTES) fail(HOBPACK_ERROR_CODES.contentRejected, "knowledge/entries.json 超过 64 KiB");
+  return { entries, collections, blobPaths: [...new Set(blobPaths)] };
+}
+
 /** 校验清单本身（不看归档里的实际字节，那一步由导入器做）。 */
 export function validateManifest(raw: unknown, options: { currentVersion: string }): ParsedManifest {
   const record = object(raw, "manifest.json", MANIFEST_KEYS, "manifest.json");
-  if (record.schemaVersion !== HOBPACK_SCHEMA_VERSION) {
+  if (!HOBPACK_SCHEMA_SUPPORTED.includes(record.schemaVersion as 1 | 2)) {
     throw new HobpackError(422, HOBPACK_ERROR_CODES.unsupportedSchema, `不认识的包格式版本：${String(record.schemaVersion).slice(0, 20)}`, [
-      issue("block", HOBPACK_ERROR_CODES.unsupportedSchema, `只支持 schemaVersion ${HOBPACK_SCHEMA_VERSION}`, { path: "manifest.json", field: "schemaVersion" }),
+      issue("block", HOBPACK_ERROR_CODES.unsupportedSchema, `只支持 schemaVersion ${HOBPACK_SCHEMA_SUPPORTED.join("、")}`, { path: "manifest.json", field: "schemaVersion" }),
     ]);
   }
+  const schemaVersion = record.schemaVersion as 1 | 2;
   if (record.kind !== "assistant" && record.kind !== "group") fail(HOBPACK_ERROR_CODES.manifest, "kind 只能是 assistant 或 group", { path: "manifest.json" });
   const kind = record.kind;
   const name = text(record.name, "name", 40, { path: "manifest.json", min: 1 });
@@ -386,23 +475,29 @@ export function validateManifest(raw: unknown, options: { currentVersion: string
   for (const [path, value] of Object.entries(record.files as Record<string, unknown>)) {
     if (path === "manifest.json") fail(HOBPACK_ERROR_CODES.manifest, "files 里不能再列 manifest.json", { path: "manifest.json" });
     if (!packPathAllowed(path)) fail(HOBPACK_ERROR_CODES.pathRejected, `不在白名单里的路径：${path.slice(0, 120)}`, { path });
+    if (schemaVersion === 1 && (path === "knowledge/entries.json" || path === "knowledge/collections.json" || path === "assistants/" + String(record.assistantRef ?? "") + "/memory.md" || /^knowledge\/blobs\//.test(path) || /^assistants\/[^/]+\/memory\.md$/.test(path))) {
+      fail(HOBPACK_ERROR_CODES.pathRejected, "v1 包不能包含 v2 记忆或知识库路径", { path });
+    }
     const entry = object(value, `files["${path}"]`, ["size", "sha256"], "manifest.json");
     const size = entry.size;
     if (typeof size !== "number" || !Number.isInteger(size) || size < 0) fail(HOBPACK_ERROR_CODES.manifest, "files.size 必须是非负整数", { path });
     files[path] = { size: size as number, sha256: hex64(entry.sha256, "files.sha256", path) };
   }
-  const manifest: HobpackManifest = { schemaVersion: HOBPACK_SCHEMA_VERSION, kind, name, description, author, version, createdAt, minHobVersion, models, files, ...(sourceUrl ? { sourceUrl } : {}) };
+  const manifest: HobpackManifest = { schemaVersion, kind, name, description, author, version, createdAt, minHobVersion, models, files, ...(sourceUrl ? { sourceUrl } : {}) };
   if (kind === "assistant") {
     const assistantRef = text(record.assistantRef, "assistantRef", 48, { path: "manifest.json", min: 1 });
     if (!HOBPACK_REF_RE.test(assistantRef)) fail(HOBPACK_ERROR_CODES.manifest, "assistantRef 语法不对", { path: "manifest.json" });
     manifest.assistantRef = assistantRef;
     if (!files[`assistants/${assistantRef}/profile.json`]) fail(HOBPACK_ERROR_CODES.manifest, "助手包缺少入口档案", { path: "manifest.json" });
-    if (!Object.keys(files).every((path) => path.startsWith(`assistants/${assistantRef}/`) || HOBPACK_ASSET_RE.test(path))) {
-      fail(HOBPACK_ERROR_CODES.manifest, "助手包里只能有入口助手的文件和头像资源", { path: "manifest.json" });
+    if (!Object.keys(files).every((path) => path.startsWith(`assistants/${assistantRef}/`) || HOBPACK_ASSET_RE.test(path) || (schemaVersion === 2 && (path === "knowledge/entries.json" || path === "knowledge/collections.json" || path.startsWith("knowledge/blobs/"))))) {
+      fail(HOBPACK_ERROR_CODES.manifest, "助手包里只能有入口助手的文件、v2 知识库和头像资源", { path: "manifest.json" });
     }
   } else {
     if (record.assistantRef !== undefined) fail(HOBPACK_ERROR_CODES.manifest, "群包不能有 assistantRef", { path: "manifest.json" });
     if (!files["group/group.json"]) fail(HOBPACK_ERROR_CODES.manifest, "群包缺少 group/group.json", { path: "manifest.json" });
+    if (!Object.keys(files).every((path) => path.startsWith("group/") || path.startsWith("assistants/") || HOBPACK_ASSET_RE.test(path) || (schemaVersion === 2 && (path === "knowledge/entries.json" || path === "knowledge/collections.json" || path.startsWith("knowledge/blobs/"))))) {
+      fail(HOBPACK_ERROR_CODES.manifest, "群包里只能有群、成员、v2 知识库和头像资源", { path: "manifest.json" });
+    }
   }
   if (record.icon !== undefined) {
     const icon = object(record.icon, "icon", ["path"], "manifest.json");

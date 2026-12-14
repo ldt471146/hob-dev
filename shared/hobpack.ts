@@ -2,8 +2,9 @@
 // 前后端共用；服务端的校验实现分别在 server/src/hobpack-*.ts，这里的都是纯函数，方便测试。
 import type { GroupReplyMode, ModelPick } from "./types.ts";
 
-/** 清单格式版本；不认识的版本一律拒绝。 */
-export const HOBPACK_SCHEMA_VERSION = 1;
+/** 写出的清单格式版本；读取同时兼容 v1。 */
+export const HOBPACK_SCHEMA_VERSION = 2;
+export const HOBPACK_SCHEMA_SUPPORTED = [1, 2] as const;
 
 /** 上传的 ZIP 本体上限（按实际读入字节统计）。 */
 export const HOBPACK_MAX_BYTES = 10 * 1024 * 1024;
@@ -28,6 +29,16 @@ export const HOBPACK_MAX_ATTACHMENTS = 20;
 export const HOBPACK_MAX_ATTACHMENT_BYTES = 200 * 1024;
 /** 单张图片上限（规范化 WebP，长边 ≤512）。 */
 export const HOBPACK_MAX_IMAGE_BYTES = 512 * 1024;
+/** v2 记忆与知识库的包内预算。 */
+export const HOBPACK_MAX_MEMORY_BYTES = 256 * 1024;
+export const HOBPACK_MAX_MEMORY_ENTRIES = 200;
+export const HOBPACK_MAX_MEMORY_ENTRY_CHARS = 20_000;
+export const HOBPACK_MAX_KNOWLEDGE_ENTRIES = 50;
+export const HOBPACK_MAX_KNOWLEDGE_ENTRIES_BYTES = 64 * 1024;
+export const HOBPACK_MAX_KNOWLEDGE_BLOBS = 512 * 1024;
+export const HOBPACK_MAX_KNOWLEDGE_BYTES = 5 * 1024 * 1024;
+export const HOBPACK_MAX_KNOWLEDGE_COLLECTIONS = 10;
+export const HOBPACK_MAX_KNOWLEDGE_COLLECTIONS_BYTES = 16 * 1024;
 /** 单群成员数和话题模板数。 */
 export const HOBPACK_MAX_MEMBERS = 32;
 export const HOBPACK_MAX_TOPICS = 32;
@@ -85,6 +96,11 @@ export interface HobpackProfile {
   name: string;
   duty?: string;
   dutyLong?: string;
+  /** 人格；v2 导出使用此字段。 */
+  persona?: string;
+  /** 工作笔记，最多 2000 字。 */
+  workingNotes?: string;
+  /** @deprecated v1 兼容字段。 */
   instructions?: string;
   sprite?: string;
   avatarImage?: { path: string };
@@ -98,6 +114,30 @@ export interface HobpackProfile {
 export interface HobpackRule {
   ref: string;
   text: string;
+}
+
+export interface HobpackMemoryEntry {
+  raw: string;
+  chars: number;
+}
+
+export interface HobpackKnowledgeEntry {
+  id: string;
+  name: string;
+  description?: string;
+  kind: string;
+  collection: string;
+  tags?: string[];
+  sourceRef?: string;
+  hash: string;
+  size: number;
+}
+
+export interface HobpackKnowledgeCollection {
+  id: string;
+  name: string;
+  description?: string;
+  domain?: string;
 }
 
 /** group/group.json。 */
@@ -157,6 +197,11 @@ export interface HobpackExportSummary {
   sizeBytes: number;
   entryCount: number;
   models: string[];
+  memoryCount?: number;
+  knowledgeCount?: number;
+  skippedKnowledgeCount?: number;
+  memoryItems?: { title: string; chars: number }[];
+  knowledgeItems?: { name: string; collection: string; chars: number }[];
 }
 
 /** POST /api/packs/export/preview 的返回。 */
@@ -227,6 +272,8 @@ export interface HobpackImportPreview {
   skillCount: number;
   scriptSkillCount: number;
   scriptFileCount: number;
+  memoryCount?: number;
+  knowledgeCount?: number;
   hasAvatar: boolean;
   models: { ref: string; uses: HobpackModelUse[]; available: boolean }[];
   members: HobpackMemberPlan[];
@@ -235,6 +282,9 @@ export interface HobpackImportPreview {
   skills: HobpackSkillPlan[];
   rules: { owner: string; ref: string; text: string }[];
   instructions: { owner: string; text: string }[];
+  memory: { owner: string; id: string; text: string; chars: number; source?: string }[];
+  /** v2 知识库：只会落在助手自己的知识条目里，不改动已有资料。 */
+  knowledge: { name: string; collection: string; chars: number }[];
   /** 预计写入的项（按当前选择重算）。 */
   writeCount: { assistants: number; groups: number; topics: number; skills: number; scriptFiles: number };
   issues: HobpackIssue[];
@@ -262,6 +312,8 @@ export interface HobpackChoices {
   modelMappings?: Record<string, string | null>;
   skillChoices?: HobpackSkillChoice[];
   topicRefs?: string[];
+  /** 记忆条目 key → 是否显式并入全局记忆；不选则只保留在助手导入目录。 */
+  memory?: Record<string, boolean>;
 }
 
 export interface HobpackScriptDecision {
@@ -303,6 +355,8 @@ export interface HobpackImportRequest {
   choices?: HobpackChoices;
   scriptDecisions?: HobpackScriptDecision[];
   configDecisions?: HobpackConfigDecisions;
+  /** 市场安装来源；本地文件导入不传。 */
+  origin?: { communityId: string; version: string; sha256: string; sourceName?: string };
 }
 
 export interface HobpackImportResult {
@@ -340,12 +394,12 @@ const SKILL_FILE_RE = /^(scripts|references)\/(?!.*(?:^|\/)\.\.?(?:\/|$))[^\\\u0
 
 /**
  * 归档路径的白名单：只有清单、入口档案、规则、技能（SKILL.md / scripts / references）、
- * 群配置、话题模板和头像资源。存储目录名、索引、历史、消息都不在这里。
+ * 群配置、话题模板、v2 的记忆/知识库和头像资源。存储目录名、索引、历史、消息都不在这里。
  */
 export function packPathAllowed(path: string): boolean {
   if (path === "manifest.json") return true;
   if (HOBPACK_ASSET_RE.test(path)) return true;
-  const assistant = /^assistants\/([a-z][a-z0-9-]{0,47})\/(profile\.json|rules\.json)$/.exec(path);
+  const assistant = /^assistants\/([a-z][a-z0-9-]{0,47})\/(profile\.json|rules\.json|memory\.md)$/.exec(path);
   if (assistant) return true;
   const group = /^group\/(group\.json|rules\.json|topics\.json)$/.test(path);
   if (group) return true;
@@ -353,6 +407,8 @@ export function packPathAllowed(path: string): boolean {
   if (assistantSkill && (assistantSkill[3] === "SKILL.md" || SKILL_FILE_RE.test(assistantSkill[3]))) return true;
   const groupSkill = /^group\/skills\/([a-z0-9][a-z0-9-]{1,47})\/(SKILL\.md|(?:scripts|references)\/.+)$/.exec(path);
   if (groupSkill && (groupSkill[2] === "SKILL.md" || SKILL_FILE_RE.test(groupSkill[2]))) return true;
+  if (path === "knowledge/entries.json" || path === "knowledge/collections.json") return true;
+  if (/^knowledge\/blobs\/[0-9a-f]{64}\.[a-z0-9]+$/.test(path)) return true;
   return false;
 }
 

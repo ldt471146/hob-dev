@@ -79,6 +79,8 @@ function selectionFrom(value: unknown): ExportSelection | undefined {
   const raw = value as Record<string, unknown>;
   const out: ExportSelection = {};
   if (typeof raw.includeAvatar === "boolean") out.includeAvatar = raw.includeAvatar;
+  if (typeof raw.includeMemory === "boolean") out.includeMemory = raw.includeMemory;
+  if (typeof raw.includeKnowledge === "boolean") out.includeKnowledge = raw.includeKnowledge;
   if (Array.isArray(raw.assistantRules)) out.assistantRules = raw.assistantRules.filter((item): item is string => typeof item === "string");
   if (Array.isArray(raw.groupRules)) out.groupRules = raw.groupRules.filter((item): item is string => typeof item === "string");
   if (Array.isArray(raw.topics)) out.topics = raw.topics.filter((item): item is string => typeof item === "string");
@@ -141,6 +143,9 @@ function choicesFrom(value: unknown): HobpackChoices | undefined {
     });
   }
   if (Array.isArray(raw.topicRefs)) out.topicRefs = raw.topicRefs.filter((item): item is string => typeof item === "string");
+  if (raw.memory && typeof raw.memory === "object" && !Array.isArray(raw.memory)) {
+    out.memory = Object.fromEntries(Object.entries(raw.memory as Record<string, unknown>).flatMap(([key, value]) => typeof value === "boolean" ? [[key, value]] : []));
+  }
   return out;
 }
 

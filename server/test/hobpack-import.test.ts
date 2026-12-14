@@ -422,7 +422,8 @@ describe("导入 .hobpack", () => {
         packageSha256: inspected.packageSha256,
       });
       const created = target.runtime.store.assistant(result.assistants[0]!.id)!;
-      expect(created).toMatchObject({ name: "写作", duty: "写东西", dutyLong: "写长文", instructions: "先列大纲" });
+      expect(created).toMatchObject({ name: "写作", duty: "写东西", dutyLong: "写长文", persona: "先列大纲" });
+      expect(created.instructions).toBeUndefined();
       expect(created.topics).toBeTruthy();
       expect(target.runtime.store.rules(created.id).map((rule) => rule.text)).toEqual(["每次先列出大纲。"]);
       // 源实例没有被动过

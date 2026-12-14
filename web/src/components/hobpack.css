@@ -109,6 +109,11 @@
 .hobpack-topics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .hobpack-topic { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); font-size: 13px; cursor: pointer; }
 .hobpack-topic input { width: 15px; height: 15px; accent-color: var(--accent); }
+.hobpack-memory { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.hobpack-memory-row { display: flex; align-items: flex-start; gap: 9px; padding: 8px 12px; border-radius: 12px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); font-size: 13px; line-height: 1.6; cursor: pointer; }
+.hobpack-memory-row input { flex: none; width: 15px; height: 15px; margin-top: 3px; accent-color: var(--accent); }
+.hobpack-memory-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hobpack-memory-row .hobpack-count { flex: none; }
 .hobpack-config { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--field); }
 .hobpack-config.off { opacity: .55; }
 .hobpack-config-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; color: var(--text3); font-size: 12px; }

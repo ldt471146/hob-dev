@@ -6,6 +6,7 @@ import {
   HOBPACK_ERROR_CODES,
   HOBPACK_MAX_BYTES,
   HOBPACK_SCHEMA_VERSION,
+  HOBPACK_MAX_MEMORY_BYTES,
   hobpackFilename,
   packPathAllowed,
   type HobpackExportPreview,
@@ -18,6 +19,7 @@ import {
   type HobpackProfile,
   type HobpackTopicFile,
 } from "../../shared/hobpack.ts";
+import { personaOf } from "../../shared/persona.ts";
 import type { ModelPick, Rule } from "../../shared/types.ts";
 import { readAvatarBytes, normalizeAvatar } from "./assistant-avatars.ts";
 import { assistantSkillsDir, groupSkillsDir, listSkills } from "./assistant-skills.ts";
@@ -27,9 +29,14 @@ import { collectSkill, renderSkillMd } from "./hobpack-skills.ts";
 import { readZip, sha256Hex, writeZip } from "./hobpack-zip.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { readCurrentVersion } from "./update-check.ts";
+import { collectAssistantMemory } from "./community-memory.ts";
+import { selectKnowledgeBudget } from "./hobpack-budget.ts";
+import type { KnowledgePackCandidate } from "./knowledge.ts";
 
 export interface ExportSelection {
   includeAvatar?: boolean;
+  includeMemory?: boolean;
+  includeKnowledge?: boolean;
   assistantRules?: string[];
   groupRules?: string[];
   skills?: { ownerId: string; name: string }[];
@@ -123,18 +130,26 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
   let scriptFileCount = 0;
   let ruleCount = 0;
   let topicCount = 0;
-
+  let memoryCount = 0;
+  let knowledgeCount = 0;
+  let skippedKnowledgeCount = 0;
+  const memoryItems: { title: string; chars: number }[] = [];
+  const knowledgeItems: { name: string; collection: string; chars: number }[] = [];
+  const sourceAssistantIds: string[] = [];
 
   if (kind === "assistant") {
     const assistant = runtime.store.assistant(request.id);
     if (!assistant) throw new HobpackError(404, HOBPACK_ERROR_CODES.notFound, "助手不存在");
     name = assistant.name;
+    sourceAssistantIds.push(assistant.id);
     assistantRef = "a1";
     const owner: Owner = { ref: assistantRef, path: `assistants/${assistantRef}`, dir: assistantSkillsDir(runtime.home, assistant.id), sourceId: assistant.id };
     const profile: HobpackProfile = { name: assistant.name };
     if (assistant.duty) profile.duty = assistant.duty;
     if (assistant.dutyLong) profile.dutyLong = assistant.dutyLong;
-    if (assistant.instructions) profile.instructions = assistant.instructions;
+    const persona = personaOf(assistant);
+    if (persona) profile.persona = persona;
+    if (assistant.workingNotes) profile.workingNotes = assistant.workingNotes.slice(0, 2000);
     if (assistant.sprite) profile.sprite = assistant.sprite;
     if (assistant.abilities) profile.abilities = { exec: assistant.abilities.exec, write: assistant.abilities.write, image: assistant.abilities.image };
     if (assistant.topics) profile.topics = true;
@@ -174,6 +189,7 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
         continue;
       }
       members.push({ ref: `a${members.length + 1}`, id: memberId });
+      sourceAssistantIds.push(memberId);
     }
     if (!members.length) throw new HobpackError(422, HOBPACK_ERROR_CODES.contentRejected, "群里没有可打包的成员");
     const ownerEntry = members.find((member) => member.id === group.ownerId);
@@ -213,7 +229,9 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
       const profile: HobpackProfile = { name: assistant.name };
       if (assistant.duty) profile.duty = assistant.duty;
       if (assistant.dutyLong) profile.dutyLong = assistant.dutyLong;
-      if (assistant.instructions) profile.instructions = assistant.instructions;
+      const persona = personaOf(assistant);
+      if (persona) profile.persona = persona;
+      if (assistant.workingNotes) profile.workingNotes = assistant.workingNotes.slice(0, 2000);
       if (assistant.sprite) profile.sprite = assistant.sprite;
       if (assistant.abilities) profile.abilities = { exec: assistant.abilities.exec, write: assistant.abilities.write, image: assistant.abilities.image };
       if (assistant.topics) profile.topics = true;
@@ -301,6 +319,83 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
     }
   }
 
+  // v2 记忆：只带明确归属于本助手的条目，不把第三方内容写回全局 MEMORY.md。
+  if (request.selection?.includeMemory !== false) {
+    for (const [index, sourceId] of sourceAssistantIds.entries()) {
+      const ref = kind === "assistant" ? "a1" : `a${index + 1}`;
+      const memory = collectAssistantMemory(runtime.home, sourceId, ref);
+      issues.push(...memory.issues);
+      if (encoder.encode(memory.text).byteLength > HOBPACK_MAX_MEMORY_BYTES) {
+        issues.push(issue("warn", "export.memory.budget", "助手记忆超过 256 KiB，已跳过", { path: `assistants/${ref}/memory.md`, action: "skipped" }));
+        continue;
+      }
+      if (!memory.text) continue;
+      const path = `assistants/${ref}/memory.md`;
+      files.push({ path, data: encoder.encode(memory.text) });
+      memoryCount += memory.entries.length;
+      for (const entry of memory.entries) {
+        memoryItems.push({ title: [...entry.text].slice(0, 40).join(""), chars: [...entry.text].length });
+        issues.push(...scanText({ path, text: entry.text }));
+      }
+    }
+  }
+
+  // v2 知识库：只打包文本类，按最近更新时间排序并在 5 MiB 处截断。
+  if (request.selection?.includeKnowledge !== false && sourceAssistantIds.length) {
+    const exported = await runtime.knowledge.exportForAssistants(sourceAssistantIds);
+    for (const skipped of exported.skipped) {
+      skippedKnowledgeCount += 1;
+      issues.push(issue("warn", "export.knowledge.non-text", `知识库文档「${skipped.name}」没有打包：${skipped.reason}`, { path: "knowledge/entries.json", action: "skipped" }));
+    }
+    const budget = selectKnowledgeBudget(exported.candidates.map((candidate) => ({ candidate, name: candidate.entry.name, collectionId: candidate.collection.id, content: candidate.content })));
+    for (const skipped of budget.skipped) {
+      skippedKnowledgeCount += 1;
+      issues.push(issue("warn", "export.knowledge.budget", `知识库文档「${skipped.candidate.name}」没有打包：${skipped.reason}`, { path: "knowledge/entries.json", action: "skipped" }));
+    }
+    const collections = new Map<string, { id: string; name: string; description?: string; domain?: string }>();
+    const collectionIds = new Map<string, string>();
+    const packed: { id: string; name: string; description?: string; kind: string; collection: string; tags?: string[]; sourceRef?: string; hash: string; size: number }[] = [];
+    const blobs = new Map<string, { path: string; data: Uint8Array }>();
+    const extension = (candidate: KnowledgePackCandidate): string => {
+      const source = candidate.entry.path.split(".").pop()?.toLowerCase() ?? "";
+      return /^[a-z0-9]{1,8}$/.test(source) ? source : (({ markdown: "md", text: "txt", code: "txt", csv: "csv", json: "json", html: "html", xml: "xml" } as Record<string, string>)[candidate.entry.kind] ?? "txt");
+    };
+    for (const packedCandidate of budget.selected) {
+      const candidate = packedCandidate.candidate;
+      const decoded = new TextDecoder("utf-8", { fatal: true });
+      let text: string;
+      try { text = decoded.decode(candidate.content); } catch {
+        skippedKnowledgeCount += 1;
+        issues.push(issue("warn", "export.knowledge.encoding", `知识库文档「${candidate.entry.name}」没有打包：正文不是合法 UTF-8`, { path: "knowledge/entries.json", action: "skipped" }));
+        continue;
+      }
+      const hash = sha256Hex(candidate.content);
+      let blob = blobs.get(hash);
+      if (!blob) {
+        blob = { path: `knowledge/blobs/${hash}.${extension(candidate)}`, data: candidate.content };
+        blobs.set(hash, blob);
+      }
+      const collectionId = collectionIds.get(candidate.collection.id) ?? `kc${collections.size + 1}`;
+      if (!collectionIds.has(candidate.collection.id)) {
+        collectionIds.set(candidate.collection.id, collectionId);
+        collections.set(collectionId, { id: collectionId, name: candidate.collection.name, ...(candidate.collection.description ? { description: candidate.collection.description } : {}), ...(candidate.collection.domain ? { domain: candidate.collection.domain } : {}) });
+      }
+      issues.push(...scanText({ path: blob.path, text }));
+      packed.push({ id: `k${packed.length + 1}`, name: candidate.entry.name, ...(candidate.entry.description ? { description: candidate.entry.description } : {}), kind: candidate.entry.kind, collection: collectionId, ...(candidate.entry.tags?.length ? { tags: candidate.entry.tags.slice(0, 30) } : {}), ...(candidate.entry.sourceRef ? { sourceRef: candidate.entry.sourceRef } : {}), hash, size: blob.data.byteLength });
+      knowledgeItems.push({ name: candidate.entry.name, collection: candidate.collection.name, chars: text.length });
+    }
+    const entriesJson = encoder.encode(JSON.stringify(packed));
+    const collectionsJson = encoder.encode(JSON.stringify([...collections.values()]));
+    if (packed.length && entriesJson.byteLength <= 64 * 1024 && collectionsJson.byteLength <= 16 * 1024) {
+      jsonFile(files, "knowledge/entries.json", packed);
+      jsonFile(files, "knowledge/collections.json", [...collections.values()]);
+      for (const value of blobs.values()) files.push(value);
+      knowledgeCount = packed.length;
+    } else if (packed.length) {
+      throw new HobpackError(422, HOBPACK_ERROR_CODES.contentRejected, "知识库清单超过 .hobpack v2 上限");
+    }
+  }
+
   // 清单：先算每个文件的大小和哈希
   const fileEntries: Record<string, { size: number; sha256: string }> = {};
   for (const file of files) {
@@ -383,6 +478,11 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
     sizeBytes: bytes.byteLength,
     entryCount: entries.length,
     models: manifest.models.map((entry) => entry.ref),
+    memoryCount,
+    knowledgeCount,
+    skippedKnowledgeCount,
+    memoryItems,
+    knowledgeItems,
   };
   return { bytes, manifest, files, issues, summary, blocked };
 }

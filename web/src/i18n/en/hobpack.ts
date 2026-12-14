@@ -14,6 +14,8 @@ export const hobpackEn = {
   "已导出「{name}」": "Exported “{name}”",
   "已保存「{name}」": "Saved “{name}”",
   "仍然导出": "Export anyway",
+  "包含助手记忆": "Include assistant memory",
+  "包含知识库文本": "Include text knowledge documents",
   "导出已过期，请重新导出。": "This export expired; export it again.",
   "下面几条是脱敏扫描的结果。确认没问题再导出 —— 导出后别人能看到包里的全部内容。":
     "These came up in the secret scan. Export only if you are fine with it — whoever gets the file sees everything inside.",
@@ -38,6 +40,8 @@ export const hobpackEn = {
   "{n} 个脚本": { one: "{n} script", other: "{n} scripts" },
   "{n} 条规则": { one: "{n} rule", other: "{n} rules" },
   "{n} 个话题": { one: "{n} topic", other: "{n} topics" },
+  "{n} 条记忆": { one: "{n} memory", other: "{n} memories" },
+  "{n} 篇知识": { one: "{n} knowledge document", other: "{n} knowledge documents" },
   "{n} 个空话题": { one: "{n} empty topic", other: "{n} empty topics" },
   "头像": "Avatar",
 
@@ -80,6 +84,10 @@ export const hobpackEn = {
   "导入后默认停用": "Disabled after import",
   "这个包你在 {time} 导入过；再导入会再建一份（同名助手会自动加编号）。":
     "You imported this package before ({time}); importing again creates another copy (same-name assistants get a number).",
+  "记忆": "Memory",
+  "默认全部放入助手专属文件；勾选后逐条并入本机全局记忆。": "By default all entries go into the assistant's private file; check entries to merge them into this Hob's global memory.",
+  "这些文本资料会存进本机知识库，归到导入后的助手名下；同名知识库会复用。": "These text documents go into this Hob's knowledge base under the imported assistant; an existing collection with the same name is reused.",
+  "{n} 字": { one: "{n} char", other: "{n} chars" },
   "技能放进隔离区、不写技能索引，技能列表里看不到，也不会自动运行任何脚本；助手建出来时「执行 / 写文件 / 生成图片」三项能力都是关的，要用再自己打开。":
     "Skills go to quarantine, are not added to the skill index, stay out of the skill list, and never run on their own. Assistants are created with the run, write, and image abilities all off; turn them on yourself when you need them.",
   "将创建": "Will create",

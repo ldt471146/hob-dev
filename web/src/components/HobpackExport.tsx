@@ -41,6 +41,8 @@ function SummaryRows({ preview }: { preview: HobpackExportPreview }) {
     summary.scriptFileCount ? t("{n} 个脚本", { n: summary.scriptFileCount }) : "",
     summary.ruleCount ? t("{n} 条规则", { n: summary.ruleCount }) : "",
     summary.topicCount ? t("{n} 个话题", { n: summary.topicCount }) : "",
+    summary.memoryCount ? t("{n} 条记忆", { n: summary.memoryCount }) : "",
+    summary.knowledgeCount ? t("{n} 篇知识", { n: summary.knowledgeCount }) : "",
     summary.hasAvatar ? t("头像") : "",
   ].filter(Boolean);
   return (
@@ -70,6 +72,8 @@ export function HobpackExportDialog() {
   const [phase, setPhase] = useState<Phase>({ stage: "loading" });
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [includeMemory, setIncludeMemory] = useState(true);
+  const [includeKnowledge, setIncludeKnowledge] = useState(true);
   const kind = target?.kind ?? "assistant";
   const id = target?.id ?? "";
   const name = target
@@ -82,10 +86,10 @@ export function HobpackExportDialog() {
     setPhase({ stage: "loading" });
     void (async () => {
       try {
-        const preview = await hobpack.exportPreview({ kind: target.kind, id: target.id });
+        const preview = await hobpack.exportPreview({ kind: target.kind, id: target.id, selection: { includeMemory, includeKnowledge } });
         if (!live) return;
         // 没有扫描命中就不再多问一次：直接存盘，省掉一次点击
-        if (!preview.blocked && !preview.issues.length) {
+        if (!preview.blocked && !preview.issues.length && includeMemory && includeKnowledge) {
           await saveFile(preview);
           if (live) setPhase({ stage: "saved", preview });
           return;
@@ -96,7 +100,7 @@ export function HobpackExportDialog() {
       }
     })();
     return () => { live = false; };
-  }, [target, kind, id, attempt]);
+  }, [target, kind, id, attempt, includeMemory, includeKnowledge]);
 
   if (!target) return null;
 
@@ -164,6 +168,12 @@ export function HobpackExportDialog() {
           ) : (
             <div className="hobpack-warn">{t("下面几条是脱敏扫描的结果。确认没问题再导出 —— 导出后别人能看到包里的全部内容。")}</div>
           )}
+          {phase.stage === "ready" ? (
+            <div className="hobpack-note">
+              <label><input type="checkbox" checked={includeMemory} onChange={(event) => setIncludeMemory(event.target.checked)} /> {t("包含助手记忆")}</label>
+              <label><input type="checkbox" checked={includeKnowledge} onChange={(event) => setIncludeKnowledge(event.target.checked)} /> {t("包含知识库文本")}</label>
+            </div>
+          ) : null}
           <SummaryRows preview={phase.preview} />
           <HobpackIssues issues={phase.preview.issues} compact exportMode={!phase.preview.blocked} />
           {phase.stage === "saved" ? (

@@ -56,6 +56,8 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
   const [settings, setSettings] = useState<CommunitySettingsView | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [includeMemory, setIncludeMemory] = useState(true);
+  const [includeKnowledge, setIncludeKnowledge] = useState(true);
   const [result, setResult] = useState<CommunityPublishResult | null>(null);
 
   // 表单
@@ -95,7 +97,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
     setError("");
     void (async () => {
       try {
-        const next = await hobpack.exportPreview({ kind: chosen.kind, id: chosen.id });
+        const next = await hobpack.exportPreview({ kind: chosen.kind, id: chosen.id, selection: { includeMemory, includeKnowledge } });
         if (!live) return;
         setPreview(next);
         setName(next.summary.name);
@@ -111,7 +113,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
       }
     })();
     return () => { live = false; };
-  }, [chosen, attempt]);
+  }, [chosen, attempt, includeMemory, includeKnowledge]);
 
   const assistants = s.assistants.filter((item) => !item.primary);
   const groups = s.groups.filter((group) => !group.parentId);
@@ -329,6 +331,16 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
             />
           ) : null}
         </div>
+        <div className="share-checks">
+          <CheckRow tone="ok" title={t("助手记忆：{n} 条", { n: preview.summary.memoryCount ?? 0 })} detail={t("只打包能归属到此助手的会话记忆；无法归属和用户手写的记忆不会导出。")}>
+            <label className="share-check-toggle"><input type="checkbox" checked={includeMemory} onChange={(event) => setIncludeMemory(event.target.checked)} />{t("导出时包含记忆")}</label>
+          </CheckRow>
+          <CheckRow tone={(preview.summary.skippedKnowledgeCount ?? 0) ? "warn" : "ok"} title={t("知识库：{included} 篇已打包，{skipped} 篇未打包", { included: preview.summary.knowledgeCount ?? 0, skipped: preview.summary.skippedKnowledgeCount ?? 0 })} detail={t("只打包文本类资料，按最近更新排序，最多 5 MiB；未打包的资料会列在下方。")}>
+            <label className="share-check-toggle"><input type="checkbox" checked={includeKnowledge} onChange={(event) => setIncludeKnowledge(event.target.checked)} />{t("导出时包含知识库")}</label>
+          </CheckRow>
+        </div>
+        {includeMemory && preview.summary.memoryItems?.length ? <div className="hobpack-note">{t("将分享的记忆：{items}", { items: preview.summary.memoryItems.map((item) => `${item.title}（${item.chars}）`).join("、") })}</div> : null}
+        {includeKnowledge && preview.summary.knowledgeItems?.length ? <div className="hobpack-note">{t("将分享的知识库资料：{items}", { items: preview.summary.knowledgeItems.map((item) => `${item.name} · ${item.collection} · ${item.chars}`).join("；") })}</div> : null}
         {issues.length ? <HobpackIssues issues={issues} compact /> : null}
         {blocks.length ? <div className="badline" role="alert">{t("先按上面的提示处理掉阻断项，再回来分享。")}</div> : null}
         {!preview.exportId ? <div className="badline" role="alert">{t("没有拿到导出快照，重新预检一次再投稿。")}</div> : null}

@@ -294,6 +294,21 @@ function validOptionalDate(date?: string): string | undefined {
   return date && isValidDailyDate(date) ? date : undefined;
 }
 
+export function mergeImportedLongTermMemory(home: string, text: string, sourceHash: string): boolean {
+  const cleaned = validateMemoryText(text);
+  const dir = memoryDir(home);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  assertSafePath(dir, true);
+  const filePath = join(dir, "MEMORY.md");
+  const existing = readSafeFile(filePath);
+  const blocks = existing ? parseMemoryBlocks(existing, "lt") : [];
+  if (blocks.some((block) => block.text === cleaned)) return false;
+  const marker = sourceHash.replace(/[^0-9a-f]/gi, "").slice(0, 16) || shortHash(cleaned);
+  const nextRaw = `<!-- ${nowTimestamp()} [hobpack-${marker}] -->\n${cleaned}`;
+  writeAtomic(dir, filePath, serializeMemoryBlocks([...blocks, { raw: nextRaw }]));
+  return true;
+}
+
 export function addLongTermMemory(home: string, text: string, options?: LocalMemoryOptions): LocalMemoryView {
   const cleaned = validateMemoryText(text);
   const dir = memoryDir(home);
