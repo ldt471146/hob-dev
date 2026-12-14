@@ -371,7 +371,8 @@ function cleanupUpgradeLeftoversOnStartup(initialRuntime: { isOverride: boolean;
   try {
     const result = cleanupUpgradeLeftovers(app.getPath("userData"), {
       ...(initialRuntime.isOverride ? { keepRuntimeRoot: initialRuntime.root } : {}),
-      bundledRuntime: { root: bundledRoot, manifestPath: join(process.resourcesPath, "runtime-manifest.json") },
+      // 按清单清理的是安装目录里的 resources/runtime（归档 + 元数据）；bundledRoot 此时已指向 userData 里解压出的运行环境。
+      bundledRuntime: { root: resourcesRuntime, manifestPath: join(process.resourcesPath, "runtime-manifest.json") },
       installDir: dirname(process.execPath),
       platform: process.platform,
     });
@@ -379,6 +380,7 @@ function cleanupUpgradeLeftoversOnStartup(initialRuntime: { isOverride: boolean;
     for (const error of result.errors) console.warn(`清理升级残留失败：${error}`);
   } catch (error) {
     console.warn("清理升级残留失败", error);
+  }
 }
 
 async function preparePackagedRuntime(): Promise<boolean> {

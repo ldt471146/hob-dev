@@ -110,10 +110,13 @@ function pruneBundledRuntime(root: string, manifestPath: string): Removed {
   const result: Removed = { removed: [], bytes: 0 };
   if (!existsSync(root)) return result;
   const raw = JSON.parse(readFileSync(manifestPath, "utf8")) as { files?: unknown };
-  if (!raw || !Array.isArray(raw.files) || raw.files.some((file) => typeof file !== "string") || !raw.files.includes("package.json")) {
+  const files = Array.isArray(raw?.files) && raw.files.every((file) => typeof file === "string") ? raw.files as string[] : null;
+  // 旧布局清单包含 package.json；1.24.4 起 resources/runtime 只有 runtime.tar.zst + shell-compat.json。
+  const valid = files && (files.includes("package.json") || (files.includes("runtime.tar.zst") && files.includes("shell-compat.json")));
+  if (!valid) {
     throw new Error(`运行时清单无效：${manifestPath}`);
   }
-  const keep = new Set(raw.files as string[]);
+  const keep = new Set(files);
   const walk = (dir: string): boolean => {
     let hasEntries = false;
     for (const name of readdirSync(dir)) {
