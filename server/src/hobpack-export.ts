@@ -341,16 +341,18 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
   }
 
   // v2 知识库：只打包文本类，按最近更新时间排序并在 5 MiB 处截断。
+  // 没打包的文档汇总成一条 warn（原来每篇一条，47 篇会刷满预览页），明细放 items 里点开看。
   if (request.selection?.includeKnowledge !== false && sourceAssistantIds.length) {
+    const skippedKnowledge: string[] = [];
     const exported = await runtime.knowledge.exportForAssistants(sourceAssistantIds);
     for (const skipped of exported.skipped) {
       skippedKnowledgeCount += 1;
-      issues.push(issue("warn", "export.knowledge.non-text", `知识库文档「${skipped.name}」没有打包：${skipped.reason}`, { path: "knowledge/entries.json", action: "skipped" }));
+      skippedKnowledge.push(`${skipped.name}：${skipped.reason}`);
     }
     const budget = selectKnowledgeBudget(exported.candidates.map((candidate) => ({ candidate, name: candidate.entry.name, collectionId: candidate.collection.id, content: candidate.content })));
     for (const skipped of budget.skipped) {
       skippedKnowledgeCount += 1;
-      issues.push(issue("warn", "export.knowledge.budget", `知识库文档「${skipped.candidate.name}」没有打包：${skipped.reason}`, { path: "knowledge/entries.json", action: "skipped" }));
+      skippedKnowledge.push(`${skipped.candidate.name}：${skipped.reason}`);
     }
     const collections = new Map<string, { id: string; name: string; description?: string; domain?: string }>();
     const collectionIds = new Map<string, string>();
@@ -366,7 +368,7 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
       let text: string;
       try { text = decoded.decode(candidate.content); } catch {
         skippedKnowledgeCount += 1;
-        issues.push(issue("warn", "export.knowledge.encoding", `知识库文档「${candidate.entry.name}」没有打包：正文不是合法 UTF-8`, { path: "knowledge/entries.json", action: "skipped" }));
+        skippedKnowledge.push(`${candidate.entry.name}：正文不是合法 UTF-8`);
         continue;
       }
       const hash = sha256Hex(candidate.content);
@@ -393,6 +395,9 @@ export async function buildPack(runtime: HobRuntime, request: ExportRequest): Pr
       knowledgeCount = packed.length;
     } else if (packed.length) {
       throw new HobpackError(422, HOBPACK_ERROR_CODES.contentRejected, "知识库清单超过 .hobpack v2 上限");
+    }
+    if (skippedKnowledge.length) {
+      issues.push(issue("warn", "export.knowledge.skipped", `${skippedKnowledge.length} 篇知识库文档没有打包`, { path: "knowledge/entries.json", action: "skipped", items: skippedKnowledge }));
     }
   }
 

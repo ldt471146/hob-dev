@@ -180,6 +180,8 @@ export interface HobpackIssue {
   line?: number;
   /** 建议的处理方式。 */
   action?: "removed" | "skipped" | "replaced" | "review" | "blocked";
+  /** 汇总类问题（如「47 篇知识库文档未打包」）的明细清单，点开能看。 */
+  items?: string[];
 }
 
 export interface HobpackExportSummary {

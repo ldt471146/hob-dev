@@ -1,30 +1,56 @@
-// 我安装的：本地记录里从社区装过的包 —— 版本、来源、有没有更新、卸载。
-// 卸载默认不删技能（技能在隔离区里，删不删由用户在弹窗里勾）；「更新」会打开社区详情重新走一遍安装。
-import { useEffect, useMemo, useState } from "react";
+// 我安装的：读服务端安装账本（HOB_HOME/system/community-installs.json）——版本、来源、本地对象状态、技能启用状态、卸载。
+// 卸载走 POST /api/community/installs/:id/uninstall：服务端按「先校验 → 再归档 → 最后删」执行，失败会报已经做完哪几步。
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
+import type { CommunityInstallSkillView, CommunityInstallView, CommunityUninstallResult } from "../../../shared/community.ts";
 import { community, realApi } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtWhen } from "../util.ts";
-import { setNotice, useApp } from "../store.ts";
+import { setNotice } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
+import { CommunitySkillActivate } from "./CommunitySkillActivate.tsx";
 import { communityErrorText, communityKindLabel, communityNewer } from "./community-meta.ts";
-import { forgetCommunityInstall, loadCommunityInstalls, type CommunityInstallRecord } from "./community-store.ts";
+import { cachedCommunityInstalls, refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
 
 type Update = { version: string; error?: string };
 
+/** 技能属于哪个本地对象：助手按包内 ref 对上，群技能属于群。 */
+function localOwnerOf(record: CommunityInstallView, skill: CommunityInstallSkillView): { assistantId?: string; groupId?: string } {
+  if (skill.owner === "group") return record.target.group ? { groupId: record.target.group.id } : {};
+  const ref = skill.owner.startsWith("assistant:") ? skill.owner.slice("assistant:".length) : "";
+  const assistant = record.target.assistants.find((item) => item.ref === ref) ?? (record.target.assistants.length === 1 ? record.target.assistants[0] : undefined);
+  return assistant ? { assistantId: assistant.id } : {};
+}
+
 export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { onOpenDetail: (id: string) => void; onDiscover: () => void; onChanged: () => void }) {
-  const s = useApp();
-  const [records, setRecords] = useState<CommunityInstallRecord[]>(() => loadCommunityInstalls());
+  const [records, setRecords] = useState<CommunityInstallView[]>(() => cachedCommunityInstalls());
+  const [loading, setLoading] = useState(!cachedCommunityInstalls().length);
   const [updates, setUpdates] = useState<Record<string, Update>>({});
   const [checking, setChecking] = useState(false);
-  const [target, setTarget] = useState<CommunityInstallRecord | null>(null);
+  const [target, setTarget] = useState<CommunityInstallView | null>(null);
   const [dropSkills, setDropSkills] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [steps, setSteps] = useState<CommunityUninstallResult["steps"]>([]);
+  const [activating, setActivating] = useState<{ record: CommunityInstallView; skill: CommunityInstallSkillView } | null>(null);
   const [attempt, setAttempt] = useState(0);
+
+  const reload = useCallback(async () => {
+    try {
+      const next = await refreshCommunityInstalls();
+      setRecords(next);
+      setError("");
+    } catch (failure) {
+      setError(communityErrorText(failure));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void reload(); }, [reload, attempt]);
 
   // 有更新的去社区查一遍最新版本；查不到的（下架、断网）只记原因，不挡列表
   useEffect(() => {
@@ -35,10 +61,10 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
       const found: Record<string, Update> = {};
       await Promise.all(records.map(async (record) => {
         try {
-          const detail = await community.detail(record.id);
-          found[record.id] = { version: detail.item.version };
+          const detail = await community.detail(record.communityId);
+          found[record.communityId] = { version: detail.item.version };
         } catch (failure) {
-          found[record.id] = { version: record.version, error: communityErrorText(failure) };
+          found[record.communityId] = { version: record.installedVersion, error: communityErrorText(failure) };
         }
       }));
       if (!live) return;
@@ -49,39 +75,38 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
   }, [records, attempt]);
 
   const rows = useMemo(() => {
-    // 需要处理的排在前面：有更新 > 本地对象没了 > 正常
-    const rank = (record: CommunityInstallRecord) => {
-      const update = updates[record.id];
-      const gone = !record.group && !record.assistants.some((item) => s.assistants.some((a) => a.id === item.id));
-      if (update && communityNewer(update.version, record.version)) return 0;
+    // 需要处理的排在前面：有更新 > 本地对象没了/归档了 > 还有技能没启用 > 正常
+    const rank = (record: CommunityInstallView) => {
+      const update = updates[record.communityId];
+      const gone = record.target.assistants.some((item) => item.state === "missing" || item.state === "archived") || record.target.group?.state === "archived" || record.target.group?.state === "missing";
+      const pending = record.skills.some((skill) => skill.state === "quarantined");
+      if (update && !update.error && communityNewer(update.version, record.installedVersion)) return 0;
       if (gone) return 1;
-      return 2;
+      if (pending) return 2;
+      return 3;
     };
     return [...records].sort((a, b) => rank(a) - rank(b));
-  }, [records, updates, s.assistants]);
+  }, [records, updates]);
 
-  const uninstall = async (record: CommunityInstallRecord) => {
+  const uninstall = async (record: CommunityInstallView) => {
     setBusy(true);
     setError("");
+    setSteps([]);
     try {
-      if (record.group) await realApi.archiveGroup(record.group.id);
-      for (const assistant of record.assistants) await realApi.archiveAssistant(assistant.id);
-      if (dropSkills) {
-        for (const skill of record.skills) {
-          if (skill.owner === "group") {
-            if (record.group) await realApi.deleteGroupSkill(record.group.id, skill.name);
-          } else if (skill.owner.startsWith("assistant:")) {
-            const ref = skill.owner.slice("assistant:".length);
-            const owner = record.assistants.find((item) => item.ref === ref) ?? record.assistants[0];
-            if (owner) await realApi.deleteAssistantSkill(owner.id, skill.name);
-          }
-        }
+      const result = await community.uninstall(record.communityId, { deleteSkills: dropSkills });
+      setSteps(result.steps);
+      if (!result.ok) {
+        // 中途失败：服务端已经停了，把做完到哪步告诉用户
+        setError(result.error ?? t("卸载没有做完。"));
+        await reload();
+        onChanged();
+        return;
       }
-      forgetCommunityInstall(record.id, record.version);
-      setRecords(loadCommunityInstalls());
-      onChanged();
       setTarget(null);
       setDropSkills(false);
+      setSteps([]);
+      await reload();
+      onChanged();
       setNotice(t("已卸载「{name}」", { name: record.name }));
     } catch (failure) {
       setError(communityErrorText(failure));
@@ -90,15 +115,56 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
     }
   };
 
+  const forget = async (record: CommunityInstallView) => {
+    setBusy(true);
+    setError("");
+    try {
+      await community.forgetInstall(record.communityId);
+      setTarget(null);
+      setSteps([]);
+      await reload();
+      onChanged();
+    } catch (failure) {
+      setError(communityErrorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mergeMemory = async (record: CommunityInstallView, entryId: string) => {
+    try {
+      await community.mergeMemory(record.communityId, entryId);
+      await reload();
+      onChanged();
+    } catch (failure) {
+      setError(communityErrorText(failure));
+    }
+  };
+
+  const toggleSkill = async (record: CommunityInstallView, skill: CommunityInstallSkillView, enabled: boolean) => {
+    const owner = localOwnerOf(record, skill);
+    const name = skill.localName ?? skill.name;
+    try {
+      if (owner.groupId) await realApi.patchGroupSkill(owner.groupId, name, enabled);
+      else if (owner.assistantId) await realApi.patchAssistantSkill(owner.assistantId, name, enabled);
+      await reload();
+      onChanged();
+    } catch (failure) {
+      setError(communityErrorText(failure));
+    }
+  };
+
   if (!records.length) {
     return (
       <div className="community-empty large">
         <div className="community-empty-icon"><Icon name="archive" size={26} /></div>
-        <div className="community-empty-title">{t("还没有从社区装过东西")}</div>
-        <div className="community-empty-desc">{t("在市场里找一个助手或群试试；装完会出现在这里，能看版本、更新和卸载。")}</div>
-        <div className="community-empty-actions">
-          <button type="button" className="hob-btn hob-btn-primary" onClick={onDiscover}>{t("去发现")}</button>
-        </div>
+        <div className="community-empty-title">{loading ? t("正在读取安装记录…") : t("还没有从社区装过东西")}</div>
+        {loading ? null : <div className="community-empty-desc">{t("在市场里找一个助手或群试试；装完会出现在这里，能看版本、启用技能和卸载。")}</div>}
+        {loading ? null : (
+          <div className="community-empty-actions">
+            <button type="button" className="hob-btn hob-btn-primary" onClick={onDiscover}>{t("去发现")}</button>
+          </div>
+        )}
       </div>
     );
   }
@@ -114,33 +180,90 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
       {error && !target ? <div className="badline" role="alert">{error}</div> : null}
       <div className="plugin-list community-installed-list">
         {rows.map((record) => {
-          const update = updates[record.id];
-          const fresh = update && !update.error && communityNewer(update.version, record.version);
-          const gone = !record.group && !record.assistants.some((item) => s.assistants.some((a) => a.id === item.id));
+          const update = updates[record.communityId];
+          const fresh = update && !update.error && communityNewer(update.version, record.installedVersion);
+          const targets = [...record.target.assistants.map((item) => ({ name: item.name, state: item.state })), ...(record.target.group ? [{ name: record.target.group.name, state: record.target.group.state }] : [])];
+          const archived = targets.filter((item) => item.state === "archived" || item.state === "missing");
+          const renamed = targets.filter((item) => item.state === "renamed");
           return (
-            <div
-              className="plugin-list-row clickable"
-              key={`${record.id}@${record.version}`}
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpenDetail(record.id)}
-              onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenDetail(record.id); } }}
-            >
-              <HobpackIcon kind={record.kind} size={40} />
-              <div className="info">
-                <div className="name">
-                  {record.name}
-                  <span className="hobpack-kind community-row-kind">{communityKindLabel(record.kind)}</span>
+            <div className="plugin-list-row community-installed-row" key={record.communityId}>
+              <div className="community-installed-main" role="button" tabIndex={0} onClick={() => onOpenDetail(record.communityId)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenDetail(record.communityId); } }}>
+                <HobpackIcon kind={record.kind} size={40} />
+                <div className="info">
+                  <div className="name">
+                    {record.name}
+                    <span className="hobpack-kind community-row-kind">{communityKindLabel(record.kind)}</span>
+                  </div>
+                  <div className="desc">
+                    {t("v{version} · 来自{source} · {time}导入", {
+                      version: record.installedVersion,
+                      source: record.sourceName ? t("「{name}」", { name: record.sourceName }) : t("社区"),
+                      time: fmtWhen(record.installedAt),
+                    })}
+                  </div>
+                  {archived.length ? <div className="plugin-note">{t("本地已经找不到 {names} 了（可能被归档或删除）。", { names: archived.map((item) => `「${item.name}」`).join("、") })}</div> : null}
+                  {renamed.length ? <div className="plugin-note">{t("本地已改名：{names}。", { names: renamed.map((item) => `「${item.name}」`).join("、") })}</div> : null}
+                  {record.baselineUnknown ? <div className="plugin-note">{t("这是从旧版本迁移来的记录，没有基线哈希；升级时会按「本地改过」处理。")}</div> : null}
+                  {update?.error ? <div className="plugin-note">{t("查不到最新版本：{error}", { error: update.error })}</div> : null}
                 </div>
-                <div className="desc">
-                  {t("v{version} · 来自{source} · {time}导入", {
-                    version: record.version,
-                    source: record.sourceName ? t("「{name}」", { name: record.sourceName }) : t("社区"),
-                    time: fmtWhen(record.importedAt),
-                  })}
-                </div>
-                {gone ? <div className="plugin-note">{t("本地已经找不到这次导入的助手/群了（可能被归档了）。")}</div> : null}
-                {update?.error ? <div className="plugin-note">{t("查不到最新版本：{error}", { error: update.error })}</div> : null}
+              </div>
+              {record.memory.entries?.length ? (
+                <details className="community-installed-memory">
+                  <summary>{t("导入的记忆：{n} 条，已并入 {m} 条", { n: record.memory.count, m: record.memory.merged })}</summary>
+                  <div className="community-installed-memory-list">
+                    {record.memory.entries.map((entry) => (
+                      <div className="community-installed-skill" key={entry.id}>
+                        <span className="community-installed-memory-text">{entry.text}</span>
+                        {entry.merged ? <span className="plugin-note">{t("已并入")}</span> : (
+                          <button type="button" className="hob-btn small" onClick={(event) => { event.stopPropagation(); void mergeMemory(record, entry.id); }}>{t("并入全局记忆")}</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+              <div className="community-installed-skills">
+                {record.skills.map((skill) => {
+                  const owner = localOwnerOf(record, skill);
+                  const ownerGone = (owner.assistantId && record.target.assistants.find((item) => item.id === owner.assistantId)?.state !== "ok" && record.target.assistants.find((item) => item.id === owner.assistantId)?.state !== "renamed")
+                    || (owner.groupId && record.target.group?.state !== "ok" && record.target.group?.state !== "renamed");
+                  const key = `${skill.owner}/${skill.name}`;
+                  return (
+                    <div className="community-installed-skill" key={key}>
+                      <Icon name="archive" size={13} />
+                      <span className="community-installed-skill-name">{skill.name}</span>
+                      {skill.state === "quarantined" ? (
+                        <>
+                          <span className="plugin-note">{skill.scripts.length ? t("隔离区 · 停用 · {n} 个脚本", { n: skill.scripts.length }) : t("隔离区 · 停用")}</span>
+                          <button
+                            type="button"
+                            className="hob-btn small"
+                            disabled={Boolean(ownerGone)}
+                            title={ownerGone ? t("助手/群已经不在了，先恢复再启用") : undefined}
+                            onClick={(event) => { event.stopPropagation(); setActivating({ record, skill }); }}
+                          >
+                            {t("启用技能")}
+                          </button>
+                        </>
+                      ) : null}
+                      {skill.state === "active" ? (
+                        <>
+                          <span className="plugin-note">{skill.enabled ? t("已启用") : t("已停用")}{skill.localName && skill.localName !== skill.name ? t("（本地名 {name}）", { name: skill.localName }) : ""}</span>
+                          <button
+                            type="button"
+                            className="hob-btn small"
+                            disabled={Boolean(ownerGone)}
+                            onClick={(event) => { event.stopPropagation(); void toggleSkill(record, skill, !skill.enabled); }}
+                          >
+                            {skill.enabled ? t("停用") : t("启用")}
+                          </button>
+                        </>
+                      ) : null}
+                      {skill.state === "deleted" ? <span className="plugin-note">{t("已删除")}</span> : null}
+                      {skill.state === "skipped" ? <span className="plugin-note">{t("导入时跳过了")}</span> : null}
+                    </div>
+                  );
+                })}
               </div>
               <span className="plugin-row-end">
                 {fresh ? <span className="community-update-badge">{t("v{version}", { version: update.version })}</span> : null}
@@ -148,7 +271,7 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
                   <button
                     type="button"
                     className="hob-btn plugin-install"
-                    onClick={(event) => { event.stopPropagation(); onOpenDetail(record.id); }}
+                    onClick={(event) => { event.stopPropagation(); onOpenDetail(record.communityId); }}
                   >
                     {t("更新")}
                   </button>
@@ -158,11 +281,10 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
                   className="hob-icon-btn community-trash"
                   title={t("卸载")}
                   aria-label={t("卸载")}
-                  onClick={(event) => { event.stopPropagation(); setError(""); setDropSkills(false); setTarget(record); }}
+                  onClick={(event) => { event.stopPropagation(); setError(""); setSteps([]); setDropSkills(false); setTarget(record); }}
                 >
                   <Icon name="trash" size={16} />
                 </button>
-                <Icon name="chev" size={15} className="plugin-row-chevron" />
               </span>
             </div>
           );
@@ -175,11 +297,12 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
           label={t("卸载「{name}」", { name: target.name })}
           title={t("卸载「{name}」？", { name: target.name })}
           dismissible={!busy}
-          onClose={() => { if (!busy) { setTarget(null); setError(""); } }}
+          onClose={() => { if (!busy) { setTarget(null); setError(""); setSteps([]); } }}
           onSubmit={(event) => { event.preventDefault(); void uninstall(target); }}
           actions={
             <>
-              <button type="button" className="hob-btn" disabled={busy} onClick={() => { setTarget(null); setError(""); }}>{t("取消")}</button>
+              <button type="button" className="hob-btn" disabled={busy} onClick={() => { setTarget(null); setError(""); setSteps([]); }}>{t("取消")}</button>
+              <button type="button" className="hob-btn" disabled={busy} onClick={() => { void forget(target); }}>{t("只清除记录")}</button>
               <button type="submit" className="hob-btn danger-solid" disabled={busy}>
                 {busy ? <Icon name="spin" size={14} className="spin" /> : null}
                 {t("卸载")}
@@ -188,9 +311,9 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
           }
         >
           <div className="community-uninstall-text">
-            {target.group
-              ? t("会把「{name}」这个群归档（从列表移出），并清掉本地的安装记录。", { name: target.group.name })
-              : t("会把这次导入的 {n} 个助手归档（从列表移出），并清掉本地的安装记录。", { n: target.assistants.length })}
+            {target.target.group
+              ? t("会把「{name}」这个群归档（从列表移出），并清掉安装记录。", { name: target.target.group.name })
+              : t("会把这次导入的 {n} 个助手归档（从列表移出），并清掉安装记录。", { n: target.target.assistants.length })}
           </div>
           <div className="community-uninstall-text muted">
             {t("已经导入的技能默认保留在技能页，需要的话自己删。")}
@@ -202,7 +325,31 @@ export function CommunityInstalled({ onOpenDetail, onDiscover, onChanged }: { on
             </label>
           ) : null}
           {error ? <div className="badline" role="alert">{error}</div> : null}
+          {steps.length ? (
+            <ul className="community-uninstall-steps">
+              {steps.map((step, index) => (
+                <li key={index} className={step.status}>
+                  <span>{step.step} · {step.target}</span>
+                  <span className="plugin-note">{step.status === "done" ? t("已完成") : step.status === "skipped" ? t("跳过") : t("失败")}{step.detail ? `：${step.detail}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </DialogShell>
+      ) : null}
+
+      {activating ? (
+        <CommunitySkillActivate
+          communityId={activating.record.communityId}
+          skill={activating.skill}
+          onClose={() => setActivating(null)}
+          onDone={() => {
+            setActivating(null);
+            setNotice(t("技能已启用"));
+            void reload();
+            onChanged();
+          }}
+        />
       ) : null}
     </div>
   );

@@ -224,4 +224,29 @@ describe("导出 .hobpack", () => {
       expect(withMeta.summary).toMatchObject({ description: "分享说明", author: "笔名", version: "2.1.0" });
     } finally { hob.close(); }
   });
+
+  it("知识库未打包的文档汇总成一条 warn，明细放在 items 里（不再每篇一条）", async () => {
+    const hob = makeHob();
+    try {
+      hob.runtime.store.saveAssistant(baseAssistant());
+      const collection = await hob.runtime.knowledge.createCollection({ name: "资料" });
+      for (const name of ["甲", "乙", "丙"]) {
+        await hob.runtime.knowledge.saveAssistantEntry({ collectionId: collection.id, name, content: `内容${name}`, description: "x", author: { assistantId: "writer" } });
+      }
+      await hob.runtime.knowledge.whenIdle();
+      // 两条改成非文本（模拟 PDF / 图片：导出时不打包）
+      const entriesPath = join(hob.home, "knowledge", "entries.json");
+      const entries = JSON.parse(readFileSync(entriesPath, "utf8")) as { kind: string; name: string }[];
+      for (const entry of entries) if (entry.name === "甲" || entry.name === "乙") entry.kind = "image";
+      writeFileSync(entriesPath, JSON.stringify(entries));
+      const preview = await previewExport(hob.runtime, { kind: "assistant", id: "writer" });
+      const warns = preview.issues.filter((item) => item.code.startsWith("export.knowledge"));
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toMatchObject({ code: "export.knowledge.skipped", message: "2 篇知识库文档没有打包", action: "skipped" });
+      expect(warns[0]!.items).toHaveLength(2);
+      expect(warns[0]!.items!.join("")).toContain("非文本资料");
+      expect(preview.summary.skippedKnowledgeCount).toBe(2);
+      expect(preview.summary.knowledgeCount).toBe(1);
+    } finally { hob.close(); }
+  });
 });

@@ -12,8 +12,10 @@ import {
   COMMUNITY_WRITE_HEADER,
   COMMUNITY_WRITE_HEADER_VALUE,
   communityVersionCompatible,
+  type CommunityActivateRequest,
   type CommunityKind,
   type CommunityListQuery,
+  type CommunityLocalInstallRecordV1,
   type CommunityPublishMetadata,
   type CommunitySettingsPatch,
   type CommunitySettingsView,
@@ -22,6 +24,9 @@ import {
 import { t } from "../../shared/i18n.ts";
 import { CommunityError } from "./community-errors.ts";
 import { communityToken } from "./community-index.ts";
+import { activateInstallSkill } from "./community-activate.ts";
+import { importLocalInstalls, installsView, mergeInstallMemory, removeInstall } from "./community-installs.ts";
+import { uninstallInstall } from "./community-uninstall.ts";
 import { stageImport } from "./hobpack-import.ts";
 import { writeGuard } from "./router-write-guard.ts";
 import type { HobRuntime } from "./runtime.ts";
@@ -38,7 +43,10 @@ function fail(c: Context, status: number, code: string, error: string) {
 }
 
 function mapError(c: Context, error: unknown) {
-  if (error instanceof CommunityError) return fail(c, error.status, error.code, error.message);
+  if (error instanceof CommunityError) {
+    // 附加数据（脚本清单、冲突建议名、预检缺了什么）原样给前端，不塞进文案
+    return c.json({ error: error.message, code: error.code, ...(error.extra ?? {}) }, error.status as 400, NO_STORE);
+  }
   const message = error instanceof Error ? error.message : String(error);
   return fail(c, 500, COMMUNITY_ERROR_CODES.failed, message);
 }
@@ -204,6 +212,114 @@ export function mountCommunityRoutes(app: Hono, runtime: HobRuntime): void {
         ...(state.error ? { error: state.error } : {}),
         count: state.record.packages.length,
       } }, 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // ---------- 安装账本（设计 §3.1） ----------
+
+  // 我安装的：服务端账本，目标状态按本地实际查（ok / renamed / archived / missing）
+  app.get("/api/community/installs", (c) => {
+    try {
+      return c.json({ installs: installsView(runtime) }, 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 老版本存在 localStorage 的记录一次性迁移：只写目标 id 和版本，baseline 标 unknown
+  app.post("/api/community/installs/import-local", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = (await c.req.json().catch(() => null)) as { records?: unknown } | null;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray(body.records)) {
+      return fail(c, 400, COMMUNITY_ERROR_CODES.badRequest, t("请求体要有 records 数组。"));
+    }
+    const records: CommunityLocalInstallRecordV1[] = body.records.flatMap((raw) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+      const item = raw as Record<string, unknown>;
+      if (typeof item.id !== "string" || !item.id.trim()) return [];
+      const assistants = Array.isArray(item.assistants)
+        ? item.assistants.flatMap((entry) => {
+            if (!entry || typeof entry !== "object") return [];
+            const value = entry as Record<string, unknown>;
+            if (typeof value.id !== "string" || !value.id) return [];
+            return [{ ...(typeof value.ref === "string" ? { ref: value.ref } : {}), id: value.id, name: typeof value.name === "string" ? value.name : value.id }];
+          })
+        : [];
+      const groupRaw = item.group && typeof item.group === "object" && !Array.isArray(item.group) ? (item.group as Record<string, unknown>) : undefined;
+      const group = groupRaw && typeof groupRaw.id === "string" && groupRaw.id ? { id: groupRaw.id, name: typeof groupRaw.name === "string" ? groupRaw.name : groupRaw.id } : undefined;
+      const skills = Array.isArray(item.skills)
+        ? item.skills.flatMap((entry) => {
+            if (!entry || typeof entry !== "object") return [];
+            const value = entry as Record<string, unknown>;
+            return typeof value.owner === "string" && typeof value.name === "string" ? [{ owner: value.owner, name: value.name }] : [];
+          })
+        : [];
+      return [{
+        id: item.id.trim(),
+        version: typeof item.version === "string" ? item.version : "",
+        name: typeof item.name === "string" ? item.name : item.id.trim(),
+        kind: item.kind === "group" ? "group" : "assistant",
+        importedAt: typeof item.importedAt === "string" ? item.importedAt : new Date().toISOString(),
+        ...(typeof item.sourceName === "string" && item.sourceName ? { sourceName: item.sourceName } : {}),
+        assistants,
+        ...(group ? { group } : {}),
+        skills,
+      }];
+    });
+    try {
+      return c.json(importLocalInstalls(runtime.home, records), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 启用技能（§4.3）：校验哈希 → 同名冲突 409 给建议名 → 复制 → 写 skills.json → 脚本逐条确认 → 账本 active
+  app.post("/api/community/installs/:id/activate", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = (await c.req.json().catch(() => null)) as CommunityActivateRequest | null;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return fail(c, 400, COMMUNITY_ERROR_CODES.badRequest, t("请求体必须是 JSON 对象。"));
+    try {
+      return c.json(await activateInstallSkill(runtime, c.req.param("id"), body), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 把一条导入记忆并进全局记忆（§3.1）：用户逐条选，不自动并
+  app.post("/api/community/installs/:id/memory/:entryId/merge", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    try {
+      return c.json(mergeInstallMemory(runtime, c.req.param("id"), c.req.param("entryId")), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 卸载（R9）：先校验 → 再归档 → 最后删；失败就停，返回已经做完的步骤
+  app.post("/api/community/installs/:id/uninstall", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = (await c.req.json().catch(() => ({}))) as { deleteSkills?: unknown } | null;
+    try {
+      const result = await uninstallInstall(runtime, c.req.param("id"), { deleteSkills: body?.deleteSkills === true });
+      return c.json(result, 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 只删账本记录，不动本地对象（设计 §3.1 DELETE）
+  app.delete("/api/community/installs/:id", (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    try {
+      removeInstall(runtime.home, c.req.param("id"));
+      return c.json({ ok: true }, 200, NO_STORE);
     } catch (error) {
       return mapError(c, error);
     }

@@ -96,15 +96,11 @@ export const communityEn = {
   // 我安装的
   "已卸载「{name}」": "Uninstalled “{name}”",
   "还没有从社区装过东西": "Nothing installed from the community yet",
-  "在市场里找一个助手或群试试；装完会出现在这里，能看版本、更新和卸载。":
-    "Find an assistant or group in the market; once installed it shows up here with its version, updates, and an uninstall button.",
   "去发现": "Browse the market",
   "我安装的 {n}": "Installed ({n})",
   "检查更新中…": "Checking for updates…",
   "v{version} · 来自{source} · {time}导入": "v{version} · from {source} · imported {time}",
   "社区": "the community",
-  "本地已经找不到这次导入的助手/群了（可能被归档了）。":
-    "The assistant/group from this import is gone (it may have been archived).",
   "查不到最新版本：{error}": "Couldn't check the latest version: {error}",
   "v{version}": "v{version}",
   "卸载": "Uninstall",
@@ -112,10 +108,6 @@ export const communityEn = {
     "Things that need attention come first. Tap a row for details, or use the bin on the right to uninstall.",
   "卸载「{name}」": "Uninstall “{name}”",
   "卸载「{name}」？": "Uninstall “{name}”?",
-  "会把「{name}」这个群归档（从列表移出），并清掉本地的安装记录。":
-    "This archives the group “{name}” (it leaves the list) and clears the local install record.",
-  "会把这次导入的 {n} 个助手归档（从列表移出），并清掉本地的安装记录。":
-    "This archives the {n} assistants from this import (they leave the list) and clears the local install record.",
   "已经导入的技能默认保留在技能页，需要的话自己删。":
     "Imported skills stay in the skills page by default; delete them yourself if you want.",
   "同时删除这次导入的 {n} 个技能": "Also delete the {n} skills from this import",
@@ -204,4 +196,60 @@ export const communityEn = {
   "包下载不下来：来源地址失效或者网络不通。": "Couldn't download the package: the source is gone or the network is down.",
   "读不到社区索引：可能没联网，或者索引地址写错了。":
     "Couldn't read the community index: maybe offline, or the index URL is wrong.",
+  "另一个安装操作正在进行，等几秒再试。": "Another install operation is running; try again in a few seconds.",
+  "本地已经找不到这次导入的助手/群了。": "The assistant or group from this install is no longer here.",
+  "这次导入的助手/群已经归档了，先恢复回来再操作。":
+    "The assistant or group from this install was archived; restore it first.",
+  "作者把这个包从助手改成了群（或反之），同一个 id 不能换类型。":
+    "The author changed this package between assistant and group; one id can't change kind.",
+  "还有脚本没有逐条确认。": "Some scripts haven't been confirmed one by one yet.",
+  "隔离区里的文件内容和导入时不一致，拒绝启用。":
+    "The quarantined files no longer match what was imported, so activation was refused.",
+
+  // 我安装的（服务端账本）
+  "正在读取安装记录…": "Reading install records…",
+  "在市场里找一个助手或群试试；装完会出现在这里，能看版本、启用技能和卸载。":
+    "Try an assistant or group from the market; once installed it shows up here with its version, skill activation and uninstall.",
+  "本地已经找不到 {names} 了（可能被归档或删除）。": "Can't find {names} locally any more (archived or deleted).",
+  "本地已改名：{names}。": "Renamed locally: {names}.",
+  "这是从旧版本迁移来的记录，没有基线哈希；升级时会按「本地改过」处理。":
+    "This record was migrated from an older version and has no baseline hashes; upgrades will treat it as locally modified.",
+  "隔离区 · 停用 · {n} 个脚本": "Quarantined · disabled · {n} scripts",
+  "隔离区 · 停用": "Quarantined · disabled",
+  "助手/群已经不在了，先恢复再启用": "The assistant/group is gone; restore it before activating",
+  "启用技能": "Enable skill",
+  "已启用": "Enabled",
+  "已停用": "Disabled",
+  "（本地名 {name}）": " (local name {name})",
+  "停用": "Disable",
+  "启用": "Enable",
+  "已删除": "Deleted",
+  "导入时跳过了": "Skipped at import",
+  "只清除记录": "Forget record only",
+  "已完成": "Done",
+  "跳过": "Skipped",
+  "失败": "Failed",
+  "技能已启用": "Skill enabled",
+  "导入的记忆：{n} 条，已并入 {m} 条": "Imported memory: {n} entries, {m} merged",
+  "并入全局记忆": "Merge into global memory",
+  "已并入": "Merged",
+  "启用技能（带脚本的会逐个让你选）：": "Enable skills (those with scripts ask you one by one):",
+  "会把「{name}」这个群归档（从列表移出），并清掉安装记录。": "Archives the group \"{name}\" (removes it from the list) and clears the install record.",
+  "会把这次导入的 {n} 个助手归档（从列表移出），并清掉安装记录。": "Archives the {n} assistants created by this install (removes them from the list) and clears the install record.",
+  "请求体要有 records 数组。": "The request body must include a records array.",
+  "卸载没有做完。": "Uninstall did not finish.",
+
+  // 启用技能弹窗
+  "启用技能「{name}」": "Enable skill \"{name}\"",
+  "还有 {n} 个脚本没选": "{n} scripts still need a choice",
+  "会把隔离区里的这份技能复制到助手的技能目录并启用。隔离区那份留着当证据，不删。":
+    "This copies the quarantined skill into the assistant's skills folder and enables it. The quarantined copy stays as evidence.",
+  "本地技能名": "Local skill name",
+  "同名技能已经存在，可以改用建议名：": "A skill with that name already exists; you can use the suggested name:",
+  "这个技能带 {n} 个脚本，逐个选怎么处理（不选不能启用）：":
+    "This skill includes {n} scripts; choose what to do with each (required before enabling):",
+  "保留脚本": "Keep script",
+  "跳过这个脚本": "Skip this script",
+  "「保留脚本」= 复制进启用的技能目录；「跳过」= 不复制，只留在隔离区。":
+    "\"Keep script\" copies it into the enabled skill; \"Skip\" leaves it only in quarantine.",
 };

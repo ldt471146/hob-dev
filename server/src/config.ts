@@ -75,6 +75,21 @@ export function communitySettingsFile(home: string): string {
   return join(home, "system", "community.json");
 }
 
+/** 安装账本：从市场装了什么、基线哈希、技能启用状态、快照列表（设计 §2.2）。 */
+export function communityInstallsFile(home: string): string {
+  return join(home, "system", "community-installs.json");
+}
+
+/** 安装账本的写锁：升级 / 启用 / 卸载期间独占（§2.2 约束）。 */
+export function communityInstallsLockFile(home: string): string {
+  return join(home, "system", "community-installs.lock");
+}
+
+/** 升级前快照目录（§2.3；快照本身由升级流程写，见 community-snapshots.ts）。 */
+export function communitySnapshotsDir(home: string): string {
+  return join(home, "system", "community-snapshots");
+}
+
 /** 社区索引和包文件的缓存：删了能重建。 */
 export function communityCacheDir(home: string): string {
   return join(home, "cache", "community");

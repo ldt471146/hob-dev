@@ -37,6 +37,10 @@
 .hobpack-issue-text { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
 .hobpack-issue-where { display: block; margin-top: 1px; color: var(--text3); font: 11.5px/1.5 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .hobpack-issue-action { flex: none; color: var(--text3); font-size: 11.5px; white-space: nowrap; }
+.hobpack-issue-items { margin-top: 4px; }
+.hobpack-issue-items summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+.hobpack-issue-items ul { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 0; padding: 0 0 0 12px; list-style: disc; }
+.hobpack-issue-items li { display: list-item; color: var(--text2); font-size: 12px; line-height: 1.5; }
 .hobpack-issues.compact { margin-top: 10px; gap: 8px; }
 .hobpack-issues.compact .hobpack-issue-group { padding: 8px 10px; border-radius: 12px; }
 

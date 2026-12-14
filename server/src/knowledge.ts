@@ -50,6 +50,14 @@ function terms(text: string): string[] {
   return words.flatMap((word) => /^[\u3400-\u9fff]+$/.test(word) && word.length > 1 ? Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2)) : [word]);
 }
 
+/** .hobpack 知识库导入的结果：条数 + 包内 id → 本地 id（安装账本要记）。 */
+export interface HobpackKnowledgeImport {
+  imported: number;
+  entryIds: Record<string, string>;
+  collectionIds: Record<string, string>;
+  createdCollections: string[];
+}
+
 export class KnowledgeStore {
   private root: string;
   private pending: Promise<unknown> = Promise.resolve();
@@ -376,15 +384,19 @@ export class KnowledgeStore {
     return { candidates, skipped };
   }
 
-  /** 导入一个经过 .hobpack 白名单/哈希校验的文本资料批次，知识库只落在本地 HOB_HOME。 */
+  /**
+   * 导入一个经过 .hobpack 白名单/哈希校验的文本资料批次，知识库只落在本地 HOB_HOME。
+   * 返回导入条数 + 包内 id → 本地 id 的对应关系（安装账本要记「这条包里的资料落成了哪条」）。
+   */
   importHobpack(input: {
     assistantId: string;
     collections: { id: string; name: string; description?: string; domain?: string }[];
     entries: { id: string; name: string; description?: string; kind: string; collection: string; tags?: string[]; sourceRef?: string; hash: string; size: number; content: Uint8Array }[];
-  }): Promise<number> {
+  }): Promise<HobpackKnowledgeImport> {
     return this.enqueue(() => {
       const collections = this.collections();
       const collectionMap = new Map<string, string>();
+      const createdCollections: string[] = [];
       for (const item of input.collections) {
         const existing = collections.find((value) => value.name === item.name);
         if (existing) { collectionMap.set(item.id, existing.id); continue; }
@@ -396,11 +408,13 @@ export class KnowledgeStore {
         };
         collections.push(created);
         collectionMap.set(item.id, created.id);
+        createdCollections.push(created.id);
       }
-      if (!collectionMap.size) return 0;
+      if (!collectionMap.size) return { imported: 0, entryIds: {}, collectionIds: {}, createdCollections: [] };
       const existingEntries = this.entries();
       const now = this.timestamp(existingEntries);
       let imported = 0;
+      const entryIds: Record<string, string> = {};
       for (const item of input.entries) {
         const collectionId = collectionMap.get(item.collection);
         if (!collectionId || createHash("sha256").update(item.content).digest("hex") !== item.hash || item.content.byteLength !== item.size) continue;
@@ -420,12 +434,13 @@ export class KnowledgeStore {
         existingEntries.push(entry);
         entry.index = { state: "queued" };
         this.schedule(entry);
+        entryIds[item.id] = entry.id;
         imported += 1;
       }
       this.write("collections.json", collections);
       this.write("entries.json", existingEntries);
       if (imported) this.changed();
-      return imported;
+      return { imported, entryIds, collectionIds: Object.fromEntries(collectionMap), createdCollections };
     });
   }
 

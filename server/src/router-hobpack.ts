@@ -241,6 +241,16 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
         })
       : [];
     const parsedChoices = choicesFrom(body.choices);
+    // 市场安装来源（可选）：原样交给 commitImport，在同一个事务里写安装账本
+    const originRaw = body.origin && typeof body.origin === "object" && !Array.isArray(body.origin) ? (body.origin as Record<string, unknown>) : undefined;
+    const origin = originRaw
+      ? {
+          communityId: typeof originRaw.communityId === "string" ? originRaw.communityId : "",
+          version: typeof originRaw.version === "string" ? originRaw.version : "",
+          sha256: typeof originRaw.sha256 === "string" ? originRaw.sha256 : "",
+          ...(typeof originRaw.sourceName === "string" && originRaw.sourceName ? { sourceName: originRaw.sourceName } : {}),
+        }
+      : undefined;
     try {
       const result = await commitImport(runtime, {
         importId: body.importId,
@@ -250,6 +260,7 @@ export function mountHobpackRoutes(app: Hono, runtime: HobRuntime): void {
         ...(parsedChoices ? { choices: parsedChoices } : {}),
         scriptDecisions,
         ...(body.configDecisions && typeof body.configDecisions === "object" && !Array.isArray(body.configDecisions) ? { configDecisions: body.configDecisions } : {}),
+        ...(origin ? { origin } : {}),
       });
       return c.json(result, 201, NO_STORE);
     } catch (error) {

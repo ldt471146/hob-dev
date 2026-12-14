@@ -60,6 +60,7 @@ import { inspectOpenAISearchStatus } from "./openai-search.ts";
 import { archiveSkill, groupSkillsDir, listAssistantSkills, listSkills, rollbackAssistantSkill, rollbackSkill, setAssistantSkillEnabled, setSkillEnabled } from "./assistant-skills.ts";
 import { generalSkillsDir, importSkills, listImportSkills, skillViews, visibleSkills } from "./skills.ts";
 import { deleteSkill } from "./delete-skill.ts";
+import { syncSkillEnabled } from "./community-installs.ts";
 import type { SkillImportSource } from "../../shared/skills.ts";
 import { searchHistory } from "./history.ts";
 import { applyNetworkProxy } from "./network-proxy.ts";
@@ -1338,6 +1339,8 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     if (typeof body.enabled !== "boolean") return c.json({ error: "启用状态无效" }, 400);
     try {
       const skill = setAssistantSkillEnabled(options.home, id, c.req.param("name"), body.enabled);
+      // 市场装来的技能：账本里的启用状态跟着变（§4.3「停用复用现有 PATCH 接口并同步账本」）
+      syncSkillEnabled(runtime, { assistantId: id }, c.req.param("name"), body.enabled);
       bus.emit({ type: "skills", assistantId: id });
       return c.json(skill);
     } catch (error) { return c.json({ error: error instanceof Error ? error.message : String(error) }, 400); }
@@ -1821,6 +1824,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     if (typeof body.enabled !== "boolean") return c.json({ error: "启用状态无效" }, 400);
     try {
       const skill = setSkillEnabled(groupSkillsDir(options.home, group.parentId ?? group.id), c.req.param("name"), body.enabled);
+      syncSkillEnabled(runtime, { groupId: group.parentId ?? group.id }, c.req.param("name"), body.enabled);
       bus.emit({ type: "skills", assistantId: group.ownerId });
       return c.json(skill);
     } catch (error) { return c.json({ error: error instanceof Error ? error.message : String(error) }, 400); }

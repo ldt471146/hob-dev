@@ -40,6 +40,14 @@ export function HobpackIssues({ issues, compact = false, exportMode = false }: {
                     <span className="hobpack-issue-text">
                       {issue.message}
                       {where ? <span className="hobpack-issue-where">{where}</span> : null}
+                      {issue.items?.length ? (
+                        <details className="hobpack-issue-items">
+                          <summary>{t("查看清单（{n}）", { n: issue.items.length })}</summary>
+                          <ul>
+                            {issue.items.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}
+                          </ul>
+                        </details>
+                      ) : null}
                     </span>
                     {action ? <span className="hobpack-issue-action">{action}</span> : null}
                   </li>

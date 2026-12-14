@@ -239,6 +239,139 @@ export interface CommunityWithdrawResult {
   alreadyWithdrawn: boolean;
 }
 
+// ---------- 安装账本（设计 §2.2 / §3.1） ----------
+
+/** 账本里一个技能的状态：隔离区里没启用 / 已启用 / 导入时选了不导入 / 已删除。 */
+export type CommunityInstallSkillState = "quarantined" | "active" | "skipped" | "deleted";
+
+/** 本地对象现在的状态：id 稳定，名字可能被改过，也可能已归档/删除。 */
+export type CommunityInstallTargetState = "ok" | "renamed" | "archived" | "missing";
+
+/** 启用技能时要逐条确认的脚本（包内路径 + 哈希）。 */
+export interface CommunityInstallScript {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
+export interface CommunityInstallSkillView {
+  /** 包内归属："assistant:a1" 或 "group"。 */
+  owner: string;
+  /** 包里的技能名。 */
+  name: string;
+  state: CommunityInstallSkillState;
+  /** 启用后本地用的名字（同名冲突时用户改了名）。 */
+  localName?: string;
+  enabled: boolean;
+  enabledAt?: string;
+  /** 这个技能带的脚本；启用时每个都要给决定，否则 HOBPACK_APPROVAL_REQUIRED。 */
+  scripts: CommunityInstallScript[];
+}
+
+/** 导入记忆的一条（装在助手自己的 imported-memory 文件里，逐条可选并入全局记忆）。 */
+export interface CommunityInstallMemoryEntry {
+  id: string;
+  text: string;
+  merged: boolean;
+}
+
+/** GET /api/community/installs 返回的一行（§3.1 的 TS 形状）。 */
+export interface CommunityInstallView {
+  communityId: string;
+  kind: CommunityKind;
+  name: string;
+  installedVersion: string;
+  installedSha256: string;
+  installedAt: string;
+  updatedAt: string;
+  sourceName?: string;
+  /** 本地对象现在的状态：id 稳定，名字可能被改过，也可能已归档/删除。 */
+  target: {
+    assistants: { ref: string; id: string; name: string; state: CommunityInstallTargetState }[];
+    group?: { id: string; name: string; state: CommunityInstallTargetState };
+  };
+  skills: CommunityInstallSkillView[];
+  /** 导入的记忆条数 / 已并入全局记忆的条数；entries 给「逐条并入」用（只在本机返回）。 */
+  memory: { count: number; merged: number; entries?: CommunityInstallMemoryEntry[] };
+  knowledge: { entries: number; collections: number };
+  snapshots: { id: string; at: string; version: string; bytes: number; truncated: boolean }[];
+  /** 索引里的最新版本（服务端不查索引时是 undefined，由前端按详情页查；见 §3.1 注）。 */
+  latestVersion?: string;
+  updateError?: string;
+  /** true = 从 localStorage 迁移来的老记录，没有基线哈希（第一次升级全部按冲突处理，见 R17）。 */
+  baselineUnknown?: boolean;
+}
+
+/** 前端 localStorage 里的老记录（一次性迁移的来源，见 community-store.ts）。 */
+export interface CommunityLocalInstallRecordV1 {
+  id: string;
+  version: string;
+  name: string;
+  kind: CommunityKind;
+  importedAt: string;
+  sourceName?: string;
+  assistants: { ref?: string; id: string; name: string }[];
+  group?: { id: string; name: string };
+  skills: { owner: string; name: string }[];
+}
+
+export interface CommunityImportLocalResult {
+  imported: number;
+  skipped: number;
+}
+
+/** 启用技能：`owner` + `name` 定位账本里的那一条，`localName` 是本地要用的名字（冲突时用户改）。 */
+export interface CommunityActivateRequest {
+  owner: string;
+  name: string;
+  localName?: string;
+  decisions?: { path: string; sha256: string; decision: "retainDisabled" | "skip" }[];
+}
+
+export interface CommunityActivateResult {
+  state: "active";
+  owner: string;
+  name: string;
+  localName: string;
+  enabledAt: string;
+  /** 复制过去的文件数（不含被 skip 的脚本）。 */
+  copiedFiles: number;
+  /** 按用户决定没复制的脚本（只留在隔离区）。 */
+  skippedScripts: string[];
+}
+
+/** 把一条导入记忆并进全局记忆（§3.1）。 */
+export interface CommunityMemoryMergeResult {
+  merged: boolean;
+}
+
+/** 卸载：先校验 → 再归档 → 最后删（R9）。每一步都报回来，失败就停。 */
+export interface CommunityUninstallStep {
+  step: "group" | "assistant" | "skill" | "ledger";
+  target: string;
+  status: "done" | "skipped" | "failed";
+  detail?: string;
+}
+
+export interface CommunityUninstallResult {
+  ok: boolean;
+  steps: CommunityUninstallStep[];
+  error?: string;
+}
+
+/**
+ * 技能内容哈希（baseline 口径 hashVersion 1）的**输入串**：按路径排序，`path\0sha256\n` 拼起来。
+ * 文件顺序、mtime、目录权限都不进哈希；两边算出来不一致就是「用户改过 / 作者改过」。
+ * 这里只给规范串（纯函数，前后端都能测），真正算 sha256 在服务端。
+ */
+export function communitySkillHashInput(files: { path: string; sha256: string }[]): string {
+  return [...files]
+    .filter((file) => file.path && file.path !== "pack-meta.json" && /^[0-9a-f]{64}$/.test(file.sha256))
+    .map((file) => `${file.path}\u0000${file.sha256}\n`)
+    .sort()
+    .join("");
+}
+
 export const COMMUNITY_ERROR_CODES = {
   badRequest: "COMMUNITY_BAD_REQUEST",
   forbidden: "COMMUNITY_FORBIDDEN",
@@ -256,6 +389,12 @@ export const COMMUNITY_ERROR_CODES = {
   artifactUnavailable: "COMMUNITY_ARTIFACT_UNAVAILABLE",
   githubFailed: "COMMUNITY_GITHUB_FAILED",
   failed: "COMMUNITY_FAILED",
+  // 安装账本 / 启用 / 卸载（§3.7）
+  busy: "COMMUNITY_BUSY",
+  targetMissing: "COMMUNITY_TARGET_MISSING",
+  targetArchived: "COMMUNITY_TARGET_ARCHIVED",
+  kindChanged: "COMMUNITY_KIND_CHANGED",
+  approvalRequired: "HOBPACK_APPROVAL_REQUIRED",
 } as const;
 
 // ---------- 规范化 ----------

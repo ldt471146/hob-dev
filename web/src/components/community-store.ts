@@ -1,64 +1,70 @@
-// 「我安装的」的本地记录：服务端的导入记录还不带来源（见 COMMUNITY-API.md 第 5 节），
-// 所以社区包装完以后在这里记一份 —— 只记 id、版本、名字和它建出来的对象，不存包内容。
-// 换浏览器/清缓存会丢，丢了也只是少了「我安装的」这一页，不影响已经导入的助手和群。
-import type { CommunityKind } from "../../../shared/community.ts";
+// 「我安装的」：事实来源已经搬到服务端账本（HOB_HOME/system/community-installs.json，GET /api/community/installs）。
+// 这个文件只做两件事：
+// 1) 读服务端账本 + 一份进程内缓存（同步给导航角标用）；
+// 2) 把老版本存在 localStorage 里的记录一次性迁移过去（只写目标 id 和版本，baseline 标 unknown，R17）。
+import type { CommunityInstallView, CommunityLocalInstallRecordV1 } from "../../../shared/community.ts";
+import { community } from "../api.ts";
 
-export interface CommunityInstallRecord {
-  /** 社区里的包标识（索引里的 id）。 */
-  id: string;
-  version: string;
-  name: string;
-  kind: CommunityKind;
-  /** 导入完成的时间（ISO）。 */
-  importedAt: string;
-  /** 当时索引叫什么名字，用来显示「来自 …」。 */
-  sourceName?: string;
-  /** 这次导入建出来的助手（群里是成员）；ref 是包里的引用，用来对上技能归属。 */
-  assistants: { ref?: string; id: string; name: string }[];
-  group?: { id: string; name: string };
-  /** 这次导入放进隔离区的技能，卸载时可以选择一并删掉。 */
-  skills: { owner: string; name: string }[];
-}
-
+/** 老版本 localStorage 的键；迁移成功后清掉，避免下次重复提交。 */
 const KEY = "hob.community.installed";
-const MAX = 60;
+/** 迁移过的标记：即使 localStorage 里已经空了也记一下。 */
+const MIGRATED = "hob.community.installed.migrated";
 
-function read(): CommunityInstallRecord[] {
+function readLocal(): CommunityLocalInstallRecordV1[] {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
     if (!Array.isArray(raw)) return [];
-    return raw.filter((item): item is CommunityInstallRecord => Boolean(item) && typeof item === "object" && typeof (item as CommunityInstallRecord).id === "string");
+    return raw.filter((item): item is CommunityLocalInstallRecordV1 => Boolean(item) && typeof item === "object" && typeof (item as CommunityLocalInstallRecordV1).id === "string");
   } catch {
     return [];
   }
 }
 
-function write(list: CommunityInstallRecord[]): void {
+function clearLocal(): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(list.slice(-MAX)));
-  } catch {
-    /* 浏览器不让存就只是少了这一页的记录 */
+    localStorage.removeItem(KEY);
+    localStorage.setItem(MIGRATED, new Date().toISOString());
+  } catch { /* 浏览器不让写就算了：下次还会再提交一遍，服务端按 id 去重 */ }
+}
+
+/** 有没有还没迁移的老记录（界面提示用）。 */
+export function hasLocalInstalls(): boolean {
+  return readLocal().length > 0;
+}
+
+/**
+ * 一次性迁移：把 localStorage 里的老记录交给服务端账本。
+ * 服务端按 id 去重（已有的跳过），所以重复提交是安全的；失败时保留 localStorage，下次再试。
+ */
+export async function migrateLocalInstalls(): Promise<{ imported: number; skipped: number } | null> {
+  const records = readLocal();
+  if (!records.length) return null;
+  const result = await community.importLocal(records);
+  clearLocal();
+  return result;
+}
+
+let cache: CommunityInstallView[] = [];
+
+/** 同步读缓存（导航角标、已安装标记）：先调用 refreshCommunityInstalls 才有值。 */
+export function cachedCommunityInstalls(): CommunityInstallView[] {
+  return cache;
+}
+
+/** 拉服务端账本；顺带先做一次 localStorage 迁移。 */
+export async function refreshCommunityInstalls(): Promise<CommunityInstallView[]> {
+  try {
+    await migrateLocalInstalls();
+  } catch (error) {
+    // 迁移失败不挡列表：账本里已有的照样显示，老记录下次再迁
+    console.error("migrate local installs failed:", error);
   }
+  const result = await community.installs();
+  cache = result.installs;
+  return cache;
 }
 
-/** 新的在前。 */
-export function loadCommunityInstalls(): CommunityInstallRecord[] {
-  return read().reverse();
-}
-
-/** 装完记一笔：同一个包同一版本只留一条（重复导入会覆盖成最新那次建出来的对象）。 */
-export function rememberCommunityInstall(record: CommunityInstallRecord): void {
-  const rest = read().filter((item) => !(item.id === record.id && item.version === record.version));
-  write([...rest, record]);
-}
-
-/** 卸载后把这一条去掉；版本不给就删这个包的全部记录。 */
-export function forgetCommunityInstall(id: string, version?: string): void {
-  write(read().filter((item) => item.id !== id || (version !== undefined && item.version !== version)));
-}
-
-/** 某个社区包装过没有、装的是哪个版本（多个版本时取最后一条）。 */
-export function installedCommunityVersion(id: string): string | null {
-  const hit = loadCommunityInstalls().find((item) => item.id === id);
-  return hit?.version ?? null;
+/** 某个社区包装过没有、装的是哪个版本（多个版本时取第一条）。 */
+export function installedVersionOf(installs: CommunityInstallView[], id: string): string | null {
+  return installs.find((item) => item.communityId === id)?.installedVersion ?? null;
 }

@@ -133,6 +133,25 @@
 .community-check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; cursor: pointer; }
 .community-check input { width: 15px; height: 15px; accent-color: var(--accent); }
 .hob-btn.danger-solid { background: var(--danger); color: #fff; box-shadow: var(--shadow-xs); }
+.community-installed-row { align-items: flex-start; flex-wrap: wrap; cursor: default; }
+.community-installed-main { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; cursor: pointer; }
+.community-installed-skills { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; padding-left: 52px; }
+.community-installed-skill { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--text2); }
+.community-installed-skill-name { color: var(--text); font-weight: 500; }
+.hob-btn.small { height: 28px; padding: 0 10px; border-radius: 9px; font-size: 12px; }
+.community-field { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-size: 12.5px; color: var(--text2); }
+.community-skill-scripts { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.community-skill-script { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 12px; background: var(--field); box-shadow: inset 0 0 0 0.5px var(--surface-hairline); }
+.community-skill-script-path { font: 12px/1.5 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.community-skill-script-actions { display: flex; gap: 6px; }
+.community-uninstall-steps { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.community-uninstall-steps li { display: flex; flex-direction: column; gap: 1px; padding: 6px 9px; border-radius: 10px; background: var(--field); }
+.community-uninstall-steps li.failed { background: color-mix(in srgb, var(--danger) 10%, var(--field)); }
+.community-done-skills { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.community-installed-memory { flex: 1 1 100%; padding-left: 52px; font-size: 12.5px; color: var(--text2); }
+.community-installed-memory summary { cursor: pointer; color: var(--text2); }
+.community-installed-memory-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.community-installed-memory-text { flex: 1 1 200px; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
 .hob-btn.danger-solid:not(:disabled):hover { background: color-mix(in srgb, var(--danger) 88%, #000); }
 
 /* ---------- 投稿 ---------- */

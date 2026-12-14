@@ -13,7 +13,7 @@ import { CommunityInstalled } from "./CommunityInstalled.tsx";
 import { CommunityShare } from "./CommunityShare.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { communityErrorText, communityInstalls, communityKindLabel, communityNewer, communityTagSplit, communityWhen } from "./community-meta.ts";
-import { loadCommunityInstalls } from "./community-store.ts";
+import { cachedCommunityInstalls, refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
 
@@ -75,11 +75,18 @@ export function Community({ page, active = true, onSub, onNavigate }: {
     else onSub(null);
   }, [installId, detailId, sharing, onSub]);
 
+  // 已安装标记：服务端账本（先做一次 localStorage 迁移）
+  const [installs, setInstalls] = useState(() => cachedCommunityInstalls());
+  useEffect(() => {
+    let live = true;
+    void refreshCommunityInstalls().then((list) => { if (live) setInstalls(list); }).catch(() => {});
+    return () => { live = false; };
+  }, [installTick]);
   const installed = useMemo(() => {
     const map = new Map<string, string>();
-    for (const record of loadCommunityInstalls()) if (!map.has(record.id)) map.set(record.id, record.version);
+    for (const record of installs) if (!map.has(record.communityId)) map.set(record.communityId, record.installedVersion);
     return map;
-  }, [installTick]);
+  }, [installs]);
 
   if (sharing) {
     return <CommunityShare target={shareTarget} onClose={() => { setSharing(false); setShareTarget(null); }} />;

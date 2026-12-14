@@ -150,6 +150,7 @@ export const hobpackEn = {
     "The skills sit in quarantine, disabled and out of the skill list, and the assistants have all three abilities off. Enable them after you review the contents.",
   "去查看": "Open it",
   "再导入一个": "Import another",
+  "查看清单（{n}）": "Show list ({n})",
 
   // 所有者标签
   "助手 {ref}": "Assistant {ref}",

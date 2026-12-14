@@ -46,6 +46,17 @@ import type { HobRuntime } from "./runtime.ts";
 import { readCurrentVersion } from "./update-check.ts";
 import { validateMemoryText } from "./community-memory.ts";
 import { mergeImportedLongTermMemory } from "./local-memory.ts";
+import { communityIdValid } from "../../shared/community.ts";
+import {
+  communityInstallSkillHash,
+  communityInstallTextHash,
+  quarantinePathFor,
+  upsertInstall,
+  type CommunityInstallBaseline,
+  type CommunityInstallRecord,
+  type CommunityInstallSkillRecord,
+} from "./community-installs.ts";
+import type { HobpackKnowledgeImport } from "./knowledge.ts";
 
 export interface StagedSkill {
   /** "assistant:a1" 或 "group"。 */
@@ -799,6 +810,26 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
   // 没写就是接受；只有明确 discard 的才丢
   const acceptsRule = (owner: string, ref: string): boolean => !discardedRules.has(`${owner}/${ref}`);
 
+  // 市场安装来源（可选）：本地文件导入不传，行为完全不变
+  const origin = request.origin;
+  if (origin) {
+    if (typeof origin.communityId !== "string" || !communityIdValid(origin.communityId)) throw new HobpackError(400, HOBPACK_ERROR_CODES.badRequest, "origin.communityId 无效");
+    if (typeof origin.version !== "string" || !origin.version.trim() || origin.version.length > 40) throw new HobpackError(400, HOBPACK_ERROR_CODES.badRequest, "origin.version 无效");
+    if (typeof origin.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(origin.sha256)) throw new HobpackError(400, HOBPACK_ERROR_CODES.badRequest, "origin.sha256 无效");
+    if (origin.sha256 !== record.packageSha256) throw new HobpackError(422, HOBPACK_ERROR_CODES.hashMismatch, "origin.sha256 和包哈希不一致");
+    if (origin.sourceName !== undefined && (typeof origin.sourceName !== "string" || origin.sourceName.length > 80)) throw new HobpackError(400, HOBPACK_ERROR_CODES.badRequest, "origin.sourceName 无效");
+  }
+  // 账本里要记的基线（§2.2）：从这次实际写进去的东西算，不再读一遍磁盘
+  const baseline: CommunityInstallBaseline = { hashVersion: 1 };
+  const baselineRules: Record<string, string> = {};
+  const baselineMemory: Record<string, string> = {};
+  const baselineSkills: Record<string, string> = {};
+  const baselineKnowledge: Record<string, string> = {};
+  const ledgerSkills: CommunityInstallSkillRecord[] = [];
+  const memoryRecord: CommunityInstallRecord["memory"] = { entryCount: 0, mergedCount: 0 };
+  let knowledgeRecord: CommunityInstallRecord["knowledge"] = { createdCollections: [], entries: [] };
+  let profileBaselineTaken = false;
+
   const createdAssistantIds: string[] = [];
   const createdGroupIds: string[] = [];
   const quarantineDirs: string[] = [];
@@ -821,6 +852,19 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     takenIds.add(id);
     const rules = new Set(source.rules.filter((rule) => acceptsRule(`assistant:${member.ref}`, rule.ref)).map((rule) => rule.ref));
     const assistant = writeAssistant(runtime, id, member.name, source.profile, source.rules, { instructions: acceptsInstructions(`assistant:${member.ref}`), rules }, issues);
+    // 基线：人格 / 职责 / 能力 / 规则。群包有多个成员时取群主（或第一个成员）的档案字段
+    if (!profileBaselineTaken && (!record.group || record.group.file.ownerRef === member.ref)) {
+      profileBaselineTaken = true;
+      if (assistant.persona) baseline.persona = { sha256: communityInstallTextHash(assistant.persona), chars: [...assistant.persona].length };
+      baseline.duty = { sha256: communityInstallTextHash(assistant.duty ?? "") };
+      if (assistant.dutyLong) baseline.dutyLong = { sha256: communityInstallTextHash(assistant.dutyLong) };
+      if (assistant.workingNotes) baseline.workingNotes = { sha256: communityInstallTextHash(assistant.workingNotes) };
+      baseline.abilities = { exec: Boolean(assistant.abilities?.exec), write: Boolean(assistant.abilities?.write), image: Boolean(assistant.abilities?.image) };
+    }
+    for (const rule of source.rules) {
+      if (!rules.has(rule.ref)) continue;
+      baselineRules[record.assistants.length === 1 ? rule.ref : `assistant:${member.ref}/${rule.ref}`] = communityInstallTextHash(rule.text);
+    }
     if (source.profile.avatarImage) {
       const data = readStaged(record.dir, source.profile.avatarImage.path);
       if (data) {
@@ -843,14 +887,24 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
       if (selectedMemory) {
         const selectedIds = new Set(memoryEntries.map((entry) => entry.id));
         const blocks = validateMemoryText(selectedMemory).entries;
-        const imported = blocks.filter((block, index) => selectedIds.has(`assistant:${member.ref}:${index}:${createHash("sha256").update(block.raw, "utf8").digest("hex").slice(0, 12)}`));
-        if (imported.length) {
+        // 条目 id 的口径和预览里的一致（assistant:<ref>:<index>:<raw 哈希前 12 位>）
+        const importedBlocks = blocks.flatMap((block, index) => {
+          const entryId = `assistant:${member.ref}:${index}:${createHash("sha256").update(block.raw, "utf8").digest("hex").slice(0, 12)}`;
+          return selectedIds.has(entryId) ? [{ block, entryId }] : [];
+        });
+        if (importedBlocks.length) {
           const memoryDir = join(assistantDir(runtime.home, id), "imported-memory");
           mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
-          const content = `${imported.map((block) => block.raw).join("\n\n")}\n`;
+          const content = `${importedBlocks.map((item) => item.block.raw).join("\n\n")}\n`;
           const contentHash = createHash("sha256").update(content, "utf8").digest("hex");
           const safeOwner = createHash("sha256").update(member.ref, "utf8").digest("hex").slice(0, 12);
-          writeFileSync(join(memoryDir, `${record.packageSha256}-${safeOwner}-${contentHash.slice(0, 12)}.md`), content, { mode: 0o600, flag: "wx" });
+          const fileName = `${record.packageSha256}-${safeOwner}-${contentHash.slice(0, 12)}.md`;
+          writeFileSync(join(memoryDir, fileName), content, { mode: 0o600, flag: "wx" });
+          const relativeFile = `assistants/${id}/imported-memory/${fileName}`;
+          memoryRecord.file = relativeFile;
+          memoryRecord.entryCount += importedBlocks.length;
+          memoryRecord.entries = [...(memoryRecord.entries ?? []), ...importedBlocks.map((item, index) => ({ id: item.entryId, file: relativeFile, index }))];
+          for (const item of importedBlocks) baselineMemory[item.entryId] = communityInstallTextHash(item.block.raw);
         }
       }
     }
@@ -861,6 +915,8 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     // 成员被跳过时它的记忆也不该进全局记忆
     if (!localIds.has(entry.owner.slice("assistant:".length))) continue;
     mergeImportedLongTermMemory(runtime.home, entry.text, entry.id);
+    memoryRecord.mergedIds = [...(memoryRecord.mergedIds ?? []), entry.id];
+    memoryRecord.mergedCount = memoryRecord.mergedIds.length;
   }
   let createdGroup: { id: string; name: string } | undefined;
   const createdTopics: HobpackImportResult["topics"] = [];
@@ -899,6 +955,7 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     mkdirSync(groupDir(runtime.home, groupId), { recursive: false });
     runtime.store.saveGroup(group);
     const acceptedGroupRules = new Set(record.group.rules.filter((rule) => acceptsRule("group", rule.ref)).map((rule) => rule.ref));
+    for (const rule of record.group.rules) if (acceptedGroupRules.has(rule.ref)) baselineRules[`group/${rule.ref}`] = communityInstallTextHash(rule.text);
     const { map } = importRules(record.group.rules, acceptedGroupRules, (rules) => runtime.store.saveGroupRules(groupId, rules));
     createdGroupIds.push(groupId);
     createdGroup = { id: groupId, name: group.name };
@@ -930,6 +987,9 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
       mkdirSync(groupDir(runtime.home, topicId), { recursive: false });
       runtime.store.saveGroup(groupTopic);
       if (topic.ruleOverrides) {
+        for (const rule of topic.ruleOverrides.own) {
+          if (acceptsRule(`topic:${topic.ref}`, rule.ref)) baselineRules[`topic:${topic.ref}/${rule.ref}`] = communityInstallTextHash(rule.text);
+        }
         const own = topic.ruleOverrides.own
           .filter((rule) => acceptsRule(`topic:${topic.ref}`, rule.ref))
           .map((rule) => ({ id: newId("r-"), text: rule.text, changedAt: now }));
@@ -958,7 +1018,19 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
       const content = path ? record.knowledge!.blobs.get(path) : undefined;
       return content ? [{ ...entry, content }] : [];
     });
-    await runtime.knowledge.importHobpack({ assistantId: createdAssistants[0]!.id, collections: record.knowledge.collections, entries: knowledgeEntries });
+    let knowledgeImport: HobpackKnowledgeImport | undefined;
+    if (knowledgeEntries.length) {
+      knowledgeImport = await runtime.knowledge.importHobpack({ assistantId: createdAssistants[0]!.id, collections: record.knowledge.collections, entries: knowledgeEntries });
+    }
+    for (const entry of record.knowledge.entries) baselineKnowledge[entry.id] = entry.hash;
+    knowledgeRecord = {
+      createdCollections: knowledgeImport?.createdCollections ?? [],
+      entries: record.knowledge.entries.map((entry) => ({
+        packId: entry.id,
+        ...(knowledgeImport?.entryIds[entry.id] ? { entryId: knowledgeImport.entryIds[entry.id]! } : {}),
+        baselineSha256: entry.hash,
+      })),
+    };
   }
 
   // 技能：只进隔离区，不写技能索引、默认停用
@@ -969,6 +1041,19 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     const ownerId = skill.owner === "group" ? createdGroup?.id : localIds.get(skill.owner.slice("assistant:".length));
     if (droppedSkills.has(`${skill.owner}/${skill.name}`)) {
       skills.push({ owner: skill.owner, name: skill.name, status: "skipped", files: 0, scripts: skill.scripts.length });
+      ledgerSkills.push({
+        owner: skill.owner,
+        name: skill.name,
+        ...(ownerId ? { localOwnerId: ownerId } : {}),
+        state: "skipped",
+        quarantinePath: "",
+        enabled: false,
+        enabledAt: null,
+        baselineSha256: communityInstallSkillHash(skill.files),
+        updatedAt: now,
+        files: [],
+        scripts: skill.scripts.map((script) => ({ path: script.path, sha256: script.sha256, size: script.size })),
+      });
       continue;
     }
     const target = join(hobpackQuarantineDir(runtime.home), importId, skill.owner.replace(/[:]/g, "-"), skill.name);
@@ -999,6 +1084,21 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
       importedAt: now,
     }, null, 2), { mode: 0o600, flag: "wx" });
     skills.push({ owner: skill.owner, name: skill.name, status: "quarantined", files, scripts: skill.scripts.length });
+    const skillHash = communityInstallSkillHash(skill.files);
+    baselineSkills[`${skill.owner}/${skill.name}`] = skillHash;
+    ledgerSkills.push({
+      owner: skill.owner,
+      name: skill.name,
+      ...(ownerId ? { localOwnerId: ownerId } : {}),
+      state: "quarantined",
+      quarantinePath: quarantinePathFor(importId, skill.owner, skill.name),
+      enabled: false,
+      enabledAt: null,
+      baselineSha256: skillHash,
+      updatedAt: now,
+      files: skill.files.map((file) => ({ path: file.path, size: file.size, sha256: file.sha256 })),
+      scripts: skill.scripts.map((script) => ({ path: script.path, sha256: script.sha256, size: script.size })),
+    });
   }
   const recordId = `hi-${randomBytes(6).toString("hex")}`;
   appendImportRecord(runtime.home, {
@@ -1016,6 +1116,38 @@ export async function commitImport(runtime: HobRuntime, request: HobpackImportRe
     skills: skills.map((skill) => ({ ...skill, enabled: false })),
     activationPending: true,
   });
+
+  // 安装账本（§4.1）：和导入同生共死——写账本失败就进 catch 清掉这次建的东西
+  if (origin) {
+    if (Object.keys(baselineRules).length) baseline.rules = baselineRules;
+    if (Object.keys(baselineSkills).length) baseline.skills = baselineSkills;
+    if (Object.keys(baselineMemory).length) baseline.memory = baselineMemory;
+    if (Object.keys(baselineKnowledge).length) baseline.knowledge = baselineKnowledge;
+    const createdAt = new Date().toISOString();
+    const install: CommunityInstallRecord = {
+      communityId: origin.communityId,
+      kind: record.manifest.kind,
+      name: record.manifest.name,
+      ...(origin.sourceName ? { sourceName: origin.sourceName } : {}),
+      installedVersion: origin.version,
+      installedSha256: record.packageSha256,
+      installedAt: createdAt,
+      updatedAt: createdAt,
+      target: {
+        // 复用来的助手不是这次导入建的，卸载时不该把它归档（和以前 localStorage 记的口径一致）
+        assistants: createdAssistants.filter((assistant) => assistant.mode !== "reuse").map((assistant) => ({ ref: assistant.ref, id: assistant.id, name: assistant.name })),
+        ...(createdGroup ? { group: { id: createdGroup.id, name: createdGroup.name } } : {}),
+        ...(createdTopics.length ? { topics: createdTopics.map((topic) => ({ ref: topic.ref, id: topic.id, name: topic.name })) } : {}),
+      },
+      skills: ledgerSkills,
+      memory: memoryRecord,
+      knowledge: knowledgeRecord,
+      baseline,
+      snapshots: [],
+      importId: importId,
+    };
+    upsertInstall(runtime.home, install);
+  }
 
   const result: HobpackImportResult = {
     assistants: createdAssistants,

@@ -15,15 +15,22 @@ import {
   type ResetContextResult,
 } from "../../shared/context.ts";
 import type {
+  CommunityActivateRequest,
+  CommunityActivateResult,
   CommunityDetailResult,
+  CommunityImportLocalResult,
   CommunityInstallResult,
+  CommunityInstallView,
+  CommunityMemoryMergeResult,
   CommunityListQuery,
   CommunityListResult,
+  CommunityLocalInstallRecordV1,
   CommunityPublishRequest,
   CommunityPublishResult,
   CommunitySettingsPatch,
   CommunitySettingsView,
   CommunitySnapshot,
+  CommunityUninstallResult,
 } from "../../shared/community.ts";
 import type {
   HobpackChoices,
@@ -135,11 +142,14 @@ export class ApiError extends Error {
   code?: string;
   /** 分享包接口附带的逐项问题。 */
   issues?: HobpackIssue[];
-  constructor(status: number, message: string, code?: string, issues?: HobpackIssue[]) {
+  /** 其它附加字段（如启用技能冲突时的 suggestedName、脚本确认清单 scripts）。 */
+  extra?: Record<string, unknown>;
+  constructor(status: number, message: string, code?: string, issues?: HobpackIssue[], extra?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
     this.issues = issues;
+    this.extra = extra;
   }
 }
 
@@ -148,15 +158,18 @@ async function failed(res: Response): Promise<ApiError> {
   let message = `${res.status} ${res.statusText}`;
   let code: string | undefined;
   let issues: HobpackIssue[] | undefined;
+  let extra: Record<string, unknown> | undefined;
   try {
-    const body = (await res.json()) as { error?: string; code?: string; issues?: unknown };
-    if (body?.error) message = body.error;
+    const body = (await res.json()) as Record<string, unknown>;
+    if (typeof body?.error === "string") message = body.error;
     if (typeof body?.code === "string") code = body.code;
     if (Array.isArray(body.issues)) issues = body.issues as HobpackIssue[];
+    const { error: _error, code: _code, issues: _issues, ...rest } = body ?? {};
+    if (Object.keys(rest).length) extra = rest;
   } catch {
     /* 非 JSON 错误体，保留状态码 */
   }
-  return new ApiError(res.status, message, code, issues);
+  return new ApiError(res.status, message, code, issues, extra);
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1146,6 +1159,30 @@ export const community = {
   },
   refresh(): Promise<{ snapshot: CommunitySnapshot }> {
     return req<{ snapshot: CommunitySnapshot }>("/api/community/refresh", json({}, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 服务端安装账本（「我安装的」的事实来源）。 */
+  installs(): Promise<{ installs: CommunityInstallView[] }> {
+    return req<{ installs: CommunityInstallView[] }>("/api/community/installs");
+  },
+  /** localStorage 旧记录一次性迁移：只写目标 id 和版本，baseline 标 unknown。 */
+  importLocal(records: CommunityLocalInstallRecordV1[]): Promise<CommunityImportLocalResult> {
+    return req<CommunityImportLocalResult>("/api/community/installs/import-local", json({ records }, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 启用隔离区里的技能：带脚本的要逐个给 retainDisabled / skip 决定。 */
+  activate(id: string, body: CommunityActivateRequest): Promise<CommunityActivateResult> {
+    return req<CommunityActivateResult>(`/api/community/installs/${encodeURIComponent(id)}/activate`, json(body, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 卸载：服务端按「先校验 → 再归档 → 最后删」执行，返回每一步的结果。 */
+  uninstall(id: string, body: { deleteSkills?: boolean } = {}): Promise<CommunityUninstallResult> {
+    return req<CommunityUninstallResult>(`/api/community/installs/${encodeURIComponent(id)}/uninstall`, json(body, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 把一条导入记忆并进全局记忆（逐条选，不自动并）。 */
+  mergeMemory(id: string, entryId: string): Promise<CommunityMemoryMergeResult> {
+    return req<CommunityMemoryMergeResult>(`/api/community/installs/${encodeURIComponent(id)}/memory/${encodeURIComponent(entryId)}/merge`, json({}, "POST", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 只删账本记录，不动本地助手/群。 */
+  forgetInstall(id: string): Promise<{ ok: true }> {
+    return req<{ ok: true }>(`/api/community/installs/${encodeURIComponent(id)}`, { method: "DELETE", headers: COMMUNITY_WRITE_HEADERS });
   },
 };
 

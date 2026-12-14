@@ -8,7 +8,7 @@ import { Icon } from "../icons.tsx";
 import { fmtWhen } from "../util.ts";
 import { addCustomPlugin, addPluginSource, clearPluginInstallProgress, deletePluginSource, refreshPluginSources, closePlugins, installPlugin, updatePlugin, loadPluginCatalog, loadPlugins, openCommunity, openCommunityShare, openPlugins, useApp, type PluginPage } from "../store.ts";
 import { Community } from "./Community.tsx";
-import { loadCommunityInstalls } from "./community-store.ts";
+import { cachedCommunityInstalls, refreshCommunityInstalls } from "./community-store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { Select } from "./Select.tsx";
 import { PluginDetail } from "./PluginDetail.tsx";
@@ -238,7 +238,12 @@ export function Plugins({ narrow, leaving }: { narrow: boolean; leaving: boolean
     setSubTitle(next?.title ?? null);
   }, []);
   const communityTab = s.pluginPage === "community" || s.pluginPage === "communityInstalled" || s.pluginPage === "hobpack";
-  const communityInstalledCount = loadCommunityInstalls().length;
+  const [communityInstalledCount, setCommunityInstalledCount] = useState(() => cachedCommunityInstalls().length);
+  useEffect(() => {
+    let live = true;
+    void refreshCommunityInstalls().then((list) => { if (live) setCommunityInstalledCount(list.length); }).catch(() => {});
+    return () => { live = false; };
+  }, [s.pluginPage]);
   const refresh = async () => { const [nextView, nextCatalog] = await Promise.all([loadPlugins(), loadPluginCatalog()]); setView(nextView); setCatalog(nextCatalog); };
   const run = (action: () => Promise<unknown>) => {
     void (async () => { try { setError(""); await action(); await refresh(); } catch (errorValue) { setError(errorValue instanceof Error ? errorValue.message : String(errorValue)); } })();

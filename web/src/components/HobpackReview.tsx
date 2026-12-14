@@ -3,7 +3,7 @@
 // 两条硬规则写在最显眼的位置：技能默认一个都不导入、导入后一律停用。
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../../shared/i18n.ts";
-import type { HobpackChoices, HobpackConfigDecisions, HobpackImportPreview, HobpackImportResult, HobpackInspectResult, HobpackScriptDecision, HobpackSkillPlan } from "../../../shared/hobpack.ts";
+import type { HobpackChoices, HobpackConfigDecisions, HobpackImportPreview, HobpackImportRequest, HobpackImportResult, HobpackInspectResult, HobpackScriptDecision, HobpackSkillPlan } from "../../../shared/hobpack.ts";
 import { ApiError, hobpack } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtBytes, fmtWhen } from "../util.ts";
@@ -68,6 +68,7 @@ export function HobpackReview({
   hero,
   notice,
   submitLabel,
+  origin,
 }: {
   inspect: HobpackInspectResult;
   restart: () => Promise<HobpackInspectResult | null>;
@@ -77,6 +78,8 @@ export function HobpackReview({
   hero?: ReactNode;
   notice?: ReactNode;
   submitLabel?: string;
+  /** 市场安装来源：带给服务端，在同一个导入事务里写安装账本；本地文件导入不传。 */
+  origin?: HobpackImportRequest["origin"];
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -244,6 +247,7 @@ export function HobpackReview({
         choices,
         scriptDecisions,
         ...(discardRules.length || discardInstructions.length ? { configDecisions: decisions } : {}),
+        ...(origin ? { origin } : {}),
       });
       rememberSeen(preview.packageSha256, preview.name);
       onDone(imported);

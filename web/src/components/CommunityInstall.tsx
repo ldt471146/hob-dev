@@ -2,14 +2,15 @@
 // 「默认停用」在预览页和完成页各写一遍，用户不会只看到「导入成功」。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
-import type { CommunityInstallResult } from "../../../shared/community.ts";
+import type { CommunityInstallResult, CommunityInstallSkillView, CommunityInstallView } from "../../../shared/community.ts";
 import type { HobpackImportResult } from "../../../shared/hobpack.ts";
 import { community } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { openGroup, select } from "../store.ts";
 import { HobpackReview } from "./HobpackReview.tsx";
+import { CommunitySkillActivate } from "./CommunitySkillActivate.tsx";
 import { communityErrorText, communityKindLabel } from "./community-meta.ts";
-import { installedCommunityVersion, rememberCommunityInstall } from "./community-store.ts";
+import { cachedCommunityInstalls, installedVersionOf, refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
 
@@ -21,8 +22,17 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
   const [result, setResult] = useState<HobpackImportResult | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [previous, setPrevious] = useState<string | null>(() => installedVersionOf(cachedCommunityInstalls(), id));
+  const [install, setInstall] = useState<CommunityInstallView | null>(null);
+  const [activating, setActivating] = useState<CommunityInstallSkillView | null>(null);
   const busy = useRef(false);
-  const previous = installedCommunityVersion(id);
+
+  // 装过没有、装的哪版：从服务端账本读（localStorage 只做一次性迁移）
+  useEffect(() => {
+    let live = true;
+    void refreshCommunityInstalls().then((list) => { if (live) setPrevious(installedVersionOf(list, id)); }).catch(() => {});
+    return () => { live = false; };
+  }, [id]);
 
   const download = useCallback(async (): Promise<CommunityInstallResult | null> => {
     if (busy.current) return null;
@@ -61,19 +71,12 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
   };
 
   const finish = (imported: HobpackImportResult, source: CommunityInstallResult) => {
-    rememberCommunityInstall({
-      id: source.community.id,
-      version: source.community.version,
-      name: source.preview.name,
-      kind: source.preview.kind,
-      importedAt: new Date().toISOString(),
-      ...(sourceName ? { sourceName } : {}),
-      assistants: imported.assistants.filter((item) => item.mode !== "reuse").map((item) => ({ ref: item.ref, id: item.id, name: item.name })),
-      ...(imported.group ? { group: imported.group } : {}),
-      skills: imported.skills.filter((skill) => skill.status === "quarantined").map((skill) => ({ owner: skill.owner, name: skill.name })),
-    });
+    // 安装账本由服务端在 commitImport 事务里写好了；这里只刷新一份给完成页的「启用技能」用
     setResult(imported);
     setPhase("done");
+    void refreshCommunityInstalls()
+      .then((list) => setInstall(list.find((item) => item.communityId === source.community.id) ?? null))
+      .catch(() => {});
   };
 
   const goView = () => {
@@ -111,10 +114,34 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
           <Icon name="lock" size={15} />
           <span>{t("技能都在隔离区、处于停用状态，技能列表里看不到；助手的三项能力是关的。确认过内容后再启用。")}</span>
         </div>
+        {install?.skills.some((skill) => skill.state === "quarantined") ? (
+          <div className="community-done-skills">
+            <div className="community-uninstall-text">{t("启用技能（带脚本的会逐个让你选）：")}</div>
+            {install.skills.filter((skill) => skill.state === "quarantined").map((skill) => (
+              <div className="community-installed-skill" key={`${skill.owner}/${skill.name}`}>
+                <Icon name="archive" size={13} />
+                <span className="community-installed-skill-name">{skill.name}</span>
+                <span className="plugin-note">{skill.scripts.length ? t("{n} 个脚本", { n: skill.scripts.length }) : t("没有脚本")}</span>
+                <button type="button" className="hob-btn small" onClick={() => setActivating(skill)}>{t("启用技能")}</button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div className="plugin-actions">
           <button className="hob-btn hob-btn-primary" onClick={goView}>{t("去查看")}</button>
           <button className="hob-btn" onClick={onInstalled}>{t("我安装的")}</button>
         </div>
+        {activating ? (
+          <CommunitySkillActivate
+            communityId={inspect?.community.id ?? ""}
+            skill={activating}
+            onClose={() => setActivating(null)}
+            onDone={() => {
+              setActivating(null);
+              void refreshCommunityInstalls().then((list) => setInstall(list.find((item) => item.communityId === id) ?? null)).catch(() => {});
+            }}
+          />
+        ) : null}
       </div>
     );
   }
@@ -172,6 +199,12 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
         onCancel={onBack}
         cancelLabel={t("取消安装")}
         onDone={(imported) => finish(imported, inspect)}
+        origin={{
+          communityId: inspect.community.id,
+          version: inspect.community.version,
+          sha256: inspect.community.sha256,
+          ...(sourceName ? { sourceName } : {}),
+        }}
         hero={
           <>
             <div className="community-origin">

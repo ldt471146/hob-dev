@@ -94,6 +94,13 @@ export function communityErrorText(error: unknown): string {
     case "COMMUNITY_ARTIFACT_UNAVAILABLE": return t("包下载不下来：来源地址失效或者网络不通。");
     case "COMMUNITY_INDEX_UNAVAILABLE": return t("读不到社区索引：可能没联网，或者索引地址写错了。");
     case "COMMUNITY_FORBIDDEN": return t("这次请求被拒绝了，刷新页面再试。");
+    case "COMMUNITY_BUSY": return t("另一个安装操作正在进行，等几秒再试。");
+    case "COMMUNITY_TARGET_MISSING": return t("本地已经找不到这次导入的助手/群了。");
+    case "COMMUNITY_TARGET_ARCHIVED": return t("这次导入的助手/群已经归档了，先恢复回来再操作。");
+    case "COMMUNITY_KIND_CHANGED": return t("作者把这个包从助手改成了群（或反之），同一个 id 不能换类型。");
+    case "HOBPACK_APPROVAL_REQUIRED": return t("还有脚本没有逐条确认。");
+    case "HOBPACK_HASH_MISMATCH": return t("隔离区里的文件内容和导入时不一致，拒绝启用。");
+    case "HOBPACK_CONFLICT": return error.message;
     default: return error.message;
   }
 }
