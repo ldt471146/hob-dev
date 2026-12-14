@@ -460,5 +460,12 @@ export const communityEn = {
   "等几秒再试": "Wait a few seconds and try again",
   "这个包不是你的": "This package isn't yours",
   "只能改自己发布的包": "You can only edit packages you published",
+  "请求内容不对": "The request is invalid",
+  "检查输入后再试": "Check your input and try again",
+  "操作没有完成": "The action didn't complete",
+  "稍后再试；反复出现请查看服务端日志": "Try again later; if it keeps happening, check the server log",
+  "带脚本的技能还没逐条确认": "Skills with scripts still need per-script confirmation",
+  "回到技能列表，为每个脚本选「仅存放，保持禁用」或「不导入」": "Go back to the skill list and choose “Keep disabled” or “Don't import” for each script",
+  "按新的版本号重新打包没成功，请检查预检结果。": "Repacking with the new version failed; check the precheck result.",
   "出了点问题": "Something went wrong",
 };

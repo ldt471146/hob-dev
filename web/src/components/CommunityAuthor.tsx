@@ -19,7 +19,7 @@ import { DialogShell } from "./DialogShell.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { Select } from "./Select.tsx";
 import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
-import { communityInstalls, communityKindLabel, communityStatusLabel } from "./community-meta.ts";
+import { communityInstalls, communityKindLabel, communityNewVersionTarget, communityStatusLabel } from "./community-meta.ts";
 import "./hobpack.css";
 import "./community.css";
 
@@ -61,7 +61,7 @@ export function CommunityAuthor({ onBack, onOpenDetail, onShare, onOpenInstalled
   onBack: () => void;
   onOpenDetail: (id: string) => void;
   /** 打开投稿页（带目标就是发新版本，null 是从选对象开始）。 */
-  onShare: (target: { kind: "assistant" | "group"; id: string } | null) => void;
+  onShare: (target: { kind: "assistant" | "group"; id: string; communityId?: string } | null) => void;
   onOpenInstalled: () => void;
 }) {
   const [items, setItems] = useState<CommunityMineItem[] | null>(null);
@@ -250,7 +250,7 @@ export function CommunityAuthor({ onBack, onOpenDetail, onShare, onOpenInstalled
               </div>
               <div className="community-author-actions">
                 <button type="button" className="hob-btn small" onClick={() => onOpenDetail(item.id)}>{t("看详情")}</button>
-                <button type="button" className="hob-btn small" disabled={!item.source || item.source.state === "missing"} title={!item.source || item.source.state === "missing" ? t("来源助手/群已找不到，无法从它发新版本") : undefined} onClick={() => { if (item.source && item.source.state !== "missing") onShare({ kind: item.source.kind, id: item.source.id }); }}>{t("发新版本")}</button>
+                <button type="button" className="hob-btn small" disabled={!item.source || item.source.state === "missing"} title={!item.source || item.source.state === "missing" ? t("来源助手/群已找不到，无法从它发新版本") : undefined} onClick={() => { if (item.source && item.source.state !== "missing") onShare(communityNewVersionTarget(item)); }}>{t("发新版本")}</button>
                 <button type="button" className="hob-btn small" onClick={() => (editingThis ? setEditing(null) : startEdit(item))}>
                   <Icon name="edit" size={13} />{editingThis ? t("收起编辑") : t("编辑元数据")}
                 </button>

@@ -42,7 +42,7 @@ import {
   type CommunityInstallSkillFile,
   type CommunityInstallsFile,
 } from "./community-installs.ts";
-import { createSnapshot, estimateSnapshot, pruneSnapshotsInFile, restoreSnapshot, snapshotAbsDir, verifySnapshot, type SnapshotManifest } from "./community-snapshots.ts";
+import { createSnapshot, estimateSnapshot, pruneSnapshotsInFile, recordSnapshotCreated, restoreSnapshot, snapshotAbsDir, verifySnapshot, type SnapshotCreatedByUpgrade, type SnapshotManifest } from "./community-snapshots.ts";
 import { parseMemoryText, validateMemoryText } from "./community-memory.ts";
 import { hasBlockingIssue } from "./hobpack-scan.ts";
 import { stageImport, stagedImport, type StagedImport, type StagedSkill } from "./hobpack-import.ts";
@@ -673,7 +673,7 @@ export async function planUpgrade(runtime: HobRuntime, communityId: string, opti
           ? ["keepMine", "takeTheirs"]
           : ["takeTheirs", "keepMine"];
     const defaultDecision: CommunityUpgradeDecision = change === "conflict" || change === "removedByAuthor" ? "keepMine" : "takeTheirs";
-    const title = stagedSkill?.head.title ?? name;
+    const title = stagedSkill?.head.title?.trim() || name;
     pushItem({
       id,
       area: "skills",
@@ -961,6 +961,8 @@ interface ApplyContext {
   createdQuarantineDirs: string[];
   createdKnowledgeEntryIds: string[];
   createdCollections: string[];
+  createdRules: NonNullable<SnapshotCreatedByUpgrade["rules"]>;
+  createdMemoryBlocks: NonNullable<SnapshotCreatedByUpgrade["memoryBlocks"]>;
   applied: CommunityUpgradeResult["applied"];
   newBaseline: CommunityInstallBaseline;
   newSkills: CommunityInstallSkillRecord[];
@@ -1076,6 +1078,7 @@ function appendMemoryEntry(ctx: ApplyContext, ownerRef: string, entryId: string,
     const next = `${current.trimEnd()}${current.trim() ? "\n\n" : ""}${raw}\n`;
     mkdirSync(dirname(abs), { recursive: true, mode: 0o700 });
     writeFileSync(abs, next, { mode: 0o600 });
+    ctx.createdMemoryBlocks.push({ file, sha256: hash });
   }
   const entries = [...(record.memory.entries ?? [])];
   if (!entries.some((entry) => entry.id === entryId)) entries.push({ id: entryId, file, index });
@@ -1138,7 +1141,9 @@ async function applyItem(ctx: ApplyContext, item: CommunityUpgradeItem, decision
       target.text = meta.theirsText;
       target.changedAt = now;
     } else {
-      next.push({ id: newId("r-"), text: meta.theirsText, changedAt: now });
+      const ruleId = newId("r-");
+      next.push({ id: ruleId, text: meta.theirsText, changedAt: now });
+      ctx.createdRules.push({ owner: meta.owner.type, ownerId: meta.owner.id, ruleId });
     }
     saveOwnerRules(runtime, meta.owner, next);
     return undefined;
@@ -1370,16 +1375,32 @@ function initialWorkState(record: CommunityInstallRecord): Pick<ApplyContext, "n
   };
 }
 
-async function removeCreated(ctx: ApplyContext): Promise<void> {
-  for (const id of ctx.createdAssistantIds) rmSync(assistantDir(ctx.runtime.home, id), { recursive: true, force: true });
-  for (const id of ctx.createdGroupIds) rmSync(groupDir(ctx.runtime.home, id), { recursive: true, force: true });
-  for (const dir of ctx.createdQuarantineDirs) rmSync(dir, { recursive: true, force: true });
+/** 失败恢复后清理这次升级新建的东西。每一步单独兜底，返回清理失败的原因（不抛错）。 */
+async function removeCreated(ctx: ApplyContext): Promise<string[]> {
+  const errors: string[] = [];
+  const removePath = (dir: string) => {
+    try { rmSync(dir, { recursive: true, force: true }); }
+    catch (error) { errors.push(`${dir}：${error instanceof Error ? error.message : String(error)}`); }
+  };
+  for (const id of ctx.createdAssistantIds) removePath(assistantDir(ctx.runtime.home, id));
+  for (const id of ctx.createdGroupIds) removePath(groupDir(ctx.runtime.home, id));
+  for (const dir of ctx.createdQuarantineDirs) removePath(dir);
   for (const id of ctx.createdKnowledgeEntryIds) {
-    try { await ctx.runtime.knowledge.deleteEntry(id); } catch { /* 清理失败不影响升级失败结果 */ }
+    try { await ctx.runtime.knowledge.deleteEntry(id); } catch (error) { errors.push(`知识条目 ${id}：${error instanceof Error ? error.message : String(error)}`); }
   }
   for (const id of ctx.createdCollections) {
-    try { await ctx.runtime.knowledge.deleteCollection(id); } catch { /* ignore */ }
+    try { await ctx.runtime.knowledge.deleteCollection(id); } catch (error) { errors.push(`知识库 ${id}：${error instanceof Error ? error.message : String(error)}`); }
   }
+  return errors;
+}
+
+/** 汇总这次升级新建的项，写进快照，回滚时据此删除。 */
+function createdByUpgradeOf(ctx: ApplyContext): SnapshotCreatedByUpgrade {
+  return {
+    ...(ctx.createdRules.length ? { rules: ctx.createdRules } : {}),
+    ...(ctx.createdMemoryBlocks.length ? { memoryBlocks: ctx.createdMemoryBlocks } : {}),
+    ...(ctx.createdKnowledgeEntryIds.length ? { knowledgeEntryIds: [...ctx.createdKnowledgeEntryIds] } : {}),
+  };
 }
 
 export async function applyUpgrade(runtime: HobRuntime, communityId: string, request: CommunityUpgradeRequest): Promise<CommunityUpgradeResult> {
@@ -1461,6 +1482,8 @@ export async function applyUpgrade(runtime: HobRuntime, communityId: string, req
         createdQuarantineDirs: [],
         createdKnowledgeEntryIds: [],
         createdCollections: [],
+        createdRules: [],
+        createdMemoryBlocks: [],
         applied: [],
         newSkills: work.newSkills,
         newMemory: work.newMemory,
@@ -1490,6 +1513,8 @@ export async function applyUpgrade(runtime: HobRuntime, communityId: string, req
             throw error;
           }
         }
+        // 把这次升级新建的项写进快照：回滚时据此删除，不当成「本地新增」保留
+        recordSnapshotCreated(runtime.home, snapshotResult.dir, createdByUpgradeOf(ctx));
         // 新 baseline 从新包内容算（规则 / 技能 / 记忆 / 知识 + 档案字段）
         const baseline = computeNewBaseline(ctx, plan.metas);
         // 技能：把新包里没在 items 里的（比如本地已删且作者没改）保留原有账本状态；新包里有的更新 baselineSha256
@@ -1533,6 +1558,8 @@ export async function applyUpgrade(runtime: HobRuntime, communityId: string, req
         };
       } catch (error) {
         failure = error;
+        // 自动恢复快照前，先把这次升级新建的项记进快照（部分项可能已经应用成功）
+        try { recordSnapshotCreated(runtime.home, snapshotResult.dir, createdByUpgradeOf(ctx)); } catch { /* 记不进去也要继续恢复 */ }
         // 自动恢复快照：恢复失败就不删快照并给出路径
         let restoreOk = false;
         let restoreError: unknown;
@@ -1543,7 +1570,8 @@ export async function applyUpgrade(runtime: HobRuntime, communityId: string, req
         } catch (restoreFailure) {
           restoreError = restoreFailure;
         }
-        if (restoreOk) await removeCreated(ctx);
+        // 清理失败不能把整个响应变成 500：收集清理错误，照常释放 upgrading 并返回 ok:false
+        const cleanupErrors = restoreOk ? await removeCreated(ctx) : [];
         // 账本本身还没写新版本：清掉 upgrading 标记即可（快照列表保留）
         delete current.upgrading;
         current.updatedAt = new Date().toISOString();
@@ -1551,6 +1579,7 @@ export async function applyUpgrade(runtime: HobRuntime, communityId: string, req
         const original = failure instanceof CommunityError ? failure : new Error(failure instanceof Error ? failure.message : String(failure));
         const code = failure instanceof CommunityError ? failure.code : COMMUNITY_ERROR_CODES.failed;
         if (restoreOk) {
+          const cleanupNote = cleanupErrors.length ? `；但清理这次升级新建的内容时出错（${cleanupErrors.join("；")}），可能还有残留，请检查或按快照路径手工清理` : "";
           return {
             communityId,
             from: plan.from,
@@ -1558,7 +1587,7 @@ export async function applyUpgrade(runtime: HobRuntime, communityId: string, req
             applied: ctx.applied,
             snapshotId: snapshotResult.record.id,
             ok: false,
-            error: { code, message: `升级失败，已用升级前的快照自动恢复：${original.message}` },
+            error: { code, message: `升级失败，已用升级前的快照自动恢复：${original.message}${cleanupNote}` },
             snapshotPath: snapshotResult.dir,
           };
         }
@@ -1635,6 +1664,7 @@ export async function rollbackInstall(runtime: HobRuntime, communityId: string, 
         undoSnapshot: undo.record.id,
         restored: outcome.restored,
         skipped: outcome.skipped,
+        removed: outcome.removed,
       };
     } catch (error) {
       // 回滚中途失败：尽量用刚才拍的 undo 快照回到回滚前，保证不留半成品

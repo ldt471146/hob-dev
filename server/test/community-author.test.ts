@@ -641,6 +641,16 @@ describe("错误码 → 动作表（§3.7）", () => {
     expect(communityErrorInfo(COMMUNITY_ERROR_CODES.notFound)).toMatchObject({ action: { kind: "open-installed" } });
     expect(communityErrorInfo(COMMUNITY_ERROR_CODES.notOwner)).toMatchObject({ title: "这个包不是你的" });
     expect(communityErrorInfo(COMMUNITY_ERROR_CODES.notOwner).action).toBeUndefined();
+    // 以前缺映射的 3 个码：不能回落成原始 code
+    expect(communityErrorInfo(COMMUNITY_ERROR_CODES.badRequest)).toMatchObject({ title: "请求内容不对" });
+    expect(communityErrorInfo(COMMUNITY_ERROR_CODES.failed)).toMatchObject({ title: "操作没有完成", action: { kind: "retry" } });
+    expect(communityErrorInfo(COMMUNITY_ERROR_CODES.approvalRequired)).toMatchObject({ title: "带脚本的技能还没逐条确认", action: { kind: "start-over" } });
+    for (const code of Object.values(COMMUNITY_ERROR_CODES)) {
+      const info = communityErrorInfo(code);
+      expect(info.title, code).not.toBe(code);
+      expect(info.title.trim(), code).not.toBe("");
+      expect(info.hint, code).toBeTruthy();
+    }
   });
 
   it("METADATA_INVALID 把服务端原文放进 hint；认不出的码回落到原文", () => {

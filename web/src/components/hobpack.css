@@ -61,7 +61,7 @@
 .hobpack-drop-title { color: var(--text); font-size: 15px; font-weight: 500; }
 .hobpack-drop-sub { color: var(--text3); font-size: 12.5px; line-height: 1.6; }
 .hobpack-drop .hob-btn { margin-top: 8px; }
-.hobpack-file { display: none; }
+.hobpack-file-input { display: none; }
 
 /* ---------- 导入：预览头部 ---------- */
 .hobpack-hero { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }

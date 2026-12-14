@@ -419,8 +419,14 @@ export class KnowledgeStore {
       for (const item of input.entries) {
         const collectionId = collectionMap.get(item.collection);
         if (!collectionId || createHash("sha256").update(item.content).digest("hex") !== item.hash || item.content.byteLength !== item.size) continue;
-        const hashDuplicate = existingEntries.find((entry) => entry.hash === item.hash && entry.collections.includes(collectionId));
-        if (hashDuplicate) continue;
+        // 同内容同库：只给同一个助手复用自己的条目；别的助手的条目不复用（否则新助手名下查不到、账本也拿不到 entryId）。
+        // 正文文件按哈希内容寻址，两边共用同一份 blob，不会重复占盘。
+        const hashDuplicate = existingEntries.find((entry) => entry.hash === item.hash && entry.collections.includes(collectionId)
+          && (entry.source?.assistantId === input.assistantId || entry.author?.assistantId === input.assistantId));
+        if (hashDuplicate) {
+          entryIds[item.id] = hashDuplicate.id;
+          continue;
+        }
         const path = this.writeEntryBlob(item.hash, Buffer.from(item.content).toString("utf8"));
         const entry: Entry = {
           id: newId("k-"), origin: "assistant", name: item.name,
@@ -888,8 +894,12 @@ export class KnowledgeStore {
           changed = true;
           continue;
         }
-        const duplicate = entries.find((entry) => entry.hash === actualHash && entry.collections.includes(collectionId));
-        if (duplicate) { entryIds[item.id] = duplicate.id; continue; }
+        const duplicate = entries.find((entry) => entry.hash === actualHash && entry.collections.includes(collectionId)
+          && (entry.source?.assistantId === input.assistantId || entry.author?.assistantId === input.assistantId));
+        if (duplicate) {
+          entryIds[item.id] = duplicate.id;
+          continue;
+        }
         const text = Buffer.from(item.content).toString("utf8");
         const path = this.writeEntryBlob(actualHash, text);
         const entry: Entry = {

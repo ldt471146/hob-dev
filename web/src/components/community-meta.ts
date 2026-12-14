@@ -2,7 +2,7 @@
 // 只放纯函数，界面在 Community*.tsx / HobpackIcon.tsx。
 import { t } from "../../../shared/i18n.ts";
 import { newerPluginVersion } from "../../../shared/plugin-version.ts";
-import { communityErrorInfo, communityVersionCompatible, type CommunityErrorInfo, type CommunityKind, type CommunityStatus } from "../../../shared/community.ts";
+import { communityErrorInfo, communityIdFromName, communityIdValid, communityVersionCompatible, type CommunityErrorInfo, type CommunityKind, type CommunityStatus } from "../../../shared/community.ts";
 import { ApiError } from "../api.ts";
 
 /** 「助手」还是「群」：卡片、详情、安装预览都用它。 */
@@ -86,4 +86,24 @@ export function communityErrorOf(error: unknown): CommunityErrorInfo {
 /** 服务端错误码 → 一句人话；内部走 communityErrorInfo(code).title，避免两套文案。 */
 export function communityErrorText(error: unknown): string {
   return communityErrorOf(error).title;
+}
+
+/**
+ * 投稿表单的「标识」预填：从「我的发布 → 发新版本」进来时用原包 id（只改版本号就还是同一个包）；
+ * 普通投稿才按名字生成。touched=true 时改名字不会再把 id 改掉。
+ */
+export function communitySharePrefill(target: { communityId?: string } | null | undefined, summaryName: string): { id: string; touched: boolean } {
+  if (target?.communityId && communityIdValid(target.communityId)) return { id: target.communityId, touched: true };
+  return { id: communityIdFromName(summaryName), touched: false };
+}
+
+/** 「发新版本」传给投稿页的目标：来源对象（导出哪份）+ 原包 id（发到哪个包上）。来源不在了返回 null。 */
+export function communityNewVersionTarget(item: { id: string; source?: { kind: "assistant" | "group"; id: string } | null }): { kind: "assistant" | "group"; id: string; communityId: string } | null {
+  if (!item.source) return null;
+  return { kind: item.source.kind, id: item.source.id, communityId: item.id };
+}
+
+/** 表单里的版本号和当前导出快照里的包内版本不一致时，进确认页前要按新版本号重新打包。 */
+export function communityShareNeedsReexport(version: string, previewVersion: string): boolean {
+  return version.trim() !== previewVersion;
 }

@@ -12,12 +12,12 @@ import { useApp } from "../store.ts";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { HobpackIssues } from "./HobpackIssues.tsx";
 import { Select } from "./Select.tsx";
-import { communityKindLabel } from "./community-meta.ts";
+import { communityKindLabel, communityShareNeedsReexport, communitySharePrefill } from "./community-meta.ts";
 import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import "./hobpack.css";
 import "./community.css";
 
-type Target = { kind: "assistant" | "group"; id: string };
+type Target = { kind: "assistant" | "group"; id: string; communityId?: string };
 type Phase = "pick" | "loading" | "check" | "form" | "confirm" | "sending" | "done" | "error";
 
 function hitKey(hit: CommunityScanHit, index: number): string {
@@ -117,7 +117,9 @@ export function CommunityShare({ target, onClose, onAuthor }: { target: Target |
         setSummary(next.summary.description);
         setAuthor(next.summary.author);
         setVersion(next.summary.version);
-        setId(communityIdFromName(next.summary.name));
+        const prefill = communitySharePrefill(chosen, next.summary.name);
+        setId(prefill.id);
+        setIdTouched(prefill.touched);
         setPhase("check");
       } catch (failure) {
         if (!live) return;
@@ -171,11 +173,29 @@ export function CommunityShare({ target, onClose, onAuthor }: { target: Target |
       setError(new Error(t("还没有导出快照，请返回重新预检。")));
       return;
     }
+    if (!chosen) return;
     if (problems.length) return;
     setError(null);
     setScanLoading(true);
     try {
-      const next = await community.publishPreview({ exportId: preview.exportId });
+      let exportId = preview.exportId;
+      // 版本号在表单里改过：按新版本号重新打一份包，保证包内 manifest.version 和索引写的一致
+      if (communityShareNeedsReexport(version, preview.summary.version)) {
+        const fresh = await hobpack.exportPreview({
+          kind: chosen.kind,
+          id: chosen.id,
+          metadata: { version: version.trim() },
+          selection: { includeMemory, includeKnowledge },
+        });
+        if (fresh.blocked || !fresh.exportId) {
+          setPreview(fresh);
+          setError(new Error(t("按新的版本号重新打包没成功，请检查预检结果。")));
+          return;
+        }
+        setPreview(fresh);
+        exportId = fresh.exportId;
+      }
+      const next = await community.publishPreview({ exportId });
       setScanPreview(next);
       setConfirmed({});
       setPhase("confirm");
@@ -249,8 +269,12 @@ export function CommunityShare({ target, onClose, onAuthor }: { target: Target |
   const onErrorAction = (kind: CommunityErrorAction) => {
     if (kind === "fill-token") {
       setError(null);
-      tokenInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      tokenInputRef.current?.focus();
+      // 令牌输入框只在表单阶段渲染：先切回表单，再滚动并聚焦
+      setPhase("form");
+      window.setTimeout(() => {
+        tokenInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        tokenInputRef.current?.focus();
+      }, 0);
       return;
     }
     if (kind === "edit-version") {

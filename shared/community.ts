@@ -644,6 +644,8 @@ export interface CommunityRollbackResult {
   undoSnapshot: string;
   restored: { item: string; ok: boolean; note?: string }[];
   skipped: { item: string; reason: string }[];
+  /** 升级时新增、回滚时删掉的项。 */
+  removed?: { item: string; reason: string }[];
 }
 
 /** 卸载：先校验 → 再归档 → 最后删（R9）。每一步都报回来，失败就停。 */
@@ -787,6 +789,12 @@ export function communityErrorInfo(code: string, detail?: string): CommunityErro
       return make(t("另一个升级/发布正在进行"), t("等几秒再试"), { kind: "retry", label: t("重试") });
     case COMMUNITY_ERROR_CODES.notOwner:
       return make(t("这个包不是你的"), t("只能改自己发布的包"));
+    case COMMUNITY_ERROR_CODES.badRequest:
+      return make(t("请求内容不对"), t("检查输入后再试"));
+    case COMMUNITY_ERROR_CODES.failed:
+      return make(t("操作没有完成"), t("稍后再试；反复出现请查看服务端日志"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.approvalRequired:
+      return make(t("带脚本的技能还没逐条确认"), t("回到技能列表，为每个脚本选「仅存放，保持禁用」或「不导入」"), { kind: "start-over", label: t("重新开始") });
     default:
       return { code: value, title: extra || value || t("出了点问题") };
   }

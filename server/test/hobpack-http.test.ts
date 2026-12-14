@@ -5,6 +5,7 @@ import { clearImportStaging } from "../src/hobpack-import.ts";
 import { clearExportSnapshots } from "../src/hobpack-export.ts";
 import { makeHob } from "./helpers.ts";
 import { writeZip } from "../src/hobpack-zip.ts";
+import { summarizePack } from "../src/community-package.ts";
 import { corruptPayload, setExternalMode } from "./hobpack-fixtures.ts";
 
 const HEADER = { "x-hob-pack-request": "1" };
@@ -155,6 +156,25 @@ describe("分享包接口", () => {
       const notZip = await inspect(encoder.encode("definitely not a zip file at all"));
       expect(notZip.status).toBe(415);
       expect((await notZip.json()).code).toBe("HOBPACK_NOT_ZIP");
+    } finally { hob.close(); }
+  });
+
+  it("导出预览把 metadata.version 写进包内 manifest.version（发新版本时靠它对齐索引版本）", async () => {
+    const hob = makeHob();
+    try {
+      hob.runtime.store.saveAssistant({ id: "writer", name: "写作", duty: "写", sprite: "blob:mint", primary: false, pinned: false, hidden: false, notify: true, createdAt: new Date().toISOString() });
+      const app = createApp(hob.runtime, { home: hob.home });
+      const login = await app.request("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "test" }) });
+      const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+      const post = (body: unknown) => app.request("/api/packs/export/preview", { method: "POST", headers: { cookie, "content-type": "application/json", ...HEADER }, body: JSON.stringify(body) });
+      const response = await post({ kind: "assistant", id: "writer", metadata: { version: "1.0.1" } });
+      expect(response.status).toBe(200);
+      const preview = await response.json() as { exportId: string; summary: { version: string } };
+      expect(preview.summary.version).toBe("1.0.1");
+      const download = await app.request(`/api/packs/exports/${preview.exportId}/download`, { headers: { cookie } });
+      expect(download.status).toBe(200);
+      const bytes = new Uint8Array(await download.arrayBuffer());
+      expect(summarizePack(bytes).version).toBe("1.0.1");
     } finally { hob.close(); }
   });
 });

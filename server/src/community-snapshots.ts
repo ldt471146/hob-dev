@@ -48,6 +48,16 @@ export interface SnapshotLedgerState {
   knowledge: CommunityInstallRecord["knowledge"];
 }
 
+/**
+ * 这次升级自己新增的东西：回滚 / 失败自动恢复时要删掉，不能当成「用户本地新增」保留。
+ * 只记升级创建出来的项（改写的旧项靠快照文件恢复）。
+ */
+export interface SnapshotCreatedByUpgrade {
+  rules?: { owner: "assistant" | "group" | "topic"; ownerId: string; ruleId: string }[];
+  memoryBlocks?: { file: string; sha256: string }[];
+  knowledgeEntryIds?: string[];
+}
+
 export interface SnapshotManifest {
   schemaVersion: 1;
   id: string;
@@ -64,6 +74,8 @@ export interface SnapshotManifest {
   truncated: boolean;
   files?: Record<string, { size: number; sha256: string }>;
   state?: SnapshotLedgerState;
+  /** 升级过程中新建的项（快照拍完后由升级流程补写进 snapshot.json）。 */
+  createdByUpgrade?: SnapshotCreatedByUpgrade;
 }
 
 export interface SnapshotResult {
@@ -448,6 +460,41 @@ function restoreSkillDir(home: string, absDir: string, manifest: SnapshotManifes
 export interface RestoreOutcome {
   restored: { item: string; ok: boolean; note?: string }[];
   skipped: { item: string; reason: string }[];
+  /** 升级时新增、回滚时删掉的项。 */
+  removed: { item: string; reason: string }[];
+}
+
+/** 把「升级新增了哪些项」补写进 snapshot.json（不改 manifest.files，校验口径不受影响）。 */
+export function recordSnapshotCreated(home: string, dir: string, created: SnapshotCreatedByUpgrade): void {
+  const path = join(snapshotAbsDir(home, dir), "snapshot.json");
+  let manifest: SnapshotManifest;
+  try {
+    manifest = JSON.parse(readFileSync(path, "utf8")) as SnapshotManifest;
+  } catch {
+    return;
+  }
+  if (!manifest || typeof manifest !== "object") return;
+  const previous = manifest.createdByUpgrade ?? {};
+  const mergeRules = (a?: SnapshotCreatedByUpgrade["rules"], b?: SnapshotCreatedByUpgrade["rules"]) => {
+    const seen = new Map<string, { owner: "assistant" | "group" | "topic"; ownerId: string; ruleId: string }>();
+    for (const item of [...(a ?? []), ...(b ?? [])]) seen.set(`${item.owner}:${item.ownerId}:${item.ruleId}`, item);
+    return [...seen.values()];
+  };
+  const mergeMemory = (a?: SnapshotCreatedByUpgrade["memoryBlocks"], b?: SnapshotCreatedByUpgrade["memoryBlocks"]) => {
+    const seen = new Map<string, { file: string; sha256: string }>();
+    for (const item of [...(a ?? []), ...(b ?? [])]) seen.set(`${item.file}\u0000${item.sha256}`, item);
+    return [...seen.values()];
+  };
+  const next: SnapshotCreatedByUpgrade = {
+    rules: mergeRules(previous.rules, created.rules),
+    memoryBlocks: mergeMemory(previous.memoryBlocks, created.memoryBlocks),
+    knowledgeEntryIds: [...new Set([...(previous.knowledgeEntryIds ?? []), ...(created.knowledgeEntryIds ?? [])])],
+  };
+  if (!next.rules?.length) delete next.rules;
+  if (!next.memoryBlocks?.length) delete next.memoryBlocks;
+  if (!next.knowledgeEntryIds?.length) delete next.knowledgeEntryIds;
+  manifest.createdByUpgrade = next;
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** 按快照恢复本地文件与账本字段（调用方负责先 verifySnapshot，且必须在账本锁里）。 */
@@ -456,7 +503,11 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
   const absDir = snapshotAbsDir(home, dir);
   const restored: { item: string; ok: boolean; note?: string }[] = [];
   const skipped: { item: string; reason: string }[] = [];
+  const removed: { item: string; reason: string }[] = [];
   const oldKnowledgeEntries = clone(record.knowledge.entries);
+  const createdByUpgrade = manifest.createdByUpgrade ?? {};
+  const createdRuleIds = (owner: "assistant" | "group" | "topic", ownerId: string): Set<string> =>
+    new Set((createdByUpgrade.rules ?? []).filter((item) => item.owner === owner && item.ownerId === ownerId).map((item) => item.ruleId));
 
   // 1) 助手：profile 字段级、rules、active 技能目录
   for (const item of manifest.assistants) {
@@ -484,23 +535,28 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
       }
     }
     const rulesBytes = readSnapshotFile(absDir, `assistants/${item.id}/rules.json`);
+    const createdIds = createdRuleIds("assistant", item.id);
+    const allRules = runtime.store.rules(item.id);
+    const keptRules = allRules.filter((rule) => !createdIds.has(rule.id));
+    const droppedRules = allRules.filter((rule) => createdIds.has(rule.id));
     if (rulesBytes) {
       try {
         const snapRules = JSON.parse(rulesBytes.toString("utf8")) as Rule[];
         if (Array.isArray(snapRules)) {
-          const current = runtime.store.rules(item.id);
-          const byId = new Map(current.map((rule) => [rule.id, rule]));
           const snapIds = new Set(snapRules.map((rule) => rule.id));
           const merged = snapRules.map((rule) => ({ id: rule.id, text: rule.text, changedAt: rule.changedAt ?? new Date().toISOString() }));
-          for (const rule of current) if (!snapIds.has(rule.id)) merged.push(rule);
+          for (const rule of keptRules) if (!snapIds.has(rule.id)) merged.push(rule);
           runtime.store.saveRules(item.id, merged);
           restored.push({ item: `rules:${item.id}`, ok: true, note: `${snapRules.length} 条` });
-          for (const rule of current) if (!snapIds.has(rule.id)) skipped.push({ item: `rule:${rule.id}`, reason: "快照里没有，保留" });
-          void byId;
+          for (const rule of droppedRules) removed.push({ item: `rule:${rule.id}`, reason: "升级时新增，回滚删除" });
+          for (const rule of keptRules) if (!snapIds.has(rule.id)) skipped.push({ item: `rule:${rule.id}`, reason: "快照里没有，保留" });
         }
       } catch (error) {
         throw new CommunityError(500, COMMUNITY_ERROR_CODES.failed, `恢复助手规则失败：${error instanceof Error ? error.message : String(error)}`);
       }
+    } else if (droppedRules.length) {
+      runtime.store.saveRules(item.id, keptRules);
+      for (const rule of droppedRules) removed.push({ item: `rule:${rule.id}`, reason: "升级时新增，回滚删除" });
     }
     for (const skillName of item.skills ?? []) {
       const prefix = `assistants/${item.id}/skills/${skillName}`;
@@ -549,21 +605,28 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
         }
       }
       const rulesBytes = readSnapshotFile(absDir, `group/${gid}/rules.json`);
+      const createdGroupRuleIds = createdRuleIds("group", gid);
+      const allGroupRules = runtime.store.groupParentRules(gid);
+      const keptGroupRules = allGroupRules.filter((rule) => !createdGroupRuleIds.has(rule.id));
+      const droppedGroupRules = allGroupRules.filter((rule) => createdGroupRuleIds.has(rule.id));
       if (rulesBytes) {
         try {
           const snapRules = JSON.parse(rulesBytes.toString("utf8")) as Rule[];
           if (Array.isArray(snapRules)) {
-            const current = runtime.store.groupParentRules(gid);
             const snapIds = new Set(snapRules.map((rule) => rule.id));
             const merged = snapRules.map((rule) => ({ id: rule.id, text: rule.text, changedAt: rule.changedAt ?? new Date().toISOString() }));
-            for (const rule of current) if (!snapIds.has(rule.id)) merged.push(rule);
+            for (const rule of keptGroupRules) if (!snapIds.has(rule.id)) merged.push(rule);
             runtime.store.saveGroupRules(gid, merged);
             restored.push({ item: `group-rules:${gid}`, ok: true, note: `${snapRules.length} 条` });
-            for (const rule of current) if (!snapIds.has(rule.id)) skipped.push({ item: `rule:${rule.id}`, reason: "快照里没有，保留" });
+            for (const rule of droppedGroupRules) removed.push({ item: `rule:${rule.id}`, reason: "升级时新增，回滚删除" });
+            for (const rule of keptGroupRules) if (!snapIds.has(rule.id)) skipped.push({ item: `rule:${rule.id}`, reason: "快照里没有，保留" });
           }
         } catch (error) {
           throw new CommunityError(500, COMMUNITY_ERROR_CODES.failed, `恢复群规则失败：${error instanceof Error ? error.message : String(error)}`);
         }
+      } else if (droppedGroupRules.length) {
+        runtime.store.saveGroupRules(gid, keptGroupRules);
+        for (const rule of droppedGroupRules) removed.push({ item: `rule:${rule.id}`, reason: "升级时新增，回滚删除" });
       }
       for (const skillName of manifest.group.skills ?? []) {
         const prefix = `group/${gid}/skills/${skillName}`;
@@ -584,9 +647,17 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
     }
   }
 
-  // 3) 导入记忆：恢复快照里的块，本地新增的块保留在末尾并报告
+  // 3) 导入记忆：恢复快照里的块；升级时新增的块删掉；其余本地新增的块保留在末尾并报告
+  const createdMemoryByFile = new Map<string, Set<string>>();
+  for (const item of createdByUpgrade.memoryBlocks ?? []) {
+    const set = createdMemoryByFile.get(item.file) ?? new Set<string>();
+    set.add(item.sha256);
+    createdMemoryByFile.set(item.file, set);
+  }
+  const consumedMemoryFiles = new Set<string>();
   const memories = manifest.memories ?? (manifest.memory ? [{ file: manifest.memory.file, sha256: manifest.memory.sha256, path: `assistants/${manifest.assistants[0]?.id ?? "unknown"}/imported-memory/${safePart(record.communityId)}.md` }] : []);
   for (const memory of memories) {
+    consumedMemoryFiles.add(memory.file);
     const bytes = readSnapshotFile(absDir, memory.path);
     if (!bytes) {
       skipped.push({ item: `memory:${memory.file}`, reason: "快照里没有这份记忆文件" });
@@ -597,6 +668,13 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
     const target = join(home, ...memory.file.split("/"));
     let localBlocks: ReturnType<typeof parseMemoryText> = [];
     try { localBlocks = parseMemoryText(readFileSync(target, "utf8")); } catch { /* 本地文件不在了 */ }
+    const createdHashes = createdMemoryByFile.get(memory.file);
+    if (createdHashes?.size) {
+      for (const block of localBlocks) {
+        if (createdHashes.has(sha256(block.raw))) removed.push({ item: `memory:${sha256(block.raw).slice(0, 12)}`, reason: "升级时新增，回滚删除" });
+      }
+      localBlocks = localBlocks.filter((block) => !createdHashes.has(sha256(block.raw)));
+    }
     const snapRaw = new Set(snapshotBlocks.map((block) => block.raw));
     const extras = localBlocks.filter((block) => !snapRaw.has(block.raw));
     const content = `${[...snapshotBlocks.map((block) => block.raw), ...extras.map((block) => block.raw)].join("\n\n")}${snapshotBlocks.length || extras.length ? "\n" : ""}`;
@@ -605,8 +683,44 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
     restored.push({ item: `memory:${memory.file}`, ok: true, note: `${snapshotBlocks.length} 条` });
     for (const extra of extras) skipped.push({ item: `memory:${sha256(extra.raw).slice(0, 12)}`, reason: "快照里没有，保留" });
   }
+  // 快照里没有、但升级新增了记忆块的文件（升级前没有导入记忆）：把升级新增的块删掉
+  for (const [file, hashes] of createdMemoryByFile) {
+    if (consumedMemoryFiles.has(file)) continue;
+    const target = join(home, ...file.split("/"));
+    let blocks: ReturnType<typeof parseMemoryText> = [];
+    try { blocks = parseMemoryText(readFileSync(target, "utf8")); } catch { continue; }
+    const kept = blocks.filter((block) => !hashes.has(sha256(block.raw)));
+    if (kept.length === blocks.length) continue;
+    for (const block of blocks) {
+      if (hashes.has(sha256(block.raw))) removed.push({ item: `memory:${sha256(block.raw).slice(0, 12)}`, reason: "升级时新增，回滚删除" });
+    }
+    const content = `${kept.map((block) => block.raw).join("\n\n")}${kept.length ? "\n" : ""}`;
+    writeFileSync(target, content, { mode: 0o600 });
+    restored.push({ item: `memory:${file}`, ok: true, note: `${kept.length} 条` });
+  }
 
-  // 4) 知识库：只恢复快照里有的条目；本地新增的不动
+  // 升级时新建的规则（话题规则在快照里不单存，这里删掉升级新增的）
+  for (const item of createdByUpgrade.rules ?? []) {
+    if (item.owner !== "topic") continue;
+    try {
+      const overrides = runtime.store.groupRuleOverrides(item.ownerId);
+      const own = overrides.own ?? [];
+      if (!own.some((rule) => rule.id === item.ruleId)) continue;
+      runtime.store.saveGroupRuleOverrides(item.ownerId, { ...overrides, own: own.filter((rule) => rule.id !== item.ruleId) });
+      removed.push({ item: `rule:${item.ruleId}`, reason: "升级时新增，回滚删除" });
+    } catch { /* 话题/规则已不在了，不算失败 */ }
+  }
+
+  // 4) 知识库：删掉升级时新建的条目；恢复快照里有的条目；本地新增的不动
+  const createdKnowledgeIds = new Set(createdByUpgrade.knowledgeEntryIds ?? []);
+  for (const entryId of createdKnowledgeIds) {
+    try {
+      const deleted = await runtime.knowledge.deleteEntry(entryId);
+      if (deleted) removed.push({ item: `knowledge:${entryId}`, reason: "升级时新增，回滚删除" });
+    } catch (error) {
+      skipped.push({ item: `knowledge:${entryId}`, reason: `删除升级新增的条目失败：${error instanceof Error ? error.message : String(error)}` });
+    }
+  }
   const snapshotKnowledgeIds = new Set(manifest.knowledge.map((entry) => entry.entryId));
   if (manifest.truncated && !manifest.knowledge.length) {
     skipped.push({ item: "knowledge", reason: "快照截断了知识库，没有完整备份" });
@@ -634,7 +748,7 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
     }
   }
   for (const entry of oldKnowledgeEntries) {
-    if (entry.entryId && !snapshotKnowledgeIds.has(entry.entryId)) skipped.push({ item: `knowledge:${entry.entryId}`, reason: "快照里没有，保留" });
+    if (entry.entryId && !snapshotKnowledgeIds.has(entry.entryId) && !createdKnowledgeIds.has(entry.entryId)) skipped.push({ item: `knowledge:${entry.entryId}`, reason: "快照里没有，保留" });
   }
 
   // 5) 账本字段回到快照那版
@@ -651,7 +765,7 @@ export async function restoreSnapshot(runtime: HobRuntime, record: CommunityInst
     record.knowledge = clone(state.knowledge);
     restored.push({ item: "ledger", ok: true, note: `回退到 v${state.installedVersion}` });
   }
-  return { restored, skipped };
+  return { restored, skipped, removed };
 }
 
 /** 按保留策略清理快照（在账本锁里改 file，不改磁盘以外的数据）。返回删掉了几张。 */

@@ -50,7 +50,7 @@ export function Community({ page, active = true, onSub, onNavigate }: {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [installId, setInstallId] = useState<string | null>(null);
   const [upgradeId, setUpgradeId] = useState<string | null>(null);
-  const [shareTarget, setShareTarget] = useState<{ kind: "assistant" | "group"; id: string } | null>(null);
+  const [shareTarget, setShareTarget] = useState<{ kind: "assistant" | "group"; id: string; communityId?: string } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [authorOpen, setAuthorOpen] = useState(false);
   const [installTick, setInstallTick] = useState(0);
@@ -74,6 +74,16 @@ export function Community({ page, active = true, onSub, onNavigate }: {
     setShareTarget(null);
     setAuthorOpen(false);
   }, [active]);
+
+  // 左侧切到「发现 / 我安装的」时关掉详情、投稿、作者管理这些子页，否则 URL 变了页面还停在子页
+  useEffect(() => {
+    setDetailId(null);
+    setInstallId(null);
+    setUpgradeId(null);
+    setSharing(false);
+    setShareTarget(null);
+    setAuthorOpen(false);
+  }, [page]);
 
   useEffect(() => {
     if (upgradeId) onSub({ title: t("升级"), back: () => setUpgradeId(null) });

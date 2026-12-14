@@ -31,6 +31,7 @@ interface PackSpec {
   rules?: { ref: string; text: string }[];
   memory?: string;
   skill?: { name: string; md: string; extra?: Record<string, string> };
+  skills?: { name: string; md: string; extra?: Record<string, string> }[];
   knowledge?: { collections: { id: string; name: string }[]; entries: { id: string; name: string; kind: string; collection: string; content: string; description?: string }[] };
   schemaVersion?: number;
 }
@@ -40,10 +41,10 @@ function buildPack(spec: PackSpec): Uint8Array {
   files["assistants/a1/profile.json"] = JSON.stringify(spec.profile);
   if (spec.rules?.length) files["assistants/a1/rules.json"] = JSON.stringify(spec.rules);
   if (spec.memory) files["assistants/a1/memory.md"] = spec.memory;
-  if (spec.skill) {
-    files[`assistants/a1/skills/${spec.skill.name}/SKILL.md`] = spec.skill.md;
-    for (const [path, content] of Object.entries(spec.skill.extra ?? {})) {
-      files[`assistants/a1/skills/${spec.skill.name}/${path}`] = content;
+  for (const skill of [...(spec.skill ? [spec.skill] : []), ...(spec.skills ?? [])]) {
+    files[`assistants/a1/skills/${skill.name}/SKILL.md`] = skill.md;
+    for (const [path, content] of Object.entries(skill.extra ?? {})) {
+      files[`assistants/a1/skills/${skill.name}/${path}`] = content;
     }
   }
   if (spec.knowledge) {
@@ -413,22 +414,28 @@ describe("原地升级：三方合并与约束", () => {
       expect(rolled.duty).toBe("整理周报");
       expect(rolled.dutyLong).toBe("把一周的事整理成周报");
       expect(rolled.workingNotes).toBe("每周五提醒用户写周报");
-      expect(hob.runtime.store.rules(assistantId).map((rule) => rule.text).sort()).toEqual(["不要编造数据", "作者新增的规则三", "本地改过的规则一"].sort());
-      // 快照里没有、本地新增的项（升级时加的规则 r3）不动并进 skipped（§4.4）
-      expect(rb.skipped.some((item) => item.item.startsWith("rule:"))).toBe(true);
+      // 升级时新增的规则 r3 回滚时删掉（不当成「本地新增」保留）
+      expect(hob.runtime.store.rules(assistantId).map((rule) => rule.text).sort()).toEqual(["不要编造数据", "本地改过的规则一"].sort());
+      expect(rb.removed?.some((item) => item.item.startsWith("rule:"))).toBe(true);
+      expect(rb.skipped.some((item) => item.item.startsWith("rule:"))).toBe(false);
       expect(readFileSync(join(hob.home, "assistants", assistantId, "skills", "summary", "SKILL.md"), "utf8")).toContain("旧正文");
       expect(listAssistantSkills(hob.home, assistantId).find((skill) => skill.name === "summary")?.enabled).toBe(true);
       const rolledMemory = readFileSync(memoryPath, "utf8");
       expect(rolledMemory).toContain("用户喜欢很短的句子");
-      expect(rb.skipped.some((item) => item.item.startsWith("memory:"))).toBe(true);
+      // 升级时追加的记忆块回滚时删掉
+      expect(rolledMemory).not.toContain("每周五下午提醒写周报");
+      expect(rolledMemory).not.toContain("周报抄送给组长");
+      expect(rb.removed?.some((item) => item.item.startsWith("memory:"))).toBe(true);
+      expect(rb.skipped.some((item) => item.item.startsWith("memory:"))).toBe(false);
       const rolledKnowledge = await hob.runtime.knowledge.list({});
       expect(readFileSync(rolledKnowledge.entries.find((entry) => entry.name === "风格指南")!.path, "utf8")).toBe("使用短句。");
-      // 回滚后本地新增的知识条目 k2 不动，进 skipped
-      expect(rb.skipped.some((item) => item.item.startsWith("knowledge:"))).toBe(true);
-      expect(rolledKnowledge.entries.find((entry) => entry.name === "模板")).toBeTruthy();
+      // 升级时新增的知识条目 k2 回滚时删掉
+      expect(rolledKnowledge.entries.find((entry) => entry.name === "模板")).toBeUndefined();
+      expect(rb.removed?.some((item) => item.item.startsWith("knowledge:"))).toBe(true);
+      expect(rb.skipped.some((item) => item.item.startsWith("knowledge:"))).toBe(false);
       expect(ledger().installedVersion).toBe("1.0.0");
 
-      // 撤销回滚：用 undoSnapshot 再跑一次
+      // 撤销回滚：用 undoSnapshot 再跑一次（升级新增的规则/记忆/知识又回来）
       const undo = await rollback(app, cookie, rb.undoSnapshot);
       expect(undo.restoredSnapshot).toBe(rb.undoSnapshot);
       const back = hob.runtime.store.assistant(assistantId)!;
@@ -436,6 +443,8 @@ describe("原地升级：三方合并与约束", () => {
       expect(hob.runtime.store.rules(assistantId).some((rule) => rule.text === "作者新增的规则三")).toBe(true);
       expect(readFileSync(join(hob.home, "assistants", assistantId, "skills", "summary", "SKILL.md"), "utf8")).toContain("新正文");
       expect(readFileSync(memoryPath, "utf8")).toContain("周报抄送给组长");
+      const undoneKnowledge = await hob.runtime.knowledge.list({});
+      expect(undoneKnowledge.entries.find((entry) => entry.name === "模板")).toBeTruthy();
       expect(ledger().installedVersion).toBe("2.0.0");
     } finally { /* afterEach */ }
   });
@@ -827,5 +836,161 @@ describe("原地升级：三方合并与约束", () => {
       expect(extraRec).toMatchObject({ state: "quarantined", enabled: false });
       expect(existsSync(join(p2State.hob.home, ...extraRec.quarantinePath.split("/"), "SKILL.md"))).toBe(true);
     } finally { /* afterEach */ }
+  });
+
+  it("失败自动恢复也撤销升级新增的规则、记忆、知识库（不当成本地新增保留）", async () => {
+    const { hob, app, setVersion } = setup([baseSpec()]);
+    try {
+      const cookie = await login(app);
+      const { assistantId } = await installLatest(app, cookie);
+      const memoryPath = join(hob.home, ...readInstalls(hob.home).installs[0]!.memory.file!.split("/"));
+      setVersion(baseSpec({
+        version: "2.0.0",
+        rules: [{ ref: "r1", text: "先列要点" }, { ref: "r2", text: "不要编造数据" }, { ref: "r3", text: "作者新增的规则三" }],
+        memory: `${BASE_MEMORY}\n<!-- 2026-12-15 10:00:06 [abcd1234] -->\n周报抄送给组长\n`,
+        knowledge: {
+          collections: [{ id: "kc1", name: "周报资料" }],
+          entries: [
+            { id: "k1", name: "风格指南", kind: "markdown", collection: "kc1", content: "使用短句。", description: "写作风格" },
+            { id: "k2", name: "模板", kind: "markdown", collection: "kc1", content: "本周进展\n下周计划", description: "周报模板" },
+          ],
+        },
+      }));
+      const p = await plan(app, cookie, "2.0.0");
+      // 规则 r3、记忆新块已经应用；到知识库这一步失败
+      const spy = vi.spyOn(hob.runtime.knowledge, "applyPackEntries").mockRejectedValueOnce(new Error("知识库写失败"));
+      const result = await upgrade(app, cookie, p);
+      spy.mockRestore();
+      expect(result.ok).toBe(false);
+      expect(result.error?.message).toMatch(/自动恢复/);
+      expect(hob.runtime.store.rules(assistantId).map((rule) => rule.text).sort()).toEqual(["不要编造数据", "先列要点"].sort());
+      const memoryText = readFileSync(memoryPath, "utf8");
+      expect(memoryText).toContain("用户喜欢短句");
+      expect(memoryText).not.toContain("周报抄送给组长");
+      const knowledge = await hob.runtime.knowledge.list({});
+      expect(knowledge.entries.find((entry) => entry.name === "模板")).toBeUndefined();
+      expect(readInstalls(hob.home).installs[0]!.upgrading).toBeUndefined();
+    } finally { /* afterEach */ }
+  });
+
+  it("失败且清理也失败：仍返回 ok:false + 自动恢复结果 + 快照路径，upgrading 释放，后续计划不 409", async () => {
+    const { hob, app, setVersion } = setup([baseSpec()]);
+    try {
+      const cookie = await login(app);
+      const { assistantId } = await installLatest(app, cookie);
+      setVersion(baseSpec({
+        version: "2.0.0",
+        rules: [{ ref: "r1", text: "先列要点" }, { ref: "r2", text: "不要编造数据" }, { ref: "r5", text: "作者新增的规则五" }],
+        skills: [{ name: "extra", md: '---\nname: extra\ndescription: "额外技能"\nmetadata:\n  title: 额外\n---\n\n额外\n' }],
+      }));
+      const stagingRoot = join(hob.home, "system", "hobpack-staging");
+      const before = new Set(existsSync(stagingRoot) ? readdirSync(stagingRoot) : []);
+      const p = await plan(app, cookie, "2.0.0");
+      const importId = readdirSync(stagingRoot).find((name) => !before.has(name))!;
+      expect(importId).toMatch(/^im-/);
+      // 让新技能的隔离区路径被普通文件占住：应用时失败，清理同一路径也失败
+      const quarantineRoot = join(hob.home, "system", "hobpack-quarantine");
+      mkdirSync(quarantineRoot, { recursive: true });
+      writeFileSync(join(quarantineRoot, importId), "占位");
+      const res = await app.request("/api/community/installs/weekly/upgrade", {
+        method: "POST", headers: headers(cookie),
+        body: JSON.stringify({ packageSha256: p.packageSha256, planRevision: p.planRevision, decisions: {}, snapshotAck: true }),
+      });
+      expect(res.status).toBe(200);
+      const result = await res.json() as CommunityUpgradeResult;
+      expect(result.ok).toBe(false);
+      expect(result.error?.message).toMatch(/自动恢复/);
+      expect(result.snapshotPath).toMatch(/^system\/community-snapshots\//);
+      // 已应用的新规则 r5 被自动恢复撤销
+      expect(hob.runtime.store.rules(assistantId).map((rule) => rule.text).sort()).toEqual(["不要编造数据", "先列要点"].sort());
+      // upgrading 已释放、快照保留、版本没动
+      const ledger = readInstalls(hob.home).installs[0]!;
+      expect(ledger.installedVersion).toBe("1.0.0");
+      expect(ledger.upgrading).toBeUndefined();
+      expect(ledger.snapshots.some((snap) => snap.id === result.snapshotId)).toBe(true);
+      const nextPlan = await app.request("/api/community/installs/weekly/upgrade/plan", { method: "POST", headers: headers(cookie), body: "{}" });
+      expect(nextPlan.status).toBe(200);
+    } finally { /* afterEach */ }
+  });
+
+  it("升级计划：SKILL.md 没写 metadata.title 的技能用技能名，不显示空名「技能「」」", async () => {
+    const { app, setVersion } = setup([baseSpec()]);
+    try {
+      const cookie = await login(app);
+      await installLatest(app, cookie);
+      setVersion(baseSpec({
+        version: "2.0.0",
+        skills: [{ name: "extra", md: '---\nname: extra\ndescription: "补充检查"\n---\n\n正文\n' }],
+      }));
+      const p = await plan(app, cookie, "2.0.0");
+      const item = p.items.find((entry) => entry.area === "skills" && entry.id.includes("extra"))!;
+      expect(item.label).toContain("extra");
+      expect(item.label).not.toContain("技能「」");
+      expect(item.preview?.title).toBe("extra");
+    } finally { /* afterEach */ }
+  });
+
+  it("群包升级失败自动恢复：升级新增的群规则也被删掉", async () => {
+    interface GroupPackSpec { members: string[]; rules: { ref: string; text: string }[] }
+    const buildGroupPack = (spec: GroupPackSpec) => {
+      const files: Record<string, string> = {
+        "group/group.json": JSON.stringify({ name: "内容组", purpose: "写稿", ownerRef: "a1", members: spec.members, replyMode: "owner" }),
+        "group/rules.json": JSON.stringify(spec.rules),
+        "group/topics.json": JSON.stringify([{ ref: "t1", name: "本周稿件" }]),
+      };
+      for (const ref of spec.members) files[`assistants/${ref}/profile.json`] = JSON.stringify({ name: ref === "a1" ? "主编" : "记者", duty: "干活", ...(ref === "a1" ? { persona: "你是主编" } : {}) });
+      return makePack(files, { kind: "group", schemaVersion: 2, name: "内容组", minHobVersion: "1.0.0" });
+    };
+    const state: { packs: { version: string; bytes: Uint8Array; url: string }[] } = {
+      packs: [{ version: "1.0.0", bytes: buildGroupPack({ members: ["a1"], rules: [{ ref: "r1", text: "先写大纲" }] }), url: "https://community.test/group-1.hobpack" }],
+    };
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === INDEX_URL) {
+        const body = JSON.stringify({
+          name: "测试社区", version: 1, updatedAt: "2026-12-06T00:00:00Z",
+          packages: state.packs.map((pack) => ({
+            id: "weekly", kind: "group", name: "内容组", summary: "写稿的群", author: { name: "示例作者" },
+            version: pack.version, category: "写作", tags: ["写作"], downloadUrl: pack.url, size: pack.bytes.byteLength,
+            sha256: sha256(pack.bytes), minHobVersion: "1.0.0", license: "MIT", status: "published",
+            publishedAt: "2026-12-06T00:00:00Z", updatedAt: "2026-12-06T00:00:00Z", installs: null,
+          })),
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+      }
+      const found = state.packs.find((pack) => pack.url === url);
+      return found ? new Response(found.bytes, { status: 200, headers: { "content-type": "application/zip" } }) : new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const hob = makeHob({}, { fetchImpl });
+    closers.push(() => { clearImportStaging(); clearUpgradePlans(); hob.close(); });
+    hob.runtime.community.saveSettings({ indexUrl: INDEX_URL });
+    const app = createApp(hob.runtime, { home: hob.home });
+    const cookie = await login(app);
+    const inspected = await app.request("/api/community/install/weekly", { method: "POST", headers: headers(cookie), body: "{}" });
+    expect(inspected.status).toBe(200);
+    const inspect = await inspected.json() as { importId: string; planRevision: number; packageSha256: string; community: { id: string; version: string; sha256: string } };
+    const committed = await app.request("/api/packs/import", {
+      method: "POST", headers: headers(cookie),
+      body: JSON.stringify({
+        importId: inspect.importId, expectedRevision: inspect.planRevision, packageSha256: inspect.packageSha256,
+        choices: { topicRefs: ["t1"] },
+        origin: { communityId: inspect.community.id, version: inspect.community.version, sha256: inspect.community.sha256, sourceName: "测试社区" },
+      }),
+    });
+    expect(committed.status).toBe(201);
+    const installed = await committed.json() as { group: { id: string } };
+    const groupId = installed.group.id;
+    state.packs.push({ version: "2.0.0", bytes: buildGroupPack({ members: ["a1", "a2"], rules: [{ ref: "r1", text: "先写大纲" }, { ref: "r2", text: "群新规则 v2" }] }), url: "https://community.test/group-2.hobpack" });
+    hob.runtime.community.invalidate();
+    const p = await plan(app, cookie, "2.0.0");
+    expect(p.items.find((item) => item.id === "rule:group/r2")).toMatchObject({ change: "added", defaultDecision: "takeTheirs" });
+    // 规则 r2 先应用成功；新成员 a2 入群时失败
+    const spy = vi.spyOn(hob.runtime.store, "saveGroup").mockImplementationOnce(() => { throw new Error("群写失败"); });
+    const failed = await upgrade(app, cookie, p);
+    spy.mockRestore();
+    expect(failed.ok).toBe(false);
+    expect(failed.error?.message).toMatch(/自动恢复/);
+    expect(hob.runtime.store.groupParentRules(groupId).map((rule) => rule.text)).toEqual(["先写大纲"]);
+    expect(hob.runtime.store.group(groupId)!.members).toHaveLength(1);
   });
 });

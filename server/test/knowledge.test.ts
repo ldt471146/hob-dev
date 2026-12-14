@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -147,6 +148,54 @@ describe("知识库接入", () => {
       const saved = (await hob.runtime.knowledge.collect({ origin: "output", path: page, assistantId: "hob" }))!;
       const meta = await app.request(`/api/files/meta?path=${encodeURIComponent(saved.path)}`, { headers: { cookie } });
       expect(await meta.json()).toMatchObject({ page: true });
+    } finally { await hob.runtime.knowledge.whenIdle(); hob.close(); }
+  });
+});
+
+describe("包导入的知识库归属", () => {
+  it("同一份内容换个助手重新导入：不复用旧助手的条目，返回新 entryId 且新助手能查到", async () => {
+    const hob = makeHob();
+    try {
+      const content = new TextEncoder().encode("周报模板正文");
+      const hash = createHash("sha256").update(content).digest("hex");
+      const input = (assistantId: string) => ({
+        assistantId,
+        collections: [{ id: "kc1", name: "周报资料" }],
+        entries: [{ id: "k1", name: "周报模板", kind: "markdown", collection: "kc1", hash, size: content.byteLength, content }],
+      });
+      const first = await hob.runtime.knowledge.importHobpack(input("a-old"));
+      expect(first.entryIds.k1).toBeTruthy();
+      const second = await hob.runtime.knowledge.importHobpack(input("a-new"));
+      // 旧 bug：全局按 hash+collection 去重直接 continue，entryIds 为空、新助手名下 0 条
+      expect(second.entryIds.k1).toBeTruthy();
+      expect(second.entryIds.k1).not.toBe(first.entryIds.k1);
+      expect((await hob.runtime.knowledge.list({ assistantId: "a-new" })).entries).toHaveLength(1);
+      expect((await hob.runtime.knowledge.list({ assistantId: "a-old" })).entries).toHaveLength(1);
+      // 同一个助手再导一次：复用自己已有的条目
+      const third = await hob.runtime.knowledge.importHobpack(input("a-new"));
+      expect(third.entryIds.k1).toBe(second.entryIds.k1);
+      expect((await hob.runtime.knowledge.list({ assistantId: "a-new" })).entries).toHaveLength(1);
+    } finally { await hob.runtime.knowledge.whenIdle(); hob.close(); }
+  });
+
+  it("升级 applyPackEntries：新条目内容和别的助手重复时，给当前助手新建条目而不是挂到别人名下", async () => {
+    const hob = makeHob();
+    try {
+      const content = new TextEncoder().encode("复盘清单正文");
+      const hash = createHash("sha256").update(content).digest("hex");
+      const collections = [{ id: "kc1", name: "周报资料" }];
+      const first = await hob.runtime.knowledge.applyPackEntries({
+        assistantId: "a-old", collections,
+        entries: [{ id: "k1", name: "复盘清单", kind: "markdown", collection: "kc1", hash, size: content.byteLength, content }],
+      });
+      const second = await hob.runtime.knowledge.applyPackEntries({
+        assistantId: "a-new", collections,
+        entries: [{ id: "k1", name: "复盘清单", kind: "markdown", collection: "kc1", hash, size: content.byteLength, content }],
+      });
+      expect(second.entryIds.k1).toBeTruthy();
+      expect(second.entryIds.k1).not.toBe(first.entryIds.k1);
+      expect(second.createdEntryIds).toContain(second.entryIds.k1);
+      expect((await hob.runtime.knowledge.list({ assistantId: "a-new" })).entries).toHaveLength(1);
     } finally { await hob.runtime.knowledge.whenIdle(); hob.close(); }
   });
 });
