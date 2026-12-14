@@ -22,6 +22,10 @@ import type {
   CommunityInstallResult,
   CommunityInstallView,
   CommunityMemoryMergeResult,
+  CommunityMineEditResult,
+  CommunityMinePatch,
+  CommunityMineResult,
+  CommunityVersionWithdrawResult,
   CommunityListQuery,
   CommunityListResult,
   CommunityLocalInstallRecordV1,
@@ -1213,6 +1217,21 @@ export const community = {
   /** 只删账本记录，不动本地助手/群。 */
   forgetInstall(id: string): Promise<{ ok: true }> {
     return req<{ ok: true }>(`/api/community/installs/${encodeURIComponent(id)}`, { method: "DELETE", headers: COMMUNITY_WRITE_HEADERS });
+  },
+
+  // ---------- 作者管理（设计 §3.6） ----------
+
+  /** 我发布的：本地发布账本 ∩ 索引（索引拿不到时用账本兜底并标 stale）。 */
+  mine(): Promise<CommunityMineResult> {
+    return req<CommunityMineResult>("/api/community/mine");
+  },
+  /** 改元数据：只改所有版本共有的字段（简介 / 标签 / 分类 / 来源链接等）。 */
+  editMine(id: string, patch: CommunityMinePatch): Promise<CommunityMineEditResult> {
+    return req<CommunityMineEditResult>(`/api/community/mine/${encodeURIComponent(id)}`, json(patch, "PATCH", COMMUNITY_WRITE_HEADERS));
+  },
+  /** 单版本下架：只撤指定版本，不是整个 id。 */
+  withdrawVersion(id: string, version: string): Promise<CommunityVersionWithdrawResult> {
+    return req<CommunityVersionWithdrawResult>(`/api/community/mine/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}/withdraw`, json({}, "POST", COMMUNITY_WRITE_HEADERS));
   },
 };
 

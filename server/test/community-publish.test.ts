@@ -135,7 +135,7 @@ describe("社区投稿", () => {
     for (const call of calls) expect(call.headers.authorization).toBe(`Bearer ${TOKEN}`);
     expect(JSON.stringify(result)).not.toContain(TOKEN);
 
-    // 1) 读索引 2) 查 tag 3) 建 Release 4) 列附件 5) 传附件 6) 重读索引再写（防并发覆盖）
+    // 1) 读索引 2) 查 tag 3) 建 Release 4) 列附件 5) 传附件 6) 重读索引再写（防并发覆盖）7) 写后校验再读一次
     const short = (url: string): string => url.replace("https://api.github.com", "").replace(UPLOAD, "uploads");
     expect(calls.map((call) => `${call.method} ${short(call.url)}`)).toEqual([
       "GET /repos/me/packs/contents/index.json?ref=main",
@@ -145,6 +145,7 @@ describe("社区投稿", () => {
       "POST uploads/releases/100/assets?name=weekly-1.0.0.hobpack",
       "GET /repos/me/packs/contents/index.json?ref=main",
       "PUT /repos/me/packs/contents/index.json",
+      "GET /repos/me/packs/contents/index.json?ref=main",
     ]);
     const upload = calls.find((call) => call.url.startsWith(UPLOAD))!;
     expect(upload.headers["content-type"]).toBe("application/zip");
@@ -244,7 +245,7 @@ describe("社区投稿", () => {
       .rejects.toMatchObject({ status: 409, code: COMMUNITY_ERROR_CODES.versionConflict });
   });
 
-  it("写索引撞上并发修改（409）时重读一次再写", async () => {
+  it("写索引撞上并发修改（409）时重读再写，写后校验通过", async () => {
     const { hob, github } = setup(JSON.stringify({ name: "Hob 社区", version: 1, packages: [] }));
     writeSecret(hob.home, COMMUNITY_TOKEN_SECRET, TOKEN);
     // 第一次 PUT 之前模拟别人先改了仓库：sha 变掉
@@ -259,7 +260,7 @@ describe("社区投稿", () => {
       }
       return original(input, init);
     }) as typeof fetch;
-    const publisher = new (hob.runtime.communityPublisher.constructor as typeof import("../src/community-publish.ts").CommunityPublisher)(hob.home, hob.runtime.community, { fetchImpl: wrapped });
+    const publisher = new (hob.runtime.communityPublisher.constructor as typeof import("../src/community-publish.ts").CommunityPublisher)(hob.home, hob.runtime.community, { fetchImpl: wrapped, retryDelaysMs: [0, 0, 0] });
 
     const id = await exportId(hob);
     const scanAck = (await publisher.preview({ exportId: id })).ackToken;

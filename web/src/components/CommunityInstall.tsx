@@ -9,7 +9,8 @@ import { Icon } from "../icons.tsx";
 import { openGroup, select } from "../store.ts";
 import { HobpackReview } from "./HobpackReview.tsx";
 import { CommunitySkillActivate } from "./CommunitySkillActivate.tsx";
-import { communityErrorText, communityKindLabel } from "./community-meta.ts";
+import { communityKindLabel } from "./community-meta.ts";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import { cachedCommunityInstalls, installedVersionOf, refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
@@ -20,7 +21,7 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
   const [phase, setPhase] = useState<Phase>("loading");
   const [inspect, setInspect] = useState<CommunityInstallResult | null>(null);
   const [result, setResult] = useState<HobpackImportResult | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   const [previous, setPrevious] = useState<string | null>(() => installedVersionOf(cachedCommunityInstalls(), id));
   const [install, setInstall] = useState<CommunityInstallView | null>(null);
@@ -40,10 +41,10 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
     try {
       const next = await community.install(id);
       setInspect(next);
-      setError("");
+      setError(null);
       return next;
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
       return null;
     } finally {
       busy.current = false;
@@ -155,7 +156,7 @@ export function CommunityInstall({ id, sourceName, onBack, onInstalled }: { id: 
             <Icon name="alert" size={16} />
             <span className="plugin-warn-head">{t("安装没有开始")}</span>
           </div>
-          <div className="plugin-connection-detail">{error || t("下载这个包时出错了。")}</div>
+          {error ? <CommunityErrorBlock error={error} compact onAction={(kind) => { if (kind === "retry") retry(); else if (kind === "refresh-index") { void community.refresh().catch(() => {}).then(() => retry()); } }} /> : <div className="plugin-connection-detail">{t("下载这个包时出错了。")}</div>}
         </div>
         <div className="plugin-actions">
           <button className="hob-btn" onClick={onBack}>{t("返回")}</button>

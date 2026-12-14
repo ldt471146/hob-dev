@@ -2,18 +2,19 @@
 // 主按钮按状态变：安装 / 已安装 / 有更新 / 需要更高版本 / 已下架。长内容折叠，点进去信息密度高但不挤。
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
-import type { CommunityDetailResult } from "../../../shared/community.ts";
+import type { CommunityDetailResult, CommunityErrorAction } from "../../../shared/community.ts";
 import { community } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtBytes } from "../util.ts";
 import { CommunityContent } from "./CommunityContent.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
-import { communityCompatible, communityErrorText, communityInstalls, communityKindLabel, communityModelUse, communityNewer, communitySourceLabel, communityStatusLabel, communityWhen } from "./community-meta.ts";
+import { communityCompatible, communityInstalls, communityKindLabel, communityModelUse, communityNewer, communitySourceLabel, communityStatusLabel, communityWhen } from "./community-meta.ts";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import "./hobpack.css";
 import "./community.css";
 
-type Load = { state: "loading" } | { state: "ok"; detail: CommunityDetailResult } | { state: "error"; error: string };
+type Load = { state: "loading" } | { state: "ok"; detail: CommunityDetailResult } | { state: "error"; error: unknown };
 
 /** 长简介：先夹到 6 行，溢出才给「展开」。 */
 function useClamp(text: string) {
@@ -47,7 +48,7 @@ export function CommunityDetail({ id, installedVersion, onBack, onInstall, onUpg
         const detail = await community.detail(id);
         if (live) setLoad({ state: "ok", detail });
       } catch (failure) {
-        if (live) setLoad({ state: "error", error: communityErrorText(failure) });
+        if (live) setLoad({ state: "error", error: failure });
       }
     })();
     return () => { live = false; };
@@ -83,7 +84,7 @@ export function CommunityDetail({ id, installedVersion, onBack, onInstall, onUpg
         {back}
         <div className="plugin-connection bad" role="alert">
           <div className="plugin-connection-top"><Icon name="alert" size={16} /><span className="plugin-warn-head">{t("读不到这个包")}</span></div>
-          <div className="plugin-connection-detail">{load.error}</div>
+          <CommunityErrorBlock error={load.error} compact onAction={(kind) => { if (kind === "retry" || kind === "refresh-index") setAttempt((n) => n + 1); }} />
         </div>
         <div className="plugin-actions">
           <button className="hob-btn" onClick={onBack}>{t("返回")}</button>

@@ -5,9 +5,9 @@ import { t } from "../../../shared/i18n.ts";
 import type { CommunityInspection } from "../../../shared/community.ts";
 import { community } from "../api.ts";
 import { fmtBytes } from "../util.ts";
-import { communityErrorText } from "./community-meta.ts";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 
-type Load = { state: "idle" } | { state: "loading" } | { state: "ok"; text: string; truncated: boolean } | { state: "error"; error: string };
+type Load = { state: "idle" } | { state: "loading" } | { state: "ok"; text: string; truncated: boolean } | { state: "error"; error: unknown };
 
 function extractPersona(text: string): string {
   try {
@@ -28,16 +28,19 @@ function ReadableRow({ id, version, path, title, meta, extract }: {
 }) {
   const [open, setOpen] = useState(false);
   const [load, setLoad] = useState<Load>({ state: "idle" });
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    if (!next || load.state !== "idle") return;
+  const fetchText = () => {
     setLoad({ state: "loading" });
     void community.content(id, path, version).then((result) => {
       setLoad({ state: "ok", text: extract ? extract(result.text) : result.text, truncated: result.truncated });
     }).catch((failure) => {
-      setLoad({ state: "error", error: communityErrorText(failure) });
+      setLoad({ state: "error", error: failure });
     });
+  };
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (!next || load.state !== "idle") return;
+    fetchText();
   };
   return (
     <div className={`community-content-item${open ? " open" : ""}`}>
@@ -49,7 +52,7 @@ function ReadableRow({ id, version, path, title, meta, extract }: {
       {open ? (
         <div className="community-content-body">
           {load.state === "loading" ? <div className="plugin-note">{t("正在读取…")}</div> : null}
-          {load.state === "error" ? <div className="community-content-error">{load.error}</div> : null}
+          {load.state === "error" ? <CommunityErrorBlock error={load.error} compact onAction={(kind) => { if (kind === "retry") fetchText(); }} /> : null}
           {load.state === "ok" ? (
             <>
               <pre className="community-content-text">{load.text}</pre>

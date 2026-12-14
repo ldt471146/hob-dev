@@ -1,5 +1,6 @@
 // 助手与群社区市场：远程索引（index.json）的契约、列表查询、详情与投稿的类型。
 // 这里全是纯函数，方便直接测；网络和文件读写分别在 server/src/community-index.ts 与 community-publish.ts。
+import { t } from "./i18n.ts";
 import type { HobpackInspectResult } from "./hobpack.ts";
 import { isSemver, newerPluginVersion } from "./plugin-version.ts";
 
@@ -398,6 +399,78 @@ export interface CommunityWithdrawResult {
   alreadyWithdrawn: boolean;
 }
 
+// ---------- 作者管理（设计 §3.6） ----------
+
+/** 本地来源对象现在的状态：还在 / 改过名 / 已归档或删除。 */
+export interface CommunityMineSource {
+  kind: "assistant" | "group";
+  id: string;
+  name: string;
+  state: "ok" | "renamed" | "missing";
+  /** 本地现在的名字（state 为 ok / renamed 时）。 */
+  currentName?: string;
+}
+
+export interface CommunityMineVersion {
+  version: string;
+  status: CommunityStatus;
+  size: number;
+  sha256: string;
+  publishedAt: string;
+  releaseUrl?: string;
+  /** 本地还留着这份包字节吗（导出快照 30 分钟，过期就只能改元数据）。 */
+  republishable: boolean;
+}
+
+export interface CommunityMineItem {
+  id: string;
+  name: string;
+  kind: CommunityKind;
+  summary: string;
+  tags: string[];
+  author: string;
+  category: string;
+  license: string;
+  sourceUrl?: string;
+  source?: CommunityMineSource;
+  versions: CommunityMineVersion[];
+  latest: string;
+  installs: number | null;
+  /** 索引里这一条和本地账本对不上（别人手工改过索引）。 */
+  drift?: string[];
+  /** true = 这次没拉到索引，这一条是本地发布账本的兜底数据。 */
+  stale?: boolean;
+}
+
+export interface CommunityMineResult {
+  items: CommunityMineItem[];
+  /** true = 这次没拉到社区索引，列表是本地发布账本兜底。 */
+  stale: boolean;
+}
+
+/** PATCH /api/community/mine/:id：只改所有版本共有的元数据字段；版本号/更新日志按版本各自保留。 */
+export interface CommunityMinePatch {
+  name?: string;
+  summary?: string;
+  category?: string;
+  tags?: string[];
+  license?: string;
+  author?: string;
+  sourceUrl?: string;
+}
+
+export interface CommunityMineEditResult {
+  updated: number;
+  snapshot?: CommunitySnapshot;
+}
+
+export interface CommunityVersionWithdrawResult {
+  id: string;
+  version: string;
+  status: "withdrawn";
+  alreadyWithdrawn: boolean;
+}
+
 // ---------- 安装账本（设计 §2.2 / §3.1） ----------
 
 /** 账本里一个技能的状态：隔离区里没启用 / 已启用 / 导入时选了不导入 / 已删除。 */
@@ -629,7 +702,95 @@ export const COMMUNITY_ERROR_CODES = {
   // 发布前扫描闸门（§3.5）
   scanBlocked: "COMMUNITY_SCAN_BLOCKED",
   scanUnacknowledged: "COMMUNITY_SCAN_UNACKNOWLEDGED",
+  // 作者管理 / 索引并发（§2.6 / §3.6）
+  indexConflict: "COMMUNITY_INDEX_CONFLICT",
+  notOwner: "COMMUNITY_NOT_OWNER",
 } as const;
+
+// ---------- 错误码 → 动作表（设计 §3.7） ----------
+
+export type CommunityErrorAction =
+  | "retry" | "refresh-index" | "open-settings" | "fill-token" | "edit-version"
+  | "pick-other-id" | "upgrade-hob" | "login-github" | "restore-target"
+  | "start-over" | "open-installed" | "contact-author" | "none";
+
+export interface CommunityErrorInfo {
+  code: string;
+  /** 一句话：发生了什么。 */
+  title: string;
+  /** 一句话：下一步做什么。 */
+  hint?: string;
+  action?: { kind: CommunityErrorAction; label: string };
+  /** 是否需要用户先做点别的（UI 把主按钮禁用）。 */
+  blocking?: boolean;
+}
+
+/**
+ * 错误码 → 人话标题 + 下一步提示 + 可执行动作。
+ * 认不出的码回落到 detail（服务端原文）或错误码本身，不编文案。
+ */
+export function communityErrorInfo(code: string, detail?: string): CommunityErrorInfo {
+  const value = typeof code === "string" ? code.trim() : "";
+  const extra = typeof detail === "string" ? detail.trim() : "";
+  const make = (title: string, hint: string, action?: { kind: CommunityErrorAction; label: string }): CommunityErrorInfo => ({
+    code: value,
+    title,
+    ...(hint || extra ? { hint: [hint, extra ? (hint ? t("（{detail}）", { detail: extra }) : extra) : ""].filter(Boolean).join(" ") } : {}),
+    ...(action ? { action } : {}),
+  });
+  switch (value) {
+    case COMMUNITY_ERROR_CODES.tokenMissing:
+      return make(t("还没配置 GitHub 令牌"), t("令牌只写不读回，存在本机 secrets.json"), { kind: "fill-token", label: t("去填令牌") });
+    case COMMUNITY_ERROR_CODES.githubFailed:
+      return make(t("GitHub 没通过"), t("检查令牌权限（需要 repo 写权限），或稍后再试"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.forbidden:
+      return make(t("请求被拒绝"), t("刷新页面再试（写入标记或来源校验没过）"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.notFound:
+      return make(t("社区里没有这个包"), t("可能被作者下架了"), { kind: "open-installed", label: t("查看我安装的") });
+    case COMMUNITY_ERROR_CODES.withdrawn:
+      return make(t("这个版本已下架"), t("换一个版本，或联系作者"), { kind: "contact-author", label: t("联系作者") });
+    case COMMUNITY_ERROR_CODES.versionConflict:
+      return make(t("这个版本号已经发过别的包"), t("把版本号改大一点"), { kind: "edit-version", label: t("改版本号") });
+    case COMMUNITY_ERROR_CODES.idConflict:
+      return make(t("这个标识被另一种包占用"), t("换一个标识"), { kind: "pick-other-id", label: t("换一个标识") });
+    case COMMUNITY_ERROR_CODES.exportExpired:
+      return make(t("导出快照过期（30 分钟）"), t("重新预检一次"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.tooLarge:
+      return make(t("包太大（上限 10 MB）"), t("减少知识库/技能后再导出"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.hashMismatch:
+      return make(t("内容和索引记录的不一致"), t("已丢弃，可以重试；反复出现请联系作者"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.minVersion:
+      return make(t("需要更高版本的 Hob"), t("先升级 Hob"), { kind: "upgrade-hob", label: t("去升级") });
+    case COMMUNITY_ERROR_CODES.metadata:
+      return make(t("投稿信息有问题"), t("按提示改字段"));
+    case COMMUNITY_ERROR_CODES.indexUnavailable:
+      return make(t("读不到社区索引"), t("检查网络或索引地址"), { kind: "refresh-index", label: t("刷新索引") });
+    case COMMUNITY_ERROR_CODES.artifactUnavailable:
+      return make(t("包下载不下来"), t("来源失效或网络不通"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.scanBlocked:
+      return make(t("包里有必须先处理的内容"), t("按清单逐条处理后重新预检"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.scanUnacknowledged:
+      return make(t("还有敏感内容没有逐条确认"), t("回到预检页确认"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.targetMissing:
+      return make(t("本地已经找不到这次导入的助手/群"), t("装成新的一份，或清理这条记录"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.targetArchived:
+      return make(t("目标助手/群已归档"), t("先从归档恢复，或装成新的一份"), { kind: "restore-target", label: t("查看恢复说明") });
+    case COMMUNITY_ERROR_CODES.kindChanged:
+      return make(t("作者把这个包从助手改成了群（或反之）"), t("装成新的一份；同一个 id 不能换类型"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.upgradeBlocked:
+      return make(t("目标助手还有任务在跑"), t("等任务结束再升级"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.snapshotUnavailable:
+      return make(t("找不到这次升级前的快照"), t("无法安全回滚；可以重新装一份"), { kind: "start-over", label: t("重新开始") });
+    case COMMUNITY_ERROR_CODES.indexConflict:
+      return make(t("索引被同时改了，重试也没成功"), t("刷新索引后重试"), { kind: "refresh-index", label: t("刷新索引") });
+    case COMMUNITY_ERROR_CODES.busy:
+      return make(t("另一个升级/发布正在进行"), t("等几秒再试"), { kind: "retry", label: t("重试") });
+    case COMMUNITY_ERROR_CODES.notOwner:
+      return make(t("这个包不是你的"), t("只能改自己发布的包"));
+    default:
+      return { code: value, title: extra || value || t("出了点问题") };
+  }
+}
 
 // ---------- 发布前扫描确认令牌 ----------
 

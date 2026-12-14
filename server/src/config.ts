@@ -86,6 +86,11 @@ export function communityInstallsLockFile(home: string): string {
   return join(home, "system", "community-installs.lock");
 }
 
+/** 发布账本：本机发布过的包 id / 版本 / 仓库 / 时间 / 包哈希（设计 §2.6）。作者身份以它为准。 */
+export function communityPublishedFile(home: string): string {
+  return join(home, "system", "community-published.json");
+}
+
 /** 升级前快照目录（§2.3；快照本身由升级流程写，见 community-snapshots.ts）。 */
 export function communitySnapshotsDir(home: string): string {
   return join(home, "system", "community-snapshots");

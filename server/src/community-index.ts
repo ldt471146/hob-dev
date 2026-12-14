@@ -400,6 +400,19 @@ export class CommunityIndex {
     }
   }
 
+  /**
+   * 作者管理用：拿当前索引快照里的全部版本（索引读不到、也没有缓存时返回 null，由调用方用本地账本兜底）。
+   * 不抛错：断网不是作者管理页的致命错误。
+   */
+  async snapshotForAuthor(): Promise<{ packages: CommunityPackageVersion[]; stale: boolean } | null> {
+    try {
+      const state = await this.snapshot();
+      return { packages: state.record.packages, stale: state.stale };
+    } catch {
+      return null;
+    }
+  }
+
   async list(query: CommunityListQuery): Promise<CommunityListResult> {
     const state = await this.snapshot();
     const currentVersion = readCurrentVersion();

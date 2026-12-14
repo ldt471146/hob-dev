@@ -3,19 +3,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
 import type { CommunityInstallSkillView, CommunityInstallView, CommunityRollbackResult, CommunityUninstallResult } from "../../../shared/community.ts";
-import { community, realApi } from "../api.ts";
+import { ApiError, community, realApi } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtBytes, fmtWhen } from "../util.ts";
 import { setNotice } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { CommunitySkillActivate } from "./CommunitySkillActivate.tsx";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import { communityErrorText, communityKindLabel, communityNewer } from "./community-meta.ts";
 import { cachedCommunityInstalls, refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
 
-type Update = { version: string; error?: string };
+type Update = { version: string; error?: string; /** 装的这一版或整个包在社区里已下架（或找不到了）。 */ withdrawn?: boolean };
 
 /** 技能属于哪个本地对象：助手按包内 ref 对上，群技能属于群。 */
 function localOwnerOf(record: CommunityInstallView, skill: CommunityInstallSkillView): { assistantId?: string; groupId?: string } {
@@ -33,7 +34,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
   const [target, setTarget] = useState<CommunityInstallView | null>(null);
   const [dropSkills, setDropSkills] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [steps, setSteps] = useState<CommunityUninstallResult["steps"]>([]);
   const [activating, setActivating] = useState<{ record: CommunityInstallView; skill: CommunityInstallSkillView } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -44,9 +45,9 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
     try {
       const next = await refreshCommunityInstalls();
       setRecords(next);
-      setError("");
+      setError(null);
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setLoading(false);
     }
@@ -64,9 +65,13 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
       await Promise.all(records.map(async (record) => {
         try {
           const detail = await community.detail(record.communityId);
-          found[record.communityId] = { version: detail.item.version };
+          const installedEntry = detail.versions.find((entry) => entry.version === record.installedVersion);
+          // 装的这一版被下架、或者整个包已经没有已发布版本：列表里给出提示，本地副本不受影响
+          const withdrawn = installedEntry ? installedEntry.status !== "published" : detail.item.status !== "published";
+          found[record.communityId] = { version: detail.item.version, ...(withdrawn ? { withdrawn: true } : {}) };
         } catch (failure) {
-          found[record.communityId] = { version: record.installedVersion, error: communityErrorText(failure) };
+          const gone = failure instanceof ApiError && failure.code === "COMMUNITY_NOT_FOUND";
+          found[record.communityId] = { version: record.installedVersion, error: communityErrorText(failure), ...(gone ? { withdrawn: true } : {}) };
         }
       }));
       if (!live) return;
@@ -92,14 +97,14 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
 
   const uninstall = async (record: CommunityInstallView) => {
     setBusy(true);
-    setError("");
+    setError(null);
     setSteps([]);
     try {
       const result = await community.uninstall(record.communityId, { deleteSkills: dropSkills });
       setSteps(result.steps);
       if (!result.ok) {
         // 中途失败：服务端已经停了，把做完到哪步告诉用户
-        setError(result.error ?? t("卸载没有做完。"));
+        setError(new Error(result.error ?? t("卸载没有做完。")));
         await reload();
         onChanged();
         return;
@@ -111,7 +116,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
       onChanged();
       setNotice(t("已卸载「{name}」", { name: record.name }));
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -119,7 +124,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
 
   const forget = async (record: CommunityInstallView) => {
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       await community.forgetInstall(record.communityId);
       setTarget(null);
@@ -127,7 +132,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
       await reload();
       onChanged();
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -135,7 +140,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
 
   const runRollback = async (record: CommunityInstallView, snapshotId: string) => {
     setRollbackBusy(true);
-    setError("");
+    setError(null);
     try {
       const result = await community.rollback(record.communityId, { snapshotId });
       setRollbackNotice({ communityId: record.communityId, result });
@@ -143,7 +148,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
       await reload();
       onChanged();
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setRollbackBusy(false);
     }
@@ -155,7 +160,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
       await reload();
       onChanged();
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     }
   };
 
@@ -168,8 +173,13 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
       await reload();
       onChanged();
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     }
+  };
+
+  /** 错误块动作：重试 = 重新拉安装账本 / 重新检查更新。 */
+  const onErrorAction = (kind: string) => {
+    if (kind === "retry" || kind === "refresh-index") setAttempt((n) => n + 1);
   };
 
   if (!records.length) {
@@ -195,7 +205,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
           {checking ? t("检查更新中…") : t("检查更新")}
         </button>
       </div>
-      {error && !target ? <div className="badline" role="alert">{error}</div> : null}
+      {!target ? <CommunityErrorBlock error={error} onAction={onErrorAction} /> : null}
       <div className="plugin-list community-installed-list">
         {rows.map((record) => {
           const update = updates[record.communityId];
@@ -203,14 +213,16 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
           const targets = [...record.target.assistants.map((item) => ({ name: item.name, state: item.state })), ...(record.target.group ? [{ name: record.target.group.name, state: record.target.group.state }] : [])];
           const archived = targets.filter((item) => item.state === "archived" || item.state === "missing");
           const renamed = targets.filter((item) => item.state === "renamed");
+          const withdrawn = Boolean(update?.withdrawn);
           return (
-            <div className="plugin-list-row community-installed-row" key={record.communityId}>
+            <div className={`plugin-list-row community-installed-row${withdrawn ? " withdrawn" : ""}`} key={record.communityId}>
               <div className="community-installed-main" role="button" tabIndex={0} onClick={() => onOpenDetail(record.communityId)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenDetail(record.communityId); } }}>
                 <HobpackIcon kind={record.kind} size={40} />
                 <div className="info">
                   <div className="name">
                     {record.name}
                     <span className="hobpack-kind community-row-kind">{communityKindLabel(record.kind)}</span>
+                    {withdrawn ? <span className="community-withdrawn-badge">{t("已下架")}</span> : null}
                   </div>
                   <div className="desc">
                     {t("v{version} · 来自{source} · {time}导入", {
@@ -222,7 +234,8 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
                   {archived.length ? <div className="plugin-note">{t("本地已经找不到 {names} 了（可能被归档或删除）。", { names: archived.map((item) => `「${item.name}」`).join("、") })}</div> : null}
                   {renamed.length ? <div className="plugin-note">{t("本地已改名：{names}。", { names: renamed.map((item) => `「${item.name}」`).join("、") })}</div> : null}
                   {record.baselineUnknown ? <div className="plugin-note">{t("这是从旧版本迁移来的记录，没有基线哈希；升级时会按「本地改过」处理。")}</div> : null}
-                  {update?.error ? <div className="plugin-note">{t("查不到最新版本：{error}", { error: update.error })}</div> : null}
+                  {withdrawn ? <div className="plugin-note community-withdrawn-note">{t("这一版已从社区下架（或整个包已下架）：本地已安装的副本不受影响，但不能再升级或重装。")}</div> : null}
+                  {update?.error && !withdrawn ? <div className="plugin-note">{t("查不到最新版本：{error}", { error: update.error })}</div> : null}
                 </div>
               </div>
               {record.memory.entries?.length ? (
@@ -336,7 +349,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
                   className="hob-icon-btn community-trash"
                   title={t("卸载")}
                   aria-label={t("卸载")}
-                  onClick={(event) => { event.stopPropagation(); setError(""); setSteps([]); setDropSkills(false); setTarget(record); }}
+                  onClick={(event) => { event.stopPropagation(); setError(null); setSteps([]); setDropSkills(false); setTarget(record); }}
                 >
                   <Icon name="trash" size={16} />
                 </button>
@@ -352,11 +365,11 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
           label={t("卸载「{name}」", { name: target.name })}
           title={t("卸载「{name}」？", { name: target.name })}
           dismissible={!busy}
-          onClose={() => { if (!busy) { setTarget(null); setError(""); setSteps([]); } }}
+          onClose={() => { if (!busy) { setTarget(null); setError(null); setSteps([]); } }}
           onSubmit={(event) => { event.preventDefault(); void uninstall(target); }}
           actions={
             <>
-              <button type="button" className="hob-btn" disabled={busy} onClick={() => { setTarget(null); setError(""); setSteps([]); }}>{t("取消")}</button>
+              <button type="button" className="hob-btn" disabled={busy} onClick={() => { setTarget(null); setError(null); setSteps([]); }}>{t("取消")}</button>
               <button type="button" className="hob-btn" disabled={busy} onClick={() => { void forget(target); }}>{t("只清除记录")}</button>
               <button type="submit" className="hob-btn danger-solid" disabled={busy}>
                 {busy ? <Icon name="spin" size={14} className="spin" /> : null}
@@ -379,7 +392,7 @@ export function CommunityInstalled({ onOpenDetail, onUpgrade, onDiscover, onChan
               {t("同时删除这次导入的 {n} 个技能", { n: target.skills.length })}
             </label>
           ) : null}
-          {error ? <div className="badline" role="alert">{error}</div> : null}
+          <CommunityErrorBlock error={error} onAction={onErrorAction} />
           {steps.length ? (
             <ul className="community-uninstall-steps">
               {steps.map((step, index) => (

@@ -6,7 +6,7 @@ import type { CommunityActivateResult, CommunityInstallSkillView } from "../../.
 import { ApiError, community } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { DialogShell } from "./DialogShell.tsx";
-import { communityErrorText } from "./community-meta.ts";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import "./community.css";
 
 type Decision = "retainDisabled" | "skip";
@@ -20,14 +20,14 @@ export function CommunitySkillActivate({ communityId, skill, onDone, onClose }: 
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [localName, setLocalName] = useState(skill.localName ?? skill.name);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [suggested, setSuggested] = useState("");
 
   const pending = skill.scripts.filter((script) => !decisions[script.path]);
 
   const submit = async () => {
     setBusy(true);
-    setError("");
+    setError(null);
     setSuggested("");
     try {
       const result = await community.activate(communityId, {
@@ -43,7 +43,7 @@ export function CommunitySkillActivate({ communityId, skill, onDone, onClose }: 
       if (failure instanceof ApiError && failure.code === "HOBPACK_CONFLICT" && typeof failure.extra?.suggestedName === "string") {
         setSuggested(failure.extra.suggestedName);
       }
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -114,7 +114,7 @@ export function CommunitySkillActivate({ communityId, skill, onDone, onClose }: 
           <div className="plugin-note">{t("「保留脚本」= 复制进启用的技能目录；「跳过」= 不复制，只留在隔离区。")}</div>
         </div>
       ) : null}
-      {error ? <div className="badline" role="alert">{error}</div> : null}
+      <CommunityErrorBlock error={error} onAction={(kind) => { if (kind === "retry") setError(null); }} />
     </DialogShell>
   );
 }

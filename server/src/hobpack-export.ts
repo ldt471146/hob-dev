@@ -552,6 +552,8 @@ interface Snapshot {
   filename: string;
   packageSha256: string;
   expiresAt: number;
+  /** 这份包是从哪个本地对象导出的（发布账本记 source 用）。 */
+  source?: { kind: "assistant" | "group"; id: string; name: string };
 }
 
 const snapshots = new Map<string, Snapshot>();
@@ -580,15 +582,25 @@ export async function previewExport(runtime: HobRuntime, request: ExportRequest)
   }
   const exportId = `ex-${sha256Hex(encoder.encode(`${Date.now()}:${packageSha256}:${Math.random()}`)).slice(0, 24)}`;
   const expiresAt = Date.now() + 30 * 60 * 1000;
-  snapshots.set(exportId, { bytes: built.bytes, filename, packageSha256, expiresAt });
+  const source = (request.kind === "assistant" || request.kind === "group") && request.id
+    ? { kind: request.kind, id: request.id, name: built.manifest.name }
+    : undefined;
+  snapshots.set(exportId, { bytes: built.bytes, filename, packageSha256, expiresAt, ...(source ? { source } : {}) });
   return { exportId, packageSha256, filename, summary: built.summary, issues: built.issues, blocked: false, expiresAt: new Date(expiresAt).toISOString() };
 }
 
-export function takeExport(exportId: string): { bytes: Uint8Array; filename: string; packageSha256: string } | null {
+export function takeExport(exportId: string): { bytes: Uint8Array; filename: string; packageSha256: string; source?: { kind: "assistant" | "group"; id: string; name: string } } | null {
   sweep();
   const snapshot = snapshots.get(exportId);
   if (!snapshot) return null;
-  return { bytes: snapshot.bytes, filename: snapshot.filename, packageSha256: snapshot.packageSha256 };
+  return { bytes: snapshot.bytes, filename: snapshot.filename, packageSha256: snapshot.packageSha256, ...(snapshot.source ? { source: snapshot.source } : {}) };
+}
+
+/** 本地还留着这份包字节吗（30 分钟内的导出快照）：作者管理页的 republishable 用。 */
+export function hasExportBytes(packageSha256: string): boolean {
+  sweep();
+  for (const snapshot of snapshots.values()) if (snapshot.packageSha256 === packageSha256) return true;
+  return false;
 }
 
 /** 测试用：清掉内存里的快照。 */

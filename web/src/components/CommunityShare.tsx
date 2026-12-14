@@ -1,8 +1,8 @@
 // 一键投稿：选对象 → 本地预检（复用导出的 dry-run）→ 填元数据 → 提交到社区索引。
 // 预检复用 /api/packs/export/preview 的 exportId，重试同一个 exportId 是幂等的（服务端按哈希去重）。
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../../shared/i18n.ts";
-import { COMMUNITY_DEFAULT_CATEGORY, communityIdFromName, communityIdValid, type CommunityPublishPreview, type CommunityPublishResult, type CommunityScanHit, type CommunitySettingsView } from "../../../shared/community.ts";
+import { COMMUNITY_DEFAULT_CATEGORY, communityIdFromName, communityIdValid, type CommunityErrorAction, type CommunityPublishPreview, type CommunityPublishResult, type CommunityScanHit, type CommunitySettingsView } from "../../../shared/community.ts";
 import type { HobpackExportPreview } from "../../../shared/hobpack.ts";
 import { isSemver } from "../../../shared/plugin-version.ts";
 import { ApiError, community, hobpack } from "../api.ts";
@@ -12,7 +12,8 @@ import { useApp } from "../store.ts";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { HobpackIssues } from "./HobpackIssues.tsx";
 import { Select } from "./Select.tsx";
-import { communityErrorText, communityKindLabel } from "./community-meta.ts";
+import { communityKindLabel } from "./community-meta.ts";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import "./hobpack.css";
 import "./community.css";
 
@@ -52,13 +53,13 @@ function CheckRow({ tone, title, detail, children }: { tone: "ok" | "warn" | "ba
   );
 }
 
-export function CommunityShare({ target, onClose }: { target: Target | null; onClose: () => void }) {
+export function CommunityShare({ target, onClose, onAuthor }: { target: Target | null; onClose: () => void; onAuthor?: () => void }) {
   const s = useApp();
   const [phase, setPhase] = useState<Phase>(target ? "loading" : "pick");
   const [chosen, setChosen] = useState<Target | null>(target);
   const [preview, setPreview] = useState<HobpackExportPreview | null>(null);
   const [settings, setSettings] = useState<CommunitySettingsView | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   const [includeMemory, setIncludeMemory] = useState(true);
   const [includeKnowledge, setIncludeKnowledge] = useState(true);
@@ -84,7 +85,10 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
   // 令牌
   const [token, setToken] = useState("");
   const [savingToken, setSavingToken] = useState(false);
-  const [tokenError, setTokenError] = useState("");
+  const [tokenError, setTokenError] = useState<unknown>(null);
+  const tokenInputRef = useRef<HTMLInputElement>(null);
+  const versionInputRef = useRef<HTMLInputElement>(null);
+  const idInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void (async () => {
@@ -101,7 +105,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
     if (!chosen) return;
     let live = true;
     setPhase("loading");
-    setError("");
+    setError(null);
     setScanPreview(null);
     setConfirmed({});
     void (async () => {
@@ -117,7 +121,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         setPhase("check");
       } catch (failure) {
         if (!live) return;
-        setError(communityErrorText(failure));
+        setError(failure);
         setPhase("error");
       }
     })();
@@ -164,11 +168,11 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
 
   const goConfirm = async () => {
     if (!preview?.exportId) {
-      setError(t("还没有导出快照，请返回重新预检。"));
+      setError(new Error(t("还没有导出快照，请返回重新预检。")));
       return;
     }
     if (problems.length) return;
-    setError("");
+    setError(null);
     setScanLoading(true);
     try {
       const next = await community.publishPreview({ exportId: preview.exportId });
@@ -176,7 +180,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
       setConfirmed({});
       setPhase("confirm");
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setScanLoading(false);
     }
@@ -184,19 +188,19 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
 
   const submit = async () => {
     if (!preview?.exportId) {
-      setError(t("还没有导出快照，请返回重新预检。"));
+      setError(new Error(t("还没有导出快照，请返回重新预检。")));
       return;
     }
     if (!scanPreview) {
-      setError(t("还没有完成敏感信息扫描，请先返回预检并完成确认。"));
+      setError(new Error(t("还没有完成敏感信息扫描，请先返回预检并完成确认。")));
       return;
     }
     if (pendingCount > 0) {
-      setError(t("还有 {n} 条敏感信息没有逐条确认。", { n: pendingCount }));
+      setError(new Error(t("还有 {n} 条敏感信息没有逐条确认。", { n: pendingCount })));
       return;
     }
     setPhase("sending");
-    setError("");
+    setError(null);
     try {
       const published = await community.publish({
         exportId: preview.exportId,
@@ -217,7 +221,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
       setResult(published);
       setPhase("done");
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
       if (failure instanceof ApiError && (failure.code === "COMMUNITY_SCAN_BLOCKED" || failure.code === "COMMUNITY_SCAN_UNACKNOWLEDGED")) {
         setScanPreview(null);
         setConfirmed({});
@@ -230,14 +234,52 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
 
   const saveToken = async () => {
     setSavingToken(true);
-    setTokenError("");
+    setTokenError(null);
     try {
       setSettings(await community.saveSettings({ token: token.trim() }));
       setToken("");
     } catch (failure) {
-      setTokenError(communityErrorText(failure));
+      setTokenError(failure);
     } finally {
       setSavingToken(false);
+    }
+  };
+
+  /** 错误块上的动作按钮（设计 §5.6）：按当前阶段把动作落到具体操作上。 */
+  const onErrorAction = (kind: CommunityErrorAction) => {
+    if (kind === "fill-token") {
+      setError(null);
+      tokenInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      tokenInputRef.current?.focus();
+      return;
+    }
+    if (kind === "edit-version") {
+      setError(null);
+      setPhase("form");
+      window.setTimeout(() => { versionInputRef.current?.focus(); versionInputRef.current?.select(); }, 0);
+      return;
+    }
+    if (kind === "pick-other-id") {
+      setError(null);
+      setPhase("form");
+      window.setTimeout(() => { idInputRef.current?.focus(); idInputRef.current?.select(); }, 0);
+      return;
+    }
+    if (kind === "refresh-index") {
+      void community.refresh().catch(() => {});
+      return;
+    }
+    if (kind === "start-over") {
+      setError(null);
+      setScanPreview(null);
+      setConfirmed({});
+      setPhase("check");
+      return;
+    }
+    if (kind === "retry") {
+      if (phase === "error") setAttempt((n) => n + 1);
+      else if (phase === "confirm" && scanPreview) void submit();
+      else void goConfirm();
     }
   };
 
@@ -297,7 +339,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         {back}
         <div className="plugin-connection bad" role="alert">
           <div className="plugin-connection-top"><Icon name="alert" size={16} /><span className="plugin-warn-head">{t("这个包生成不出来")}</span></div>
-          <div className="plugin-connection-detail">{error}</div>
+          <CommunityErrorBlock error={error} onAction={onErrorAction} compact />
         </div>
         <div className="plugin-actions">
           <button className="hob-btn" onClick={onClose}>{t("返回")}</button>
@@ -335,6 +377,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         </div>
         <div className="plugin-actions">
           <button className="hob-btn hob-btn-primary" onClick={onClose}>{t("完成")}</button>
+          {onAuthor ? <button className="hob-btn" onClick={onAuthor}>{t("管理我的发布")}</button> : null}
           <button className="hob-btn" onClick={() => { setChosen(null); setPreview(null); setResult(null); setTags([]); setPhase("pick"); }}>{t("再分享一个")}</button>
         </div>
       </div>
@@ -497,7 +540,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
           <div className="hobpack-note">{t("没有发现敏感信息，可以直接确认并发布。")}</div>
         )}
 
-        {error ? <div className="badline" role="alert">{error}</div> : null}
+        <CommunityErrorBlock error={error} onAction={onErrorAction} />
         {!allConfirmed ? (
           <div className="hobpack-note" role="status">{t("还有 {n} 条没有确认，全部勾选后才能发布。", { n: pendingCount })}</div>
         ) : null}
@@ -527,18 +570,19 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
           </div>
           <div className="community-token-row">
             <input
+              ref={tokenInputRef}
               className="field"
               type="password"
               autoComplete="off"
               placeholder={t("GitHub 个人访问令牌")}
               value={token}
-              onChange={(event) => { setToken(event.target.value); setTokenError(""); }}
+              onChange={(event) => { setToken(event.target.value); setTokenError(null); }}
             />
             <button type="button" className="hob-btn hob-btn-primary" disabled={!token.trim() || savingToken} onClick={() => void saveToken()}>
               {savingToken ? <Icon name="spin" size={14} className="spin" /> : null}{t("保存")}
             </button>
           </div>
-          {tokenError ? <div className="badline" role="alert">{tokenError}</div> : null}
+          <CommunityErrorBlock error={tokenError} onAction={(kind) => { if (kind === "retry") void saveToken(); else onErrorAction(kind); }} />
         </div>
       ) : null}
 
@@ -555,7 +599,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         </label>
         <label className="community-field">
           <span className="community-label">{t("标识")}<span className="community-count">{t("别人看到的是名称，这个是索引里的 id")}</span></span>
-          <input className="field mono" value={id} onChange={(event) => { setId(event.target.value); setIdTouched(true); }} placeholder="weekly-report" />
+          <input ref={idInputRef} className="field mono" value={id} onChange={(event) => { setId(event.target.value); setIdTouched(true); }} placeholder="weekly-report" />
           {fieldError("id") ? <span className="community-error">{fieldError("id")}</span> : null}
         </label>
         <div className="community-field-row">
@@ -597,7 +641,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         <div className="community-field-row">
           <label className="community-field">
             <span className="community-label">{t("版本")}</span>
-            <input className="field mono" value={version} onChange={(event) => setVersion(event.target.value)} placeholder="1.0.0" />
+            <input ref={versionInputRef} className="field mono" value={version} onChange={(event) => setVersion(event.target.value)} placeholder="1.0.0" />
             {fieldError("version") ? <span className="community-error">{fieldError("version")}</span> : null}
           </label>
           <label className="community-field">
@@ -617,7 +661,7 @@ export function CommunityShare({ target, onClose }: { target: Target | null; onC
         </label>
       </div>
 
-      {error ? <div className="badline" role="alert">{error}</div> : null}
+      <CommunityErrorBlock error={error} onAction={onErrorAction} />
 
       <div className="hobpack-submit">
         <button type="button" className="hob-btn" onClick={() => setPhase("check")}>{t("返回预检")}</button>

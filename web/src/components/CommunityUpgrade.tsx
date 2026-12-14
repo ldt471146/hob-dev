@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
 import type {
+  CommunityErrorAction,
   CommunityInstallView,
   CommunityRollbackResult,
   CommunityUpgradeDecision,
@@ -14,7 +15,7 @@ import { community } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtBytes, fmtWhen } from "../util.ts";
 import { setNotice } from "../store.ts";
-import { communityErrorText } from "./community-meta.ts";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import { refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
@@ -42,11 +43,11 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
   onBack: () => void;
   onOpenInstalled: () => void;
 }) {
-  const [load, setLoad] = useState<{ state: "loading" } | { state: "ok"; plan: CommunityUpgradePlan } | { state: "error"; error: string }>({ state: "loading" });
+  const [load, setLoad] = useState<{ state: "loading" } | { state: "ok"; plan: CommunityUpgradePlan } | { state: "error"; error: unknown }>({ state: "loading" });
   const [decisions, setDecisions] = useState<Record<string, CommunityUpgradeDecision>>({});
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<CommunityUpgradeResult | null>(null);
   const [installs, setInstalls] = useState<CommunityInstallView[]>([]);
   const [rolling, setRolling] = useState(false);
@@ -57,7 +58,7 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
     let live = true;
     setLoad({ state: "loading" });
     setResult(null);
-    setError("");
+    setError(null);
     setConfirming(false);
     setRollbackResult(null);
     void (async () => {
@@ -69,7 +70,7 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
         for (const item of plan.items) next[item.id] = item.defaultDecision;
         setDecisions(next);
       } catch (failure) {
-        if (live) setLoad({ state: "error", error: communityErrorText(failure) });
+        if (live) setLoad({ state: "error", error: failure });
       }
     })();
     return () => { live = false; };
@@ -93,7 +94,7 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
   const runUpgrade = async () => {
     if (!plan || busy) return;
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       const res = await community.upgrade(id, {
         packageSha256: plan.packageSha256,
@@ -104,10 +105,10 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
       setResult(res);
       setConfirming(false);
       if (res.ok) setNotice(t("已升级到 v{version}", { version: plan.to }));
-      else setError(res.error?.message ?? t("升级没有完成。"));
+      else setError(new Error(res.error?.message ?? t("升级没有完成。")));
       await reloadInstalls();
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -116,17 +117,34 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
   const runRollback = async (snapshotId: string) => {
     if (rolling) return;
     setRolling(true);
-    setError("");
+    setError(null);
     try {
       const res = await community.rollback(id, { snapshotId });
       setRollbackResult(res);
       setNotice(t("已回滚"));
       await reloadInstalls();
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setRolling(false);
     }
+  };
+
+  /** 错误块动作（设计 §5.6）：按当前页把动作落到重试计划 / 重试升级 / 刷新索引 / 跳「我安装的」。 */
+  const onErrorAction = (kind: CommunityErrorAction) => {
+    if (kind === "retry") {
+      if (load.state === "error") setAttempt((n) => n + 1);
+      else if (plan) void runUpgrade();
+      return;
+    }
+    if (kind === "refresh-index") {
+      void community.refresh().catch(() => {}).then(() => setAttempt((n) => n + 1));
+      return;
+    }
+    if (kind === "open-installed") { onOpenInstalled(); return; }
+    if (kind === "start-over") { onBack(); return; }
+    if (kind === "upgrade-hob") { setNotice(t("在「设置 → 关于」里检查更新并升级 Hob。")); return; }
+    if (kind === "restore-target") { setNotice(t("归档的助手/群可以先恢复回来，再重新升级。")); }
   };
 
   const back = <button type="button" className="plugin-back-link" onClick={onBack}><Icon name="left" size={15} />{t("返回")}</button>;
@@ -147,7 +165,7 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
         {back}
         <div className="plugin-connection bad" role="alert">
           <div className="plugin-connection-top"><Icon name="alert" size={16} /><span className="plugin-warn-head">{t("读不到升级计划")}</span></div>
-          <div className="plugin-connection-detail">{load.error}</div>
+          <CommunityErrorBlock error={load.error} compact onAction={onErrorAction} />
         </div>
         <div className="plugin-actions">
           <button className="hob-btn" onClick={onBack}>{t("返回")}</button>
@@ -204,7 +222,7 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
           {rollbackResult && rollbackResult.skipped.length ? (
             <div className="plugin-note">{t("快照里没有、本地新增的 {n} 项保留未动。", { n: rollbackResult.skipped.length })}</div>
           ) : null}
-          {error ? <div className="badline" role="alert">{error}</div> : null}
+          <CommunityErrorBlock error={error} onAction={onErrorAction} />
         </section>
       </div>
     );
@@ -323,7 +341,7 @@ export function CommunityUpgrade({ id, onBack, onOpenInstalled }: {
         </span>
       </div>
 
-      {error ? <div className="badline" role="alert">{error}</div> : null}
+      <CommunityErrorBlock error={error} onAction={onErrorAction} />
       {result && !result.ok ? (
         <div className="badline" role="alert">
           <div>{result.error?.message ?? t("升级没有完成。")}</div>

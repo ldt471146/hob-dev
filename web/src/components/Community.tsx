@@ -2,18 +2,20 @@
 // 以及点进去以后的详情 / 安装 / 投稿三个子页（子页接管内容区，和插件安装页的做法一致）。
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
-import type { CommunityKind, CommunityListResult, CommunitySort } from "../../../shared/community.ts";
+import type { CommunityErrorAction, CommunityKind, CommunityListResult, CommunitySort } from "../../../shared/community.ts";
 import { community } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { closeCommunityShare, useAppSelect, type State } from "../store.ts";
 import { Select } from "./Select.tsx";
+import { CommunityAuthor } from "./CommunityAuthor.tsx";
 import { CommunityDetail } from "./CommunityDetail.tsx";
+import { CommunityErrorBlock } from "./CommunityErrorBlock.tsx";
 import { CommunityInstall } from "./CommunityInstall.tsx";
 import { CommunityInstalled } from "./CommunityInstalled.tsx";
 import { CommunityShare } from "./CommunityShare.tsx";
 import { CommunityUpgrade } from "./CommunityUpgrade.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
-import { communityErrorText, communityInstalls, communityKindLabel, communityNewer, communityTagSplit, communityWhen } from "./community-meta.ts";
+import { communityInstalls, communityKindLabel, communityNewer, communityStatusLabel, communityTagSplit, communityWhen } from "./community-meta.ts";
 import { cachedCommunityInstalls, refreshCommunityInstalls } from "./community-store.ts";
 import "./hobpack.css";
 import "./community.css";
@@ -50,6 +52,7 @@ export function Community({ page, active = true, onSub, onNavigate }: {
   const [upgradeId, setUpgradeId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<{ kind: "assistant" | "group"; id: string } | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [authorOpen, setAuthorOpen] = useState(false);
   const [installTick, setInstallTick] = useState(0);
   const [sourceName, setSourceName] = useState<string | undefined>(undefined);
   const shareRequest = useAppSelect(pickShare);
@@ -69,15 +72,17 @@ export function Community({ page, active = true, onSub, onNavigate }: {
     setUpgradeId(null);
     setSharing(false);
     setShareTarget(null);
+    setAuthorOpen(false);
   }, [active]);
 
   useEffect(() => {
     if (upgradeId) onSub({ title: t("升级"), back: () => setUpgradeId(null) });
     else if (installId) onSub({ title: t("安装"), back: () => setInstallId(null) });
     else if (detailId) onSub({ title: t("包详情"), back: () => setDetailId(null) });
+    else if (authorOpen) onSub({ title: t("我发布的"), back: () => setAuthorOpen(false) });
     else if (sharing) onSub({ title: t("分享到社区"), back: () => setSharing(false) });
     else onSub(null);
-  }, [upgradeId, installId, detailId, sharing, onSub]);
+  }, [upgradeId, installId, detailId, sharing, authorOpen, onSub]);
 
   // 已安装标记：服务端账本（先做一次 localStorage 迁移）
   const [installs, setInstalls] = useState(() => cachedCommunityInstalls());
@@ -93,7 +98,17 @@ export function Community({ page, active = true, onSub, onNavigate }: {
   }, [installs]);
 
   if (sharing) {
-    return <CommunityShare target={shareTarget} onClose={() => { setSharing(false); setShareTarget(null); }} />;
+    return <CommunityShare target={shareTarget} onClose={() => { setSharing(false); setShareTarget(null); }} onAuthor={() => { setSharing(false); setShareTarget(null); setAuthorOpen(true); }} />;
+  }
+  if (authorOpen) {
+    return (
+      <CommunityAuthor
+        onBack={() => setAuthorOpen(false)}
+        onOpenDetail={(id) => { setAuthorOpen(false); setDetailId(id); }}
+        onShare={(target) => { setAuthorOpen(false); setShareTarget(target); setSharing(true); }}
+        onOpenInstalled={() => { setAuthorOpen(false); onNavigate("communityInstalled"); }}
+      />
+    );
   }
   if (upgradeId) {
     return (
@@ -141,16 +156,18 @@ export function Community({ page, active = true, onSub, onNavigate }: {
       installed={installed}
       onOpen={(id) => setDetailId(id)}
       onShare={() => { setShareTarget(null); setSharing(true); }}
+      onAuthor={() => setAuthorOpen(true)}
       onInstalled={() => onNavigate("communityInstalled")}
       onSnapshot={(name) => setSourceName((current) => (current === name ? current : name))}
     />
   );
 }
 
-function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
+function Discover({ installed, onOpen, onShare, onAuthor, onInstalled, onSnapshot }: {
   installed: Map<string, string>;
   onOpen: (id: string) => void;
   onShare: () => void;
+  onAuthor: () => void;
   onInstalled: () => void;
   /** 索引叫什么名字：「我安装的」里显示「来自 …」。 */
   onSnapshot: (name: string) => void;
@@ -158,7 +175,7 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
   const [items, setItems] = useState<CommunityListResult["items"]>(lastDiscover?.items ?? []);
   const [data, setData] = useState<CommunityListResult | null>(lastDiscover?.data ?? null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [query, setQuery] = useState(lastDiscover?.query ?? "");
   const [words, setWords] = useState(lastDiscover?.words ?? "");
   const [kind, setKind] = useState<KindFilter>(lastDiscover?.kind ?? "all");
@@ -190,16 +207,18 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
           sort,
           page,
           pageSize: 24,
+          // 下架的条目也拉回来：列表里灰显「已下架」，而不是直接消失
+          includeWithdrawn: true,
         });
         if (!live) return;
         setData(result);
         if (result.snapshot?.name) onSnapshot(result.snapshot.name);
         setItems((prev) => (page === 1 ? result.items : [...prev, ...result.items]));
-        setError("");
+        setError(null);
         // 第一页的结果存一份：面板被卸载（进详情、导入助手或群、手机「我安装的」）再回来时直接铺出来
         if (page === 1) lastDiscover = { query: words, words, kind, category, sort, items: result.items, data: result };
       } catch (failure) {
-        if (live) setError(communityErrorText(failure));
+        if (live) setError(failure);
       } finally {
         if (live) setLoading(false);
       }
@@ -213,10 +232,15 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
       await community.refresh();
       setTick((n) => n + 1);
     } catch (failure) {
-      setError(communityErrorText(failure));
+      setError(failure);
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const onErrorAction = (action: CommunityErrorAction) => {
+    if (action === "refresh-index") void refresh();
+    else setTick((n) => n + 1);
   };
 
   const filtered = Boolean(words) || kind !== "all" || category !== "all";
@@ -250,6 +274,9 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
           <button type="button" className="hob-icon-btn" title={t("刷新社区索引")} aria-label={t("刷新社区索引")} disabled={refreshing} onClick={() => void refresh()}>
             <Icon name={refreshing ? "spin" : "retry"} size={18} className={refreshing ? "spin" : undefined} />
           </button>
+          <button type="button" className="hob-btn community-author-btn" onClick={onAuthor}>
+            <Icon name="edit" size={14} />{t("我的发布")}
+          </button>
           <button type="button" className="hob-btn hob-btn-primary community-share-btn" onClick={onShare}>
             <Icon name="plus" size={15} />{t("投稿")}
           </button>
@@ -279,12 +306,7 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
           {snapshot.error ? ` ${snapshot.error}` : ""}
         </div>
       ) : null}
-      {error ? (
-        <div className="badline" role="alert">
-          {error}
-          <button type="button" className="hobpack-link community-inline-link" onClick={() => setTick((n) => n + 1)}>{t("重试")}</button>
-        </div>
-      ) : null}
+      <CommunityErrorBlock error={error} onAction={onErrorAction} />
 
       {loading && !items.length ? (
         <div className="community-grid" aria-busy="true">
@@ -336,9 +358,10 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
             const newer = mine ? communityNewer(item.version, mine) : false;
             const tags = communityTagSplit(item.tags);
             const installs = communityInstalls(item.installs);
+            const withdrawn = item.status !== "published";
             return (
               <div
-                className="community-card"
+                className={`community-card${withdrawn ? " withdrawn" : ""}`}
                 key={item.id}
                 role="button"
                 tabIndex={0}
@@ -352,6 +375,7 @@ function Discover({ installed, onOpen, onShare, onInstalled, onSnapshot }: {
                     <div className="community-card-meta">{item.author.name} · v{item.version}</div>
                   </div>
                   <span className="hobpack-kind community-card-kind">{communityKindLabel(item.kind)}</span>
+                  {withdrawn ? <span className="community-withdrawn-badge">{communityStatusLabel(item.status)}</span> : null}
                 </div>
                 <div className="community-card-desc">{item.summary || "\u00a0"}</div>
                 <div className="community-card-foot">

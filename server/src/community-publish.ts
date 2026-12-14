@@ -14,6 +14,8 @@ import {
   communityTagsOf,
   normalizeCommunityIndex,
   type CommunityInspection,
+  type CommunityMineEditResult,
+  type CommunityMinePatch,
   type CommunityPackageVersion,
   type CommunityPublishMetadata,
   type CommunityPublishPreview,
@@ -21,19 +23,30 @@ import {
   type CommunityPublishRequest,
   type CommunityPublishResult,
   type CommunityScanHit,
+  type CommunityVersionWithdrawResult,
   type CommunityWithdrawResult,
 } from "../../shared/community.ts";
 import { t } from "../../shared/i18n.ts";
 import { isSemver } from "../../shared/plugin-version.ts";
+import {
+  markPublishedVersionStatus,
+  normalizeMinePatch,
+  recordPublished,
+  requirePublishedRecord,
+  updatePublishedMeta,
+} from "./community-author.ts";
 import { CommunityError } from "./community-errors.ts";
 import { communityToken, type CommunityIndex } from "./community-index.ts";
 import { summarizePack } from "./community-package.ts";
 import { publicTextSections, scanPackForPublish } from "./community-publish-scan.ts";
 import { takeExport } from "./hobpack-export.ts";
 
-const API_BASE = "https://api.github.com";
-const UPLOAD_BASE = "https://uploads.github.com";
+const API_BASE_DEFAULT = "https://api.github.com";
+const UPLOAD_BASE_DEFAULT = "https://uploads.github.com";
 const INDEX_PATH = "index.json";
+/** 索引写入撞上并发（409）时最多重试几次；退避毫秒数（每次加一点抖动）。 */
+const INDEX_RETRY_MAX = 3;
+const INDEX_RETRY_DELAYS_MS = [300, 900, 2000];
 const DEFAULT_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 const DEFAULT_INDEX_NAME = "Hob 社区";
@@ -54,6 +67,11 @@ interface GitHubOptions {
   uploadTimeoutMs?: number;
   /** 本机助手名字：用于发布前扫描「提到了其他助手」（scope: publish）。 */
   localAssistantNames?: () => string[];
+  /** GitHub API / 上传地址：默认走真 GitHub，自测时指到本地 mock。 */
+  apiBase?: string;
+  uploadBase?: string;
+  /** 409 重试的退避毫秒数（测试里可以调小）。 */
+  retryDelaysMs?: number[];
 }
 
 interface RemoteIndex {
@@ -95,8 +113,13 @@ export class CommunityPublisher {
   private readonly timeoutMs: number;
   private readonly uploadTimeoutMs: number;
   private readonly localAssistantNames?: () => string[];
+  private readonly apiBase: string;
+  private readonly uploadBase: string;
+  private readonly retryDelaysMs: number[];
   /** 服务端记的 ackToken（短期过期）：只有本机预览发出的令牌才能通过。 */
   private readonly acks = new Map<string, PendingAck>();
+  /** 进程内互斥：publish / withdraw / edit / 单版本下架共用一条 Promise 链，避免本机并发自己踩自己。 */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(readonly home: string, private readonly index: CommunityIndex, options: GitHubOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? fetch;
@@ -104,6 +127,21 @@ export class CommunityPublisher {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.uploadTimeoutMs = options.uploadTimeoutMs ?? UPLOAD_TIMEOUT_MS;
     this.localAssistantNames = options.localAssistantNames;
+    this.apiBase = (options.apiBase ?? process.env.HOB_COMMUNITY_GITHUB_API ?? API_BASE_DEFAULT).replace(/\/+$/, "");
+    this.uploadBase = (options.uploadBase ?? process.env.HOB_COMMUNITY_GITHUB_UPLOAD ?? UPLOAD_BASE_DEFAULT).replace(/\/+$/, "");
+    this.retryDelaysMs = options.retryDelaysMs ?? INDEX_RETRY_DELAYS_MS;
+  }
+
+  /** 串行执行写操作（本机并发：第二个等第一个做完）。 */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   // ---------- 投稿 ----------
@@ -149,9 +187,13 @@ export class CommunityPublisher {
   }
 
   async publish(request: CommunityPublishRequest): Promise<CommunityPublishResult> {
+    return this.enqueue(() => this.publishNow(request));
+  }
+
+  private async publishNow(request: CommunityPublishRequest): Promise<CommunityPublishResult> {
     const settings = this.index.settings();
     const token = this.requireToken();
-    const { bytes } = this.resolveBytes(request);
+    const { bytes, source } = this.resolveBytes(request);
     if (bytes.byteLength > COMMUNITY_PACKAGE_MAX_BYTES) throw new CommunityError(413, COMMUNITY_ERROR_CODES.tooLarge, t("包太大了，最多 10 MiB。"));
     const sha256 = sha256Hex(bytes);
     let pack;
@@ -175,6 +217,24 @@ export class CommunityPublisher {
     const scan = scanPackForPublish(bytes, { foreignNames: this.foreignNames(pack) });
     this.verifyScanAck(sha256, scan.hits, scan.counts, request.metadata?.scanAck);
 
+    const ledgerVersionBase = {
+      version: meta.version,
+      sha256,
+      size: bytes.byteLength,
+      releaseTag: `${id}-v${meta.version}`,
+      publishedAt: new Date(this.now()).toISOString(),
+      lastSeenStatus: "published" as const,
+    };
+    const ledgerMeta = {
+      summary: meta.summary,
+      tags: meta.tags,
+      author: meta.author,
+      category: meta.category,
+      license: meta.license,
+      ...(meta.sourceUrl ? { sourceUrl: meta.sourceUrl } : {}),
+    };
+
+    // 预检查（只为幂等和快速失败，不作为并发下的最终判断——最终判断在 updateIndex 的 mutate 里）
     const remote = await this.readIndex(token, settings.repo, settings.branch);
     const sameId = remote.packages.filter((entry) => entry.id.toLowerCase() === id.toLowerCase());
     if (sameId.length && sameId[0]!.kind !== kind) {
@@ -186,6 +246,7 @@ export class CommunityPublisher {
         throw new CommunityError(409, COMMUNITY_ERROR_CODES.versionConflict, t("版本 {version} 已经下架，同一个版本号不能再发布；请把版本号改大。", { version: meta.version }));
       }
       if (sameVersion.sha256 === sha256) {
+        recordPublished(this.home, { id, name: meta.name, kind, ...(source ? { source } : {}), repo: settings.repo, version: ledgerVersionBase, meta: ledgerMeta });
         return {
           id,
           version: meta.version,
@@ -200,8 +261,8 @@ export class CommunityPublisher {
       throw new CommunityError(409, COMMUNITY_ERROR_CODES.versionConflict, t("版本 {version} 已经发布过了，同一个版本号不能换包内容；请把版本号改大。", { version: meta.version }));
     }
 
-    const nowIso = new Date(this.now()).toISOString();
-    const tag = `${id}-v${meta.version}`;
+    const nowIso = ledgerVersionBase.publishedAt;
+    const tag = ledgerVersionBase.releaseTag;
     const release = await this.ensureRelease(token, settings.repo, tag, `${meta.name} ${meta.version}`, meta.releaseNotes ?? "");
     const asset = await this.uploadAsset(token, settings.repo, release.id, `${id}-${meta.version}.hobpack`, bytes);
 
@@ -227,10 +288,48 @@ export class CommunityPublisher {
       ...(meta.releaseNotes ? { releaseNotes: meta.releaseNotes } : {}),
     };
 
-    await this.updateIndex(token, settings.repo, settings.branch, (packages) => {
-      const kept = packages.filter((item) => !(isObject(item) && typeof item.id === "string" && item.id.toLowerCase() === id.toLowerCase() && item.version === meta.version));
-      return [...kept, entry];
-    }, `community: publish ${id} ${meta.version}`);
+    // 校验在 mutate 里、对刚读到的索引做：409 重读后再判断一次，同 (id, version) 不会写进两条不同哈希的记录
+    const outcome = await this.updateIndex<{ alreadyPublished: boolean; entry: CommunityPackageVersion }>(
+      token,
+      settings.repo,
+      settings.branch,
+      (packages, _doc, fresh) => {
+        const freshSameId = fresh.packages.filter((item) => item.id.toLowerCase() === id.toLowerCase());
+        if (freshSameId.length && freshSameId[0]!.kind !== kind) {
+          throw new CommunityError(409, COMMUNITY_ERROR_CODES.idConflict, t("这个包标识已经被另一类包占用了。"));
+        }
+        const conflict = freshSameId.find((item) => item.version === meta.version);
+        if (conflict) {
+          if (conflict.status !== "published") {
+            throw new CommunityError(409, COMMUNITY_ERROR_CODES.versionConflict, t("版本 {version} 已经下架，同一个版本号不能再发布；请把版本号改大。", { version: meta.version }));
+          }
+          if (conflict.sha256 === sha256) return { packages, result: { alreadyPublished: true, entry: conflict }, skipWrite: true };
+          throw new CommunityError(409, COMMUNITY_ERROR_CODES.versionConflict, t("版本 {version} 已经发布过了，同一个版本号不能换包内容；请把版本号改大。", { version: meta.version }));
+        }
+        const kept = packages.filter((item) => !(isObject(item) && typeof item.id === "string" && item.id.toLowerCase() === id.toLowerCase() && item.version === meta.version));
+        return {
+          packages: [...kept, entry],
+          result: { alreadyPublished: false, entry },
+          verify: (after) => {
+            const written = after.packages.filter((item) => item.id.toLowerCase() === id.toLowerCase() && item.version === meta.version);
+            if (written.length !== 1 || written[0]!.sha256 !== sha256) {
+              throw new CommunityError(409, COMMUNITY_ERROR_CODES.indexConflict, t("索引写完后校验没通过：这个版本没有唯一写入，请刷新索引后再试。"));
+            }
+          },
+        };
+      },
+      `community: publish ${id} ${meta.version}`,
+    );
+
+    recordPublished(this.home, {
+      id,
+      name: meta.name,
+      kind,
+      ...(source ? { source } : {}),
+      repo: settings.repo,
+      version: { ...ledgerVersionBase, releaseId: release.id, assetId: asset.id, releaseUrl: release.html_url },
+      meta: ledgerMeta,
+    });
 
     this.index.invalidate();
     const snapshot = await this.index.snapshot({ force: true }).then(() => this.index.currentSnapshot()).catch(() => null);
@@ -240,10 +339,10 @@ export class CommunityPublisher {
       kind,
       sha256,
       size: bytes.byteLength,
-      downloadUrl: entry.downloadUrl,
+      downloadUrl: outcome.entry.downloadUrl,
       releaseUrl: release.html_url,
-      alreadyPublished: false,
-      entry,
+      alreadyPublished: outcome.alreadyPublished,
+      entry: outcome.entry,
       ...(snapshot ? { snapshot } : {}),
     };
   }
@@ -251,6 +350,10 @@ export class CommunityPublisher {
   // ---------- 下架 ----------
 
   async withdraw(id: string): Promise<CommunityWithdrawResult> {
+    return this.enqueue(() => this.withdrawNow(id));
+  }
+
+  private async withdrawNow(id: string): Promise<CommunityWithdrawResult> {
     const settings = this.index.settings();
     const token = this.requireToken();
     if (!communityIdValid(id)) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("包标识不合法。"));
@@ -261,13 +364,133 @@ export class CommunityPublisher {
     const pending = matches.some((item) => isObject(item) && item.status !== "withdrawn");
     if (!pending) return { id, status: "withdrawn", versions, alreadyWithdrawn: true };
     const nowIso = new Date(this.now()).toISOString();
-    await this.updateIndex(token, settings.repo, settings.branch, (packages) => packages.map((item) => (
-      isObject(item) && typeof item.id === "string" && item.id.toLowerCase() === id.toLowerCase()
-        ? { ...item, status: "withdrawn", updatedAt: nowIso }
-        : item
-    )), `community: withdraw ${id}`);
+    await this.updateIndex<{ updated: number }>(token, settings.repo, settings.branch, (packages) => {
+      let updated = 0;
+      const next = packages.map((item) => {
+        if (!(isObject(item) && typeof item.id === "string" && item.id.toLowerCase() === id.toLowerCase())) return item;
+        updated += 1;
+        return { ...item, status: "withdrawn", updatedAt: nowIso };
+      });
+      return {
+        packages: next,
+        result: { updated },
+        verify: (after) => {
+          const written = after.packages.filter((item) => item.id.toLowerCase() === id.toLowerCase());
+          if (!written.length || written.some((item) => item.status === "published")) {
+            throw new CommunityError(409, COMMUNITY_ERROR_CODES.indexConflict, t("索引写完后校验没通过：下架状态没有写进去，请刷新索引后再试。"));
+          }
+        },
+      };
+    }, `community: withdraw ${id}`);
+    for (const version of versions) markPublishedVersionStatus(this.home, id, version, "withdrawn");
     this.index.invalidate();
     return { id, status: "withdrawn", versions, alreadyWithdrawn: false };
+  }
+
+  // ---------- 作者管理（设计 §3.6） ----------
+
+  /** 改元数据：只改所有版本共有的字段，版本号 / 哈希 / 状态 / 发布时间原样保留。 */
+  async editMetadata(id: string, rawPatch: unknown): Promise<CommunityMineEditResult> {
+    return this.enqueue(() => this.editMetadataNow(id, rawPatch));
+  }
+
+  private async editMetadataNow(id: string, rawPatch: unknown): Promise<CommunityMineEditResult> {
+    if (!communityIdValid(id)) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("包标识不合法。"));
+    requirePublishedRecord(this.home, id);
+    const patch = normalizeMinePatch(rawPatch);
+    const settings = this.index.settings();
+    const token = this.requireToken();
+    const nowIso = new Date(this.now()).toISOString();
+    const ledgerId = requirePublishedRecord(this.home, id).id;
+
+    const fields: Record<string, unknown> = {};
+    if (patch.name !== undefined) fields.name = patch.name;
+    if (patch.summary !== undefined) fields.summary = patch.summary;
+    if (patch.category !== undefined) fields.category = patch.category;
+    if (patch.tags !== undefined) fields.tags = patch.tags;
+    if (patch.license !== undefined) fields.license = patch.license;
+    if (patch.author !== undefined) fields.author = { name: patch.author };
+    if (patch.sourceUrl !== undefined) fields.sourceUrl = patch.sourceUrl || undefined;
+
+    const outcome = await this.updateIndex<{ updated: number }>(token, settings.repo, settings.branch, (packages) => {
+      let updated = 0;
+      const next = packages.map((item) => {
+        if (!(isObject(item) && typeof item.id === "string" && item.id.toLowerCase() === id.toLowerCase())) return item;
+        updated += 1;
+        const merged: Record<string, unknown> = { ...item, updatedAt: nowIso };
+        for (const [key, value] of Object.entries(fields)) {
+          if (value === undefined) delete merged[key];
+          else merged[key] = value;
+        }
+        return merged;
+      });
+      if (!updated) throw new CommunityError(404, COMMUNITY_ERROR_CODES.notFound, t("索引里没有这个包。"));
+      return {
+        packages: next,
+        result: { updated },
+        verify: (after) => {
+          const written = after.packages.filter((item) => item.id.toLowerCase() === id.toLowerCase());
+          if (written.length !== updated) {
+            throw new CommunityError(409, COMMUNITY_ERROR_CODES.indexConflict, t("索引写完后校验没通过：改动的条目数对不上，请刷新索引后再试。"));
+          }
+          const mismatch = written.some((item) => (
+            (patch.name !== undefined && item.name !== patch.name)
+            || (patch.summary !== undefined && item.summary !== patch.summary)
+            || (patch.category !== undefined && item.category !== patch.category)
+            || (patch.license !== undefined && item.license !== patch.license)
+            || (patch.tags !== undefined && item.tags.join("\u0000") !== patch.tags.join("\u0000"))
+            || (patch.author !== undefined && item.author.name !== patch.author)
+            || (patch.sourceUrl !== undefined && (item.sourceUrl ?? "") !== patch.sourceUrl)
+          ));
+          if (mismatch) throw new CommunityError(409, COMMUNITY_ERROR_CODES.indexConflict, t("索引写完后校验没通过：元数据没有写进去，请刷新索引后再试。"));
+        },
+      };
+    }, `community: edit ${id}`);
+
+    updatePublishedMeta(this.home, ledgerId, patch, nowIso);
+    this.index.invalidate();
+    const snapshot = await this.index.snapshot({ force: true }).then(() => this.index.currentSnapshot()).catch(() => null);
+    return { updated: outcome.updated, ...(snapshot ? { snapshot } : {}) };
+  }
+
+  /** 单版本下架：只把匹配 (id, version) 的那一条 status 改成 withdrawn，其它版本不动。 */
+  async withdrawVersion(id: string, version: string): Promise<CommunityVersionWithdrawResult> {
+    return this.enqueue(() => this.withdrawVersionNow(id, version));
+  }
+
+  private async withdrawVersionNow(id: string, version: string): Promise<CommunityVersionWithdrawResult> {
+    if (!communityIdValid(id)) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("包标识不合法。"));
+    const target = version.trim();
+    if (!target) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("缺少版本号。"));
+    requirePublishedRecord(this.home, id);
+    const settings = this.index.settings();
+    const token = this.requireToken();
+    const nowIso = new Date(this.now()).toISOString();
+
+    const outcome = await this.updateIndex<{ alreadyWithdrawn: boolean }>(token, settings.repo, settings.branch, (packages, _doc, fresh) => {
+      const matches = fresh.packages.filter((item) => item.id.toLowerCase() === id.toLowerCase() && item.version === target);
+      if (!matches.length) throw new CommunityError(404, COMMUNITY_ERROR_CODES.notFound, t("索引里没有这个版本。"));
+      if (matches.every((item) => item.status !== "published")) return { packages, result: { alreadyWithdrawn: true }, skipWrite: true };
+      const next = packages.map((item) => (
+        isObject(item) && typeof item.id === "string" && item.id.toLowerCase() === id.toLowerCase() && item.version === target
+          ? { ...item, status: "withdrawn", updatedAt: nowIso }
+          : item
+      ));
+      return {
+        packages: next,
+        result: { alreadyWithdrawn: false },
+        verify: (after) => {
+          const written = after.packages.filter((item) => item.id.toLowerCase() === id.toLowerCase() && item.version === target);
+          if (written.length !== 1 || written[0]!.status !== "withdrawn") {
+            throw new CommunityError(409, COMMUNITY_ERROR_CODES.indexConflict, t("索引写完后校验没通过：下架状态没有写进去，请刷新索引后再试。"));
+          }
+        },
+      };
+    }, `community: withdraw ${id} ${target}`);
+
+    if (!outcome.alreadyWithdrawn) markPublishedVersionStatus(this.home, id, target, "withdrawn");
+    this.index.invalidate();
+    return { id, version: target, status: "withdrawn", alreadyWithdrawn: outcome.alreadyWithdrawn };
   }
 
   // ---------- 元数据 ----------
@@ -316,11 +539,11 @@ export class CommunityPublisher {
     return { ...(id ? { id } : {}), name, summary, author, version, category, tags, license, ...(sourceUrl ? { sourceUrl } : {}), ...(releaseNotes ? { releaseNotes } : {}) };
   }
 
-  private resolveBytes(request: { exportId?: string; packageBase64?: string }): { bytes: Uint8Array } {
+  private resolveBytes(request: { exportId?: string; packageBase64?: string }): { bytes: Uint8Array; source?: { kind: "assistant" | "group"; id: string; name: string } } {
     if (request.exportId) {
       const snapshot = takeExport(request.exportId);
       if (!snapshot) throw new CommunityError(410, COMMUNITY_ERROR_CODES.exportExpired, t("导出快照已过期，请重新导出再投稿。"));
-      return { bytes: snapshot.bytes };
+      return { bytes: snapshot.bytes, ...(snapshot.source ? { source: snapshot.source } : {}) };
     }
     if (typeof request.packageBase64 === "string" && request.packageBase64.trim()) {
       const bytes = Buffer.from(request.packageBase64, "base64");
@@ -408,13 +631,16 @@ export class CommunityPublisher {
     if (!response.ok) {
       const detail = isObject(data) && typeof data.message === "string" ? data.message : `HTTP ${response.status}`;
       const status = response.status === 401 || response.status === 403 ? 400 : 502;
-      throw new CommunityError(status, COMMUNITY_ERROR_CODES.githubFailed, t("GitHub 接口失败（HTTP {status}）：{detail}", { status: response.status, detail: detail.slice(0, 300) }));
+      const message = t("GitHub 接口失败（HTTP {status}）：{detail}", { status: response.status, detail: detail.slice(0, 300) });
+      // 409 = sha 不匹配 / 并发写：带上 githubStatus，updateIndex 据此重读重试
+      if (response.status === 409) throw new CommunityError(409, COMMUNITY_ERROR_CODES.githubFailed, message, { githubStatus: 409 });
+      throw new CommunityError(status, COMMUNITY_ERROR_CODES.githubFailed, message);
     }
     return { status: response.status, data: data as T | null, headers: response.headers };
   }
 
   private async readIndex(token: string, repo: string, branch: string): Promise<RemoteIndex> {
-    const url = `${API_BASE}/repos/${repo}/contents/${INDEX_PATH}?ref=${encodeURIComponent(branch)}`;
+    const url = `${this.apiBase}/repos/${repo}/contents/${INDEX_PATH}?ref=${encodeURIComponent(branch)}`;
     const result = await this.request<{ sha?: string; content?: string; encoding?: string }>(token, "GET", url);
     if (result.status === 404) {
       return { sha: "", doc: { name: DEFAULT_INDEX_NAME, version: 1 }, rawPackages: [], packages: [] };
@@ -434,18 +660,31 @@ export class CommunityPublisher {
     return { sha: data.sha, doc, rawPackages, packages: normalizeCommunityIndex(doc).packages };
   }
 
-  /** 写回 index.json：带 sha 防并发覆盖；撞上并发改过一次就重读重试一次。 */
-  private async updateIndex(token: string, repo: string, branch: string, mutate: (packages: unknown[]) => unknown[], message: string): Promise<void> {
+  /**
+   * 写回 index.json（设计 §2.6）：
+   * - 每次尝试都重新读索引，mutate 对「刚读到的」这份做判断（校验在重试循环内，消除 TOCTOU）；
+   * - mutate 抛错（类型冲突 / 版本冲突 / 404）直接透传，不重试；
+   * - 409 最多重试 3 次，退避 300/900/2000 ms + 抖动；还冲突就报 COMMUNITY_INDEX_CONFLICT；
+   * - PUT 成功后按 verify（若给了）再 GET 一次核对写入结果，不一致报 COMMUNITY_INDEX_CONFLICT。
+   */
+  private async updateIndex<T>(
+    token: string,
+    repo: string,
+    branch: string,
+    mutate: (packages: unknown[], doc: Record<string, unknown>, fresh: RemoteIndex) => { packages: unknown[]; result: T; verify?: (after: RemoteIndex) => void; skipWrite?: boolean },
+    message: string,
+  ): Promise<T> {
     let attempt = 0;
     while (true) {
       const remote = await this.readIndex(token, repo, branch);
-      const packages = mutate(remote.rawPackages);
+      const mutation = mutate(remote.rawPackages, remote.doc, remote);
+      if (mutation.skipWrite) return mutation.result;
       const doc: Record<string, unknown> = {
         ...remote.doc,
         name: typeof remote.doc.name === "string" && remote.doc.name.trim() ? remote.doc.name : DEFAULT_INDEX_NAME,
         version: typeof remote.doc.version === "number" ? remote.doc.version : 1,
         updatedAt: new Date(this.now()).toISOString(),
-        packages,
+        packages: mutation.packages,
       };
       const body: Record<string, unknown> = {
         message,
@@ -454,23 +693,32 @@ export class CommunityPublisher {
         ...(remote.sha ? { sha: remote.sha } : {}),
       };
       try {
-        await this.request(token, "PUT", `${API_BASE}/repos/${repo}/contents/${INDEX_PATH}`, body);
-        return;
+        await this.request(token, "PUT", `${this.apiBase}/repos/${repo}/contents/${INDEX_PATH}`, body);
       } catch (error) {
-        // 409 = 别人先改了（sha 不匹配）：重读一次再写
-        if (attempt === 0 && error instanceof CommunityError && error.code === COMMUNITY_ERROR_CODES.githubFailed && /409|conflict/i.test(error.message)) {
+        const conflict = error instanceof CommunityError && error.extra?.githubStatus === 409;
+        if (conflict && attempt < INDEX_RETRY_MAX) {
+          const base = this.retryDelaysMs[attempt] ?? INDEX_RETRY_DELAYS_MS[Math.min(attempt, INDEX_RETRY_DELAYS_MS.length - 1)] ?? 0;
           attempt += 1;
+          await this.sleep(base > 0 ? base + Math.floor(Math.random() * base * 0.3) : 0);
           continue;
+        }
+        if (conflict) {
+          throw new CommunityError(409, COMMUNITY_ERROR_CODES.indexConflict, t("索引被同时改了，重试 {n} 次也没成功；请刷新索引后再试。", { n: INDEX_RETRY_MAX }));
         }
         throw error;
       }
+      if (mutation.verify) {
+        const after = await this.readIndex(token, repo, branch);
+        mutation.verify(after);
+      }
+      return mutation.result;
     }
   }
 
   private async ensureRelease(token: string, repo: string, tag: string, name: string, body: string): Promise<GitHubRelease> {
-    const existing = await this.request<GitHubRelease>(token, "GET", `${API_BASE}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
+    const existing = await this.request<GitHubRelease>(token, "GET", `${this.apiBase}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
     if (existing.status !== 404 && existing.data && typeof existing.data.id === "number") return existing.data;
-    const created = await this.request<GitHubRelease>(token, "POST", `${API_BASE}/repos/${repo}/releases`, {
+    const created = await this.request<GitHubRelease>(token, "POST", `${this.apiBase}/repos/${repo}/releases`, {
       tag_name: tag,
       name,
       body: body || undefined,
@@ -485,15 +733,15 @@ export class CommunityPublisher {
 
   /** 上传附件：同名附件先删掉再传（重试不会撞名，也不会留两份）。 */
   private async uploadAsset(token: string, repo: string, releaseId: number, name: string, bytes: Uint8Array): Promise<GitHubAsset> {
-    const assets = await this.request<GitHubAsset[]>(token, "GET", `${API_BASE}/repos/${repo}/releases/${releaseId}/assets?per_page=100`);
+    const assets = await this.request<GitHubAsset[]>(token, "GET", `${this.apiBase}/repos/${repo}/releases/${releaseId}/assets?per_page=100`);
     if (Array.isArray(assets.data)) {
       for (const asset of assets.data) {
         if (asset && asset.name === name && typeof asset.id === "number") {
-          await this.request(token, "DELETE", `${API_BASE}/repos/${repo}/releases/assets/${asset.id}`);
+          await this.request(token, "DELETE", `${this.apiBase}/repos/${repo}/releases/assets/${asset.id}`);
         }
       }
     }
-    const uploaded = await this.request<GitHubAsset>(token, "POST", `${UPLOAD_BASE}/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`, undefined, {
+    const uploaded = await this.request<GitHubAsset>(token, "POST", `${this.uploadBase}/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`, undefined, {
       timeoutMs: this.uploadTimeoutMs,
       contentType: "application/zip",
       raw: bytes,

@@ -24,6 +24,7 @@ import {
 import { t } from "../../shared/i18n.ts";
 import { CommunityError } from "./community-errors.ts";
 import { communityToken } from "./community-index.ts";
+import { authorMine } from "./community-author.ts";
 import { activateInstallSkill } from "./community-activate.ts";
 import { importLocalInstalls, installsView, mergeInstallMemory, removeInstall } from "./community-installs.ts";
 import { uninstallInstall } from "./community-uninstall.ts";
@@ -220,6 +221,40 @@ export function mountCommunityRoutes(app: Hono, runtime: HobRuntime): void {
     if (blocked) return blocked;
     try {
       return c.json(await runtime.communityPublisher.withdraw(c.req.param("id")), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // ---------- 作者管理（设计 §3.6） ----------
+
+  // 我发布的：本地发布账本 ∩ 索引（索引拿不到时用账本兜底并标 stale）
+  app.get("/api/community/mine", async (c) => {
+    try {
+      return c.json(await authorMine(runtime), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 改元数据：只改所有版本共有的字段（简介 / 标签 / 分类 / 来源链接 / 名称 / 许可证 / 作者）
+  app.patch("/api/community/mine/:id", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    const body = await c.req.json().catch(() => null);
+    try {
+      return c.json(await runtime.communityPublisher.editMetadata(c.req.param("id"), body), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
+  // 单版本下架：只撤指定版本，不是整个 id
+  app.post("/api/community/mine/:id/versions/:version/withdraw", async (c) => {
+    const blocked = guard(c);
+    if (blocked) return blocked;
+    try {
+      return c.json(await runtime.communityPublisher.withdrawVersion(c.req.param("id"), c.req.param("version")), 200, NO_STORE);
     } catch (error) {
       return mapError(c, error);
     }
