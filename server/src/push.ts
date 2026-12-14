@@ -3,7 +3,8 @@ import { t } from "../../shared/i18n.ts";
 import { plainText } from "../../shared/plain-text.ts";
 import { conversationTarget } from "../../shared/push-target.ts";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type {
@@ -292,7 +293,7 @@ export class PushService {
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
     chmodSync(tmp, 0o600);
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
   }
 
   private subject(): string {

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SESSION_ID, isValidSessionId } from "../../shared/sessions.ts";
@@ -277,7 +278,7 @@ export const LEGACY_MODEL_KEYS = ["routerModel", "routerThinking", "workerModel"
 function writeAtomic(path: string, text: string): void {
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** 布尔环境变量：没设返回 undefined（好让调用方回落到配置文件），设了就按 1/true/yes/on 判定。 */

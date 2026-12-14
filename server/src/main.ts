@@ -5,6 +5,8 @@ import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { engineDir, loadConfig, resolveHome } from "./config.ts";
+import { installRenameRetry } from "./fs-retry.ts";
+import { oneDriveWarning } from "./home-warning.ts";
 import { startCleanupSchedule } from "./cleanup.ts";
 import { createApp } from "./http.ts";
 import { prepareHome } from "./layout.ts";
@@ -60,7 +62,10 @@ export function attachWebSockets(server: ReturnType<typeof serve>, runtime: HobR
 
 /** 起一个 Hob 进程内全部服务（HTTP + Router + 任务 + 定时）。试跑和测试都走这里。 */
 export async function startHob(options: StartOptions = {}): Promise<HobServer> {
+  installRenameRetry();
   const home = options.home ?? resolveHome();
+  const homeWarning = oneDriveWarning(home);
+  if (homeWarning) console.warn(homeWarning);
   // 从 boot.ts 进来时已经迁过（幂等）；直接从 main 起的路径也补上
   prepareHome(home);
   ensurePlaywrightCli(engineDir(home));

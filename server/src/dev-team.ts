@@ -1,7 +1,8 @@
 // 自带的「敏捷团队」：第一次启动时建 5 个收起的助手和一个群。
 // 只建一次：标记写在 system/seeded.json；用户删了、归档了都不补回来。
 // 这 5 个是 hidden，平时从群成员里找；主助手的提示词只列没收起的助手，不会把它们当成转交对象。
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locale } from "../../shared/i18n.ts";
@@ -231,7 +232,7 @@ function writeSeeded(home: string, value: SeededFile): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify({ ...readSeeded(home), ...value }, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** 已经在用的 id：还在的助手和归档了的助手都算，复用会和归档目录里的同名 id 撞上。 */

@@ -2,7 +2,8 @@
 // 一个助手看得到哪些技能、每份能不能改，只在这里算；提示词、任务、改删都用这一份。
 import { loadSkillsFromDir, type Skill } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillSource, SkillView, VisibleSkill } from "../../shared/skills.ts";
@@ -40,7 +41,7 @@ export function syncGeneralIndex(dir: string): void {
     if (name !== entry.name) {
       const target = join(root, name);
       if (existsSync(target)) { console.error(`技能「${entry.name}」的 name 是 ${name}，但已经有同名目录了，跳过`); continue; }
-      renameSync(join(root, entry.name), target);
+      renameSyncWithRetry(join(root, entry.name), target);
       file = join(target, "SKILL.md");
     }
     const at = statSync(file).mtime.toISOString();
@@ -307,15 +308,15 @@ export function importSkills(home: string, source: SkillImportSource, ids: strin
         for (const old of versions.slice(5)) rmSync(join(history, String(old)), { recursive: true, force: true });
         // 先换到旁边的备份名下，再把新的换进去：换不进去就把旧的放回原样
         backup = join(destination, `.backup-${basename(stage)}`);
-        renameSync(target, backup);
+        renameSyncWithRetry(target, backup);
       }
-      try { renameSync(stage, target); }
+      try { renameSyncWithRetry(stage, target); }
       catch (error) {
-        if (backup && !existsSync(target)) renameSync(backup, target);
+        if (backup && !existsSync(target)) renameSyncWithRetry(backup, target);
         throw error;
       }
       if (backup) {
-        if (existsSync(join(backup, ".history"))) renameSync(join(backup, ".history"), join(target, ".history"));
+        if (existsSync(join(backup, ".history"))) renameSyncWithRetry(join(backup, ".history"), join(target, ".history"));
         rmSync(backup, { recursive: true, force: true });
       }
       result.imported.push(id);

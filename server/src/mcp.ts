@@ -2,7 +2,8 @@
 // 在会话启动时连服务）。设置页的所有接口都经过这里；密钥（环境变量 / 请求头的值）只在
 // 本模块和文件之间流动，接口只回「已设置」或不含密钥的整值 ${VAR} / !command 引用。
 import { exec as execCallback } from "node:child_process";
-import { lstatSync, mkdirSync, openSync, closeSync, existsSync, readFileSync, renameSync, rmSync, writeSync, fsyncSync } from "node:fs";
+import { lstatSync, mkdirSync, openSync, closeSync, existsSync, readFileSync, rmSync, writeSync, fsyncSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -245,7 +246,7 @@ function writeDoc(path: string, doc: McpDoc): void {
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, path);
+    renameSyncWithRetry(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });
     if (error instanceof McpFileError) throw error;

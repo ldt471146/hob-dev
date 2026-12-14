@@ -1,7 +1,8 @@
 // 对话里的图片缩略图：长边 720px 的 JPEG/PNG，按（路径、大小、修改时间）缓存在 HOB_HOME/cache/thumbs。
 // 对话列表只拉缩略图，点开预览才拉原图。原图本来就小、GIF（可能是动图）、缩不了的，都直接给原图。
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 
@@ -44,6 +45,6 @@ async function make(dir: string, key: string, file: { path: string; mime: string
   // 先写临时文件再改名：并发读到的不会是半截图
   const tmp = `${target}.${process.pid}.tmp`;
   writeFileSync(tmp, data);
-  renameSync(tmp, target);
+  renameSyncWithRetry(tmp, target);
   return { data, mime: resized.mimeType };
 }

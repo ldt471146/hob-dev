@@ -1,6 +1,7 @@
 // 服务商：设置里只放不敏感的部分，Key 存 HOB_HOME/secrets.json（键名 provider:<id>），任何接口都不回显。
 // 内置服务商（引擎自带模型目录）只填 Key；兼容接口带上地址、协议和模型列表，注册进引擎。
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname } from "node:path";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
@@ -471,7 +472,7 @@ export class ProviderService {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, text);
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
     this.appliedOverrides = text;
     await runtime.refresh();
   }

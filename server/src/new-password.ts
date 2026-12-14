@@ -3,7 +3,8 @@ import type { HobRuntime } from "./runtime.ts";
 import { credentialCandidates, inspectCurrentPage, pageInfo, type PageInfo } from "./login.ts";
 import { DesktopToolSession, rememberFilledSecret } from "./desktop-tools.ts";
 import { displayHostOf, parseUrl, portOfUrl, urisMatchUrl } from "./uri-match.ts";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 
 const MAX_RECENT_AGE = 30 * 60 * 1000;
@@ -34,7 +35,7 @@ function writeRecent(home: string, entries: RecentPasswordSave[]): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temp, path);
+  renameSyncWithRetry(temp, path);
 }
 
 function rememberRecent(home: string, entry: Omit<RecentPasswordSave, "at">): void {

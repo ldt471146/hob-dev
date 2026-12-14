@@ -8,6 +8,9 @@
 .plugin-source-meta { flex: 1; min-width: 0; margin-left: auto; color: var(--text3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .plugin-source-error { color: var(--danger); }
 .plugin-source-input { width: 100%; box-sizing: border-box; margin-top: 20px; }
+.plugin-source-edit { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.plugin-source-edit .plugin-source-input { margin-top: 0; flex: 1; min-width: 0; }
+.plugin-source-edit .hob-btn { flex: none; }
 .plugin-list-row:has(.badline) { opacity: .6; }
 .plugin-navrow { gap: 10px; min-height: 52px; }
 .plugin-navrow .plugin-icon { width: 36px; height: 36px; border-radius: 10px; }

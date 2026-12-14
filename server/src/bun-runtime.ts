@@ -2,7 +2,8 @@
 // 用 Bun 装固定版本的 OpenCode 供应商插件包并校验 sha512 integrity。
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -305,7 +306,7 @@ export class BunRuntime {
     try {
       writeFileSync(tmp, binary, { mode: 0o755 });
       if (process.platform !== "win32") chmodSync(tmp, 0o755);
-      renameSync(tmp, dest);
+      renameSyncWithRetry(tmp, dest);
     } finally {
       rmSync(tmp, { force: true });
     }
@@ -424,13 +425,13 @@ export class BunRuntime {
 
         let movedOld = false;
         if (existsSync(target)) {
-          renameSync(target, backup);
+          renameSyncWithRetry(target, backup);
           movedOld = true;
         }
         try {
-          renameSync(staging, target);
+          renameSyncWithRetry(staging, target);
         } catch (error) {
-          if (movedOld) renameSync(backup, target);
+          if (movedOld) renameSyncWithRetry(backup, target);
           throw error;
         }
         rmSync(backup, { recursive: true, force: true });

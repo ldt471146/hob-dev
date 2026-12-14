@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { basename, dirname, join } from "node:path";
 import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
 import { newId } from "./ids.ts";
@@ -86,7 +87,7 @@ export function writeRewindFiles(changes: { file: string; lines: unknown[] }[], 
       writeFileSync(tmp, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
     }
     for (const change of staged) {
-      renameSync(change.tmp, change.file);
+      renameSyncWithRetry(change.tmp, change.file);
       written.push(change);
     }
     saveState();
@@ -98,7 +99,7 @@ export function writeRewindFiles(changes: { file: string; lines: unknown[] }[], 
       try {
         if (backup) {
           copyFileSync(backup, tmp);
-          renameSync(tmp, file);
+          renameSyncWithRetry(tmp, file);
         } else rmSync(file, { force: true });
       } catch {
         // 尽量恢复其余已写入文件

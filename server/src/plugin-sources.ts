@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { pluginConfig, providerDeclarations } from "./plugin-config.ts";
@@ -16,6 +17,38 @@ type Obj = Record<string, unknown>;
 const object = (value: unknown): value is Obj => value !== null && typeof value === "object" && !Array.isArray(value);
 const json = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+function errorText(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = (error as Error & { cause?: unknown }).cause;
+  const causeText = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  return causeText ? `${error.message} ${causeText}` : error.message;
+}
+
+/** 连不上源（DNS 失败、连接被拒/重置、超时等），而不是源内容有问题。 */
+function isConnectivityFailure(error: unknown): boolean {
+  if (!error) return false;
+  const err = error as NodeJS.ErrnoException & { killed?: boolean };
+  const text = errorText(error);
+  if (/could not resolve host|failed to connect|connection (?:timed out|refused|reset)|connection was reset|recv failure|network is unreachable|no route to host|timed out|timeout|fetch failed|socket hang up|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UND_ERR_|AbortError|operation was aborted/i.test(text)) return true;
+  return Boolean(err.killed || err.code === "ETIMEDOUT");
+}
+
+function isGitHubHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "github.com" || host.endsWith(".github.com") || host === "githubusercontent.com" || host.endsWith(".githubusercontent.com");
+  } catch { return false; }
+}
+
+/** 把插件源拉取失败翻成人话：连不上 GitHub 时说清两条出路（配代理或换镜像地址）。 */
+export function describeSourceFailure(error: unknown, url: string): string {
+  if (!isConnectivityFailure(error)) return reason(error);
+  if (isGitHubHost(url)) return "连不上插件源（GitHub）。可以配置代理，或在「插件源」里填写可访问的镜像地址。";
+  let host = "";
+  try { host = new URL(url).hostname; } catch { /* file:// 等地址没有主机名 */ }
+  return host ? `连不上插件源（${host}）。请检查网络或代理设置。` : "连不上插件源。请检查网络或代理设置。";
+}
 
 export interface PluginSource { id: string; url: string; name: string; updatedAt?: string; error?: string }
 export interface SourceEntry { id: string; version: string; manifest: Obj; source: string; sourceName: string; path: string; hasProviders?: boolean; error?: string }
@@ -58,24 +91,43 @@ function checkTree(root: string): void {
 
 /** Cached source snapshots are replaced only after the entire download passes safety checks. */
 export class PluginSources {
-  private pending = new Map<string, Promise<void>>();
+  private pending = new Map<string, { url: string; promise: Promise<void> }>();
   private attempted = new Map<string, number>();
   onChanged?: () => void;
   isRefreshing(id: string): boolean { return this.pending.has(id); }
-  constructor(readonly home: string, private readonly proxy: () => ProxyEnvironmentSettings = () => ({ proxy: "", noProxy: "" }), private readonly officialUrl = OFFICIAL_SOURCE_URL) {}
+  constructor(readonly home: string, private readonly proxy: () => ProxyEnvironmentSettings = () => ({ proxy: "", noProxy: "" }), private officialUrl?: string) {}
   private get root() { return join(this.home, "cache", "plugin-sources"); }
   private get statePath() { return join(this.home, "system", "plugin-sources.json"); }
   private dir(id: string) { if (!ID.test(id)) throw new Error("插件源 id 无效"); return join(this.root, id); }
-  list(): PluginSource[] {
+  private saved(): PluginSource[] {
     const saved = existsSync(this.statePath) ? json(this.statePath) : [];
     if (!Array.isArray(saved) || saved.some(s => !object(s) || typeof s.id !== "string" || !ID.test(s.id) || typeof s.url !== "string" || typeof s.name !== "string")) throw new Error("插件源配置无效");
-    const sources = saved as PluginSource[];
-    return [{ id: OFFICIAL_SOURCE, name: "Hob 官方", ...sources.find(s => s.id === OFFICIAL_SOURCE), url: this.officialUrl }, ...sources.filter(s => s.id !== OFFICIAL_SOURCE)];
+    return saved as PluginSource[];
+  }
+  private officialUrlValue(sources: PluginSource[]): string {
+    if (this.officialUrl && this.officialUrl.trim()) return this.officialUrl.trim();
+    const saved = sources.find(s => s.id === OFFICIAL_SOURCE);
+    return saved && saved.url.trim() ? saved.url.trim() : OFFICIAL_SOURCE_URL;
+  }
+  list(): PluginSource[] {
+    const sources = this.saved();
+    return [{ id: OFFICIAL_SOURCE, name: "Hob 官方", ...sources.find(s => s.id === OFFICIAL_SOURCE), url: this.officialUrlValue(sources) }, ...sources.filter(s => s.id !== OFFICIAL_SOURCE)];
+  }
+  /** 改官方源地址（连不上 GitHub 时填可访问的镜像）；空串恢复默认。 */
+  setOfficialUrl(address: string): PluginSource {
+    const url = typeof address === "string" ? address.trim() : "";
+    if (url && (url.startsWith("-") || /[\x00-\x1f]/.test(url))) throw new Error("插件源地址无效");
+    const saved = this.saved();
+    const official = saved.find(s => s.id === OFFICIAL_SOURCE);
+    const { updatedAt: _updatedAt, error: _error, url: _url, ...rest } = official ?? { id: OFFICIAL_SOURCE, name: "Hob 官方", url: OFFICIAL_SOURCE_URL };
+    const next: PluginSource[] = [{ ...rest, id: OFFICIAL_SOURCE, name: rest.name || "Hob 官方", url: url || OFFICIAL_SOURCE_URL }, ...saved.filter(s => s.id !== OFFICIAL_SOURCE)];
+    this.save(next);
+    return this.list().find(s => s.id === OFFICIAL_SOURCE)!;
   }
   private save(sources: PluginSource[]): void {
     mkdirSync(join(this.home, "system"), { recursive: true });
     const temp = `${this.statePath}.${randomUUID()}.tmp`;
-    try { writeFileSync(temp, `${JSON.stringify(sources, null, 2)}\n`, { mode: 0o600 }); renameSync(temp, this.statePath); }
+    try { writeFileSync(temp, `${JSON.stringify(sources, null, 2)}\n`, { mode: 0o600 }); renameSyncWithRetry(temp, this.statePath); }
     finally { rmSync(temp, { force: true }); }
   }
   async add(address: string): Promise<PluginSource> {
@@ -99,18 +151,27 @@ export class PluginSources {
     await Promise.all(this.list().map(async source => {
       const hasCache = existsSync(join(this.dir(source.id), "index.json"));
       const retryDue = !source.error || Date.now() - (this.attempted.get(source.id) ?? 0) > 60_000;
-      if (!hasCache && this.pending.has(source.id)) await this.pending.get(source.id)!.catch(() => {});
+      if (!hasCache && this.pending.has(source.id)) await this.pending.get(source.id)!.promise.catch(() => {});
       else if (!hasCache && retryDue) await this.refresh(source.id).catch(() => {});
       else if (hasCache && retryDue && (!source.updatedAt || Date.now() - Date.parse(source.updatedAt) > 3600_000)) void this.refresh(source.id).catch(() => {});
     }));
   }
   refresh(id: string): Promise<void> {
+    const source = this.list().find(s => s.id === id);
+    if (!source) return Promise.reject(new Error("插件源不存在"));
     const existing = this.pending.get(id);
-    if (existing) return existing;
+    if (existing) {
+      // 同一个地址正在拉就复用；地址刚被改过（比如官方源换成镜像）就等旧的结束再按新地址拉一次。
+      if (existing.url === source.url) return existing.promise;
+      return existing.promise.catch(() => {}).then(() => this.refresh(id));
+    }
     this.attempted.set(id, Date.now());
-    const promise = this.pull(id).finally(() => this.pending.delete(id));
-    this.pending.set(id, promise);
-    return promise;
+    const entry: { url: string; promise: Promise<void> } = { url: source.url, promise: Promise.resolve() };
+    entry.promise = this.pull(id).finally(() => {
+      if (this.pending.get(id) === entry) this.pending.delete(id);
+    });
+    this.pending.set(id, entry);
+    return entry.promise;
   }
   private async pull(id: string): Promise<void> {
     const source = this.list().find(s => s.id === id);
@@ -140,14 +201,15 @@ export class PluginSources {
       for (const item of index.plugins) if (object(item) && item.path !== undefined) safePath(item.path);
       const dir = this.dir(id);
       let moved = false;
-      if (existsSync(dir)) { renameSync(dir, backup); moved = true; }
-      try { renameSync(temp, dir); } catch (error) { if (moved) renameSync(backup, dir); throw error; }
+      if (existsSync(dir)) { renameSyncWithRetry(dir, backup); moved = true; }
+      try { renameSyncWithRetry(temp, dir); } catch (error) { if (moved) renameSyncWithRetry(backup, dir); throw error; }
       rmSync(backup, { recursive: true, force: true });
       this.save(this.list().map(s => s.id === id ? { ...s, name: id === OFFICIAL_SOURCE ? "Hob 官方" : typeof index.name === "string" && index.name.trim() ? index.name.trim() : sourceName(s.url), updatedAt: new Date().toISOString(), error: undefined } : s));
       this.onChanged?.();
     } catch (error) {
-      this.save(this.list().map(s => s.id === id ? { ...s, error: reason(error) } : s));
-      throw error;
+      const message = describeSourceFailure(error, source.url);
+      this.save(this.list().map(s => s.id === id ? { ...s, error: message } : s));
+      throw new Error(message);
     } finally { rmSync(temp, { recursive: true, force: true }); }
   }
   private async downloadJson(address: string, dir: string): Promise<void> {

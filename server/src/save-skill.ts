@@ -1,4 +1,5 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Type } from "typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -85,21 +86,21 @@ export function saveSkillDirectory(runtime: HobRuntime, assistantId: string, gro
       if (!existsSync(snapshot)) cpSync(previous, snapshot, { recursive: true, filter: (path) => path !== oldHistory });
       const versions = readdirSync(history).filter((n) => /^\d+$/.test(n)).map(Number).sort((a, b) => b - a);
       for (const version of versions.slice(5)) rmSync(join(history, String(version)), { recursive: true, force: true });
-      renameSync(previous, backup);
+      renameSyncWithRetry(previous, backup);
     }
     const { fromJobId: _oldOrigin, ...oldMetadata } = old ?? { title: check.title, version: 0, createdAt: now, updatedAt: now, uses: 0, enabled: true };
     const data = { ...oldMetadata, title: check.title, version: (old?.version ?? 0) + 1, updatedAt: now, origin };
     const destIndex = original === destination ? oldIndex : skillIndex(destination);
     let installed = false;
     try {
-      renameSync(staged, target);
+      renameSyncWithRetry(staged, target);
       installed = true;
       destIndex[name] = data;
       saveAssistantSkillsIndex(destination, destIndex);
       if (destination !== original && old) { delete oldIndex[name]; saveAssistantSkillsIndex(original, oldIndex); }
     } catch (error) {
       if (installed) rmSync(target, { recursive: true, force: true });
-      if (old) renameSync(backup, previous);
+      if (old) renameSyncWithRetry(backup, previous);
       if (destination === original) { if (old) oldIndex[name] = old; else delete oldIndex[name]; saveAssistantSkillsIndex(original, oldIndex); }
       else { delete destIndex[name]; saveAssistantSkillsIndex(destination, destIndex); if (old) { oldIndex[name] = old; saveAssistantSkillsIndex(original, oldIndex); } }
       throw error;

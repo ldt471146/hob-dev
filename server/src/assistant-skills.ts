@@ -1,4 +1,5 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join, resolve } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import type { AssistantSkill } from "../../shared/skills.ts";
@@ -64,7 +65,7 @@ export function skillIndex(dir: string): Record<string, Metadata> {
 function saveMetadata(dir: string, data: Record<string, Metadata>): void {
   const temp = join(dir, `.${process.pid}-${Date.now()}.tmp`);
   writeFileSync(temp, JSON.stringify(data, null, 2));
-  renameSync(temp, join(dir, "skills.json"));
+  renameSyncWithRetry(temp, join(dir, "skills.json"));
 }
 /** 写 skills.json。 */
 export function saveAssistantSkillsIndex(dir: string, data: Record<string, Metadata>): void {
@@ -234,7 +235,7 @@ export function archiveSkill(dir: string, name: string): void {
   const archive = join(dir, ".archive");
   safeTree(archive);
   mkdirSync(archive, { recursive: true });
-  renameSync(target, join(archive, `${name}-${Date.now()}`));
+  renameSyncWithRetry(target, join(archive, `${name}-${Date.now()}`));
   delete all[name];
   saveMetadata(dir, all);
 }
@@ -252,7 +253,7 @@ export function moveSkill(fromDir: string, toDir: string, name: string, conflict
   safeTree(join(fromDir, name));
   safeTree(join(toDir, name));
   mkdirSync(toDir, { recursive: true });
-  renameSync(join(fromDir, name), join(toDir, name));
+  renameSyncWithRetry(join(fromDir, name), join(toDir, name));
   to[name] = data;
   delete from[name];
   saveMetadata(toDir, to);

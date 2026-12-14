@@ -9,7 +9,8 @@
 // - 删除分类只清掉成员档案上的 category 字段，绝不删助手 / 群。
 // - 档案上的 category 指向不存在的分类时，读接口按「未分类」返回，但不改档案（可能是临时丢了文件、
 //   或者从备份恢复的旧档案），用户自己改别的字段时也不会顺手把这一行抹掉。
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join } from "node:path";
 import {
   CATEGORY_ERROR_CODES,
@@ -100,7 +101,7 @@ function writeCategories(home: string, items: Category[]): void {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       const backup = `${path}.corrupt-${Date.now()}`;
       try {
-        renameSync(path, backup);
+        renameSyncWithRetry(path, backup);
         console.error(`分类文件读不出来，已挪到 ${backup}`);
       } catch { /* 挪不动就照常写，至少服务能用 */ }
     }
@@ -108,7 +109,7 @@ function writeCategories(home: string, items: Category[]): void {
   const file: CategoriesFile = { version: CATEGORIES_VERSION, items };
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 /** 把同类里的某个分类挪到第 position 个，然后按 0..n-1 重排（其他类原样）。 */

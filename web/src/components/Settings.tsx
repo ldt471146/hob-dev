@@ -2937,6 +2937,12 @@ export function AboutView({
             />
           </div>
         ) : null}
+        {about.homeWarning ? (
+          <div className="kvrow">
+            <span className="k">{t("数据目录提示")}</span>
+            <span className="v">{about.homeWarning}</span>
+          </div>
+        ) : null}
         <div className="kvrow kvrow-copy">
           <span className="k">{t("数据目录")}</span>
           <span className="v kv-copy-val">

@@ -1,6 +1,7 @@
 // 桌面端后端日志：把后端子进程的 stdout/stderr 落到 userData/logs，出问题时能查。
 // 超过 5 MB 轮转成 backend.1.log，只保留一份旧的；写之前把常见凭据打码。
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { renameSyncWithRetry } from "../../server/src/fs-retry.ts";
 import { join } from "node:path";
 
 export const BACKEND_LOG_MAX_BYTES = 5 * 1024 * 1024;
@@ -29,7 +30,7 @@ export function openBackendLog(dir: string, maxBytes = BACKEND_LOG_MAX_BYTES): B
   const rotate = () => {
     if (!existsSync(path)) return;
     rmSync(previous, { force: true });
-    renameSync(path, previous);
+    renameSyncWithRetry(path, previous);
   };
   // 上次退出时已经超限（或正好卡在边界）：先轮转，保证这次从空文件开始写
   if (existsSync(path) && statSync(path).size >= maxBytes) rotate();

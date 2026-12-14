@@ -1,6 +1,7 @@
 // 管理轻量业务热更新包（~2.5MB）：解压到 userData、软链复用内置 node_modules/bin、校验版本与失败自动回滚。
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "../../server/src/fs-retry.ts";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { join, resolve, sep, win32 } from "node:path";
 import { promisify } from "node:util";
@@ -133,7 +134,7 @@ export async function activateRuntimeBundle(
     const tmp = `${file}.tmp`;
     const record: ActiveRuntimeRecord = { version: expectedVersion, root: targetDir, shellCompat };
     writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
-    renameSync(tmp, file);
+    renameSyncWithRetry(tmp, file);
     return { root: targetDir, version: expectedVersion };
   } catch (error) {
     await rm(targetDir, { recursive: true, force: true }).catch(() => {});

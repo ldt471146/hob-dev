@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { dirname, join, relative } from "node:path";
 import {
   archiveAssistantsDir,
@@ -92,7 +93,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(tmp, path);
+  renameSyncWithRetry(tmp, path);
 }
 
 function readJson<T>(path: string, fallback: T): T {
@@ -365,7 +366,7 @@ export class Store {
     if (routines.length) writeJsonAtomic(join(this.assistantDir(id), "routines.json"), routines);
     const target = join(archiveAssistantsDir(this.home), name);
     mkdirSync(dirname(target), { recursive: true });
-    renameSync(this.assistantDir(id), target);
+    renameSyncWithRetry(this.assistantDir(id), target);
     // 任务跟着搬走了，索引要重建
     this.jobIndex = null;
     return target;
@@ -760,11 +761,11 @@ export class Store {
   archiveGroup(id: string, name: string, topics: string[] = []): string {
     const target = join(archiveGroupsDir(this.home), name);
     mkdirSync(dirname(target), { recursive: true });
-    renameSync(groupDir(this.home, id), target);
+    renameSyncWithRetry(groupDir(this.home, id), target);
     if (topics.length) {
       const root = join(target, "topics");
       mkdirSync(root, { recursive: true });
-      for (const topic of topics) renameSync(groupDir(this.home, topic), join(root, topic));
+      for (const topic of topics) renameSyncWithRetry(groupDir(this.home, topic), join(root, topic));
     }
     return target;
   }

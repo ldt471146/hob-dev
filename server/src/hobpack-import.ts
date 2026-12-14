@@ -1,7 +1,8 @@
 // 导入：分两步——stage（校验 ZIP/清单/哈希/内容/脱敏，落到暂存目录）与 commit（按用户的选择建实体）。
 // 原则：先校验后写入；不调现有的 HTTP 创建流程；技能只进隔离区、不写技能索引；一切名字/ID 在目标侧重新分配。
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import {
   HOBPACK_ERROR_CODES,
@@ -699,7 +700,7 @@ function appendImportRecord(home: string, record: Record<string, unknown>): void
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
     writeFileSync(temp, JSON.stringify(list.slice(-200), null, 2), { mode: 0o600 });
-    renameSync(temp, path);
+    renameSyncWithRetry(temp, path);
   } catch (error) {
     // 换名失败（目标被占成目录等）不能把 .tmp 留在 system/ 里
     rmSync(temp, { force: true });

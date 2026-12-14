@@ -6,7 +6,7 @@ import { PluginIcon, pluginDescription, pluginName } from "./PluginIcon.tsx";
 import { Seg, SetNavHead, UpdateDot } from "./SettingsParts.tsx";
 import { Icon } from "../icons.tsx";
 import { fmtWhen } from "../util.ts";
-import { addCustomPlugin, addPluginSource, clearPluginInstallProgress, deletePluginSource, refreshPluginSources, closePlugins, installPlugin, updatePlugin, loadPluginCatalog, loadPlugins, openCommunity, openCommunityShare, openPlugins, useApp, type PluginPage } from "../store.ts";
+import { addCustomPlugin, addPluginSource, setPluginSourceUrl, clearPluginInstallProgress, deletePluginSource, refreshPluginSources, closePlugins, installPlugin, updatePlugin, loadPluginCatalog, loadPlugins, openCommunity, openCommunityShare, openPlugins, useApp, type PluginPage } from "../store.ts";
 import { Community } from "./Community.tsx";
 import { loadCommunityInstalls } from "./community-store.ts";
 import { DialogShell } from "./DialogShell.tsx";
@@ -194,10 +194,23 @@ function SourceDialog({ sources, refresh, onClose }: { sources: NonNullable<Plug
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const official = sources.find(source => source.id === "official");
+  const [officialUrl, setOfficialUrl] = useState(official?.url ?? "");
+  useEffect(() => { setOfficialUrl(official?.url ?? ""); }, [official?.url]);
   const add = async () => {
     setBusy(true); setError("");
     try { await addPluginSource(url.trim()); await refresh(); onClose(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const saveOfficial = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await setPluginSourceUrl("official", officialUrl.trim());
+      await refresh();
+      if (result.error) setError(result.error);
+      else onClose();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
   const remove = async (source: NonNullable<PluginCatalogView["sources"]>[number]) => {
@@ -207,6 +220,13 @@ function SourceDialog({ sources, refresh, onClose }: { sources: NonNullable<Plug
   };
   return <DialogShell label={t("插件源")} title={t("插件源")} onClose={onClose} onSubmit={event => { event.preventDefault(); void add(); }} actions={<button className="hob-btn hob-btn-primary" disabled={busy || !url.trim()}>{busy && <Icon name="spin" size={14} className="spin" />}{t("添加")}</button>}>
     <div className="plugin-source-list">{sources.map(source => <div className="plugin-source-row" key={source.id}><span>{sourceName(source)}</span><span className="plugin-source-meta" title={source.error ?? source.url}>{sourceAddress(source.url)}{source.error ? <> · <span className="plugin-source-error">{source.error}</span></> : source.updatedAt ? ` · ${t("{time} 更新", { time: fmtWhen(source.updatedAt) })}` : ""}</span>{source.id !== "official" && <button type="button" className="hob-icon-btn" title={t("移除")} aria-label={t("移除")} onClick={() => void remove(source)}><Icon name="trash" size={16} /></button>}</div>)}</div>
+    <div className="lbl">{t("官方源地址")}</div>
+    <div className="plugin-source-edit">
+      <input className="field plugin-source-input" placeholder={t("留空恢复默认（GitHub）")} value={officialUrl} onChange={event => { setOfficialUrl(event.target.value); setError(""); }} />
+      <button type="button" className="hob-btn" disabled={busy || officialUrl.trim() === (official?.url ?? "")} onClick={() => void saveOfficial()}>{t("保存")}</button>
+    </div>
+    <div className="plugin-note">{t("连不上 GitHub 时，可以填一个能访问的镜像地址（仓库地址或索引 JSON 地址）；留空恢复默认。")}</div>
+    <div className="lbl sub">{t("添加其他插件源")}</div>
     <input className="field plugin-source-input" placeholder={t("仓库地址或索引 JSON 地址")} value={url} onChange={event => { setUrl(event.target.value); setError(""); }} />
     <div className="plugin-note">{t("fork 官方仓库 FFatTiger/hob-plugins 就能建自己的源。")}</div>
     {error && <div className="badline" role="alert">{error}</div>}
