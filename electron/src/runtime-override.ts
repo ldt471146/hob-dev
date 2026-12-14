@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { renameSyncWithRetry } from "../../server/src/fs-retry.ts";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, rmdir, symlink, unlink } from "node:fs/promises";
 import { join, resolve, sep, win32 } from "node:path";
 import { promisify } from "node:util";
 
@@ -26,7 +26,7 @@ export function readBundledShellCompat(bundledRuntime: string): string | null {
   }
 }
 
-function hasRequiredRuntimeFiles(dir: string): boolean {
+export function hasRequiredRuntimeFiles(dir: string): boolean {
   return existsSync(join(dir, "package.json"))
     && existsSync(join(dir, "electron/dist/backend.mjs"))
     && existsSync(join(dir, "dist/web/index.html"))
@@ -139,6 +139,42 @@ export async function activateRuntimeBundle(
   } catch (error) {
     await rm(targetDir, { recursive: true, force: true }).catch(() => {});
     throw error;
+  }
+}
+
+// 完整安装包升级后内置 runtime 的解压目录会换新；已激活的轻量热更新目录里的
+// node_modules/bin 是指向旧解压目录的链接，清理旧目录前先把链接改到新目录。
+async function removeLink(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return;
+    if (code !== "EPERM" && code !== "EISDIR" && code !== "EACCES") throw error;
+    // Windows 上目录符号链接/junction 用 unlink 会 EPERM，用 rmdir 只删链接本身。
+    if (process.platform === "win32") await rmdir(path);
+    else await rm(path, { recursive: false, force: true });
+  }
+}
+
+export async function repointRuntimeLinks(runtimeRoot: string, bundledRuntime: string): Promise<void> {
+  const windows = process.platform === "win32";
+  const linkType = windows ? "junction" : "dir";
+  for (const name of ["node_modules", "bin"]) {
+    const target = join(bundledRuntime, name);
+    if (!existsSync(target)) continue;
+    const link = join(runtimeRoot, name);
+    let info;
+    try { info = await lstat(link); } catch { info = undefined; }
+    if (info?.isSymbolicLink()) {
+      try {
+        if (resolve(await readlink(link)) === resolve(target)) continue;
+      } catch { /* 读不出旧链接就重建 */ }
+      await removeLink(link);
+    } else if (info) {
+      await rm(link, { recursive: true, force: true });
+    }
+    await symlink(target, link, linkType);
   }
 }
 

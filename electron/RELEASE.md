@@ -45,6 +45,12 @@ node scripts/checksums.mjs --platform win   # 打 runtime zip + SHA256SUMS.txt�
 `npm ci --omit=dev`，不指定平台会装成 Linux 的原生模块（sharp / esbuild）。平台判断用的是
 `packager.platform.nodeName`（目标平台），不是构建机。
 
+`stage-runtime.mjs` 最后会把整个 `resources/runtime` 打成 `runtime.tar.zst`（zstd -19，Node 自带 zlib 的
+zstd，不需要新依赖），目录里只留 `runtime.tar.zst` 和带归档摘要的 `shell-compat.json`。安装阶段只落这两个文件，
+首次启动时主进程解压到 `userData/runtime/<shellCompat>/<archiveSha256 前 16 位>/`（已解过就跳过，升级自动换新并清旧目录）；
+`bin/node(.cmd)` 通过 `HOB_DESKTOP_EXE` 找回 Hob 可执行文件。CI 验证打包产物用
+`node node_modules/tsx/dist/cli.mjs electron/scripts/extract-runtime.mts <resources/runtime> <临时 userData>` 解压后再跑 `bin/node.cmd`。
+
 ## 发布
 
 ```bash
@@ -69,5 +75,6 @@ curl -sSL https://github.com/<owner>/<repo>/releases/download/v<版本>/SHA256SU
 ## 已知限制
 
 - 安装包未签名：SmartScreen 会拦一次，杀软可能误报。
-- 安装器体积约 244 MiB（`claude.exe` 占一半以上），完整更新下载量大；依赖没变时优先走 3 MiB 的 runtime 包。
+- 安装器体积以实际构建为准（1.24.4 约 118 MB）；依赖没变时优先走约 3 MiB 的 runtime 包。
+- 首次启动要把 `runtime.tar.zst` 解压到 `userData`（1.24.4 约 9,255 个文件 / 5–8 秒，期间显示进度页）；之后启动直接复用。
 - tag 指向默认分支的提交；如果打包用的提交还没推送，release 的 tag 和实际构建源码会对不上，说明里要写清楚。

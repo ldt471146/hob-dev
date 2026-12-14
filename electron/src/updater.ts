@@ -307,6 +307,10 @@ export class DesktopUpdater {
     if (this.state.status === "idle") this.publish({ ...this.base, status: "idle" });
   }
 
+  setBundledRuntimePath(path: string) {
+    this.options.bundledRuntimePath = path;
+  }
+
   private publish(state: DesktopUpdateState) {
     this.state = state;
     this.options.onState?.(state);
