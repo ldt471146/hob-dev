@@ -6,6 +6,7 @@ import type { CommunityDetailResult } from "../../../shared/community.ts";
 import { community } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { fmtBytes } from "../util.ts";
+import { CommunityContent } from "./CommunityContent.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 import { HobpackIcon } from "./HobpackIcon.tsx";
 import { communityCompatible, communityErrorText, communityInstalls, communityKindLabel, communityModelUse, communityNewer, communitySourceLabel, communityStatusLabel, communityWhen } from "./community-meta.ts";
@@ -180,6 +181,10 @@ function DetailBody({ detail, installedVersion, onBack, onInstall, onUpgrade, on
             <button type="button" className="community-more" onClick={clamp.toggle}>{clamp.open ? t("收起") : t("展开")}</button>
           ) : null}
         </section>
+      ) : null}
+
+      {inspection.available ? (
+        <CommunityContent id={item.id} version={item.version} inspection={inspection} />
       ) : null}
 
       <section className="plugin-section community-section">

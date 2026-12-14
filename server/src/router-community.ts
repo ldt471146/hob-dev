@@ -136,6 +136,18 @@ export function mountCommunityRoutes(app: Hono, runtime: HobRuntime): void {
     }
   });
 
+  // 按需读包内文本（设计 §3.4）：只给清单里点开的某一项读正文，单次 ≤ 32 KiB
+  app.get("/api/community/packages/:id/content", async (c) => {
+    try {
+      const path = c.req.query("path") ?? "";
+      const version = c.req.query("version")?.trim() || undefined;
+      const { entry } = await runtime.community.resolve(c.req.param("id"), version);
+      return c.json(await runtime.community.content(entry, path), 200, NO_STORE);
+    } catch (error) {
+      return mapError(c, error);
+    }
+  });
+
   // 安装：下载 → 校验 sha256 → 交给分享包导入流程（返回 importId，前端继续确认）
   app.post("/api/community/install/:id", async (c) => {
     const blocked = guard(c);

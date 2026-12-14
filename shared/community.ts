@@ -126,6 +126,78 @@ export interface CommunitySkillSummary {
   sizeBytes: number;
 }
 
+export interface CommunityInspectionIssue {
+  severity: string;
+  code: string;
+  message: string;
+  path?: string;
+  field?: string;
+  line?: number;
+  /** 汇总类问题的明细（如未打包的知识库文档清单）。 */
+  items?: string[];
+}
+
+/** 装前内容清单：记忆条目的标题与字数，正文只能走按需接口读。 */
+export interface CommunityInspectionMemoryEntry {
+  title: string;
+  chars: number;
+  updatedAt?: string;
+  /** 条目所在的包内文件（assistants/<ref>/memory.md），供按需读正文用。 */
+  path?: string;
+}
+
+export interface CommunityInspectionMemory {
+  count: number;
+  chars: number;
+  /** 最多 50 条，title 截 40 字；扫描命中时替换成「（含敏感内容，已隐藏）」。 */
+  entries: CommunityInspectionMemoryEntry[];
+  /** 归属不到助手的条目数（用户自己写的），不导出，只报数。 */
+  unattributed: number;
+}
+
+export interface CommunityInspectionKnowledgeDocument {
+  name: string;
+  kind: string;
+  size: number;
+  collection: string;
+  description?: string;
+  /** 文档正文的包内路径（knowledge/blobs/<sha256>.<ext>）。 */
+  path?: string;
+}
+
+export interface CommunityInspectionKnowledge {
+  count: number;
+  bytes: number;
+  collections: { name: string; description?: string; count: number }[];
+  /** 最多 50 条。 */
+  documents: CommunityInspectionKnowledgeDocument[];
+  /** 非文本资料，没打包。 */
+  skipped: number;
+}
+
+export interface CommunityInspectionMember {
+  ref: string;
+  name: string;
+  duty: string;
+  isOwner: boolean;
+  hasPersona: boolean;
+  personaChars: number;
+  skills: number;
+  memoryCount: number;
+  knowledgeCount: number;
+}
+
+export interface CommunityInspectionRule {
+  owner: string;
+  headline: string;
+}
+
+export interface CommunityInspectionContentFile {
+  path: string;
+  size: number;
+  kind: "text" | "binary";
+}
+
 export interface CommunityInspection {
   available: boolean;
   error?: string;
@@ -142,8 +214,42 @@ export interface CommunityInspection {
   entryCount?: number;
   skills?: CommunitySkillSummary[];
   models?: { ref: string; uses: string[] }[];
-  issues?: { severity: string; code: string; message: string; path?: string }[];
+  issues?: CommunityInspectionIssue[];
+
+  // ---- 装前内容清单（schemaVersion < 2 时下面几项一律 undefined） ----
+  hasMemory?: boolean;
+  memory?: CommunityInspectionMemory;
+  knowledge?: CommunityInspectionKnowledge;
+  /** 人格/提示词：只给有没有、多长、首行 40 字。 */
+  persona?: { chars: number; headline: string; locked: true; path?: string };
+  workingNotes?: { chars: number; path?: string };
+  /** 助手/成员的档案摘要（群包就是成员列表）。 */
+  members?: CommunityInspectionMember[];
+  group?: {
+    name: string;
+    purpose: string;
+    replyMode?: string;
+    memberCount: number;
+    topics: { name: string }[];
+  };
+  /** 规则条数与首句；items 最多 100 条。 */
+  rules?: { count: number; items: CommunityInspectionRule[] };
+  /** 作者声明要什么能力。 */
+  abilities?: { exec: boolean; write: boolean; image: boolean };
+  /** 内容清单的「按需读」入口：给前端拼 URL 用，不含正文。 */
+  content?: { files: CommunityInspectionContentFile[] };
 }
+
+/** GET /api/community/packages/:id/content?path= 的返回。 */
+export interface CommunityPackContent {
+  path: string;
+  sha256: string;
+  text: string;
+  truncated: boolean;
+}
+
+/** 按需读正文单次最多返回 32 KiB，超出截断并标 truncated。 */
+export const COMMUNITY_CONTENT_MAX_BYTES = 32 * 1024;
 
 export interface CommunityDetailResult {
   item: CommunityPackageItem;

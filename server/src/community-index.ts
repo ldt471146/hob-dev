@@ -6,6 +6,7 @@ import { renameSyncWithRetry } from "./fs-retry.ts";
 import { join } from "node:path";
 import {
   COMMUNITY_BRANCH_DEFAULT,
+  COMMUNITY_CONTENT_MAX_BYTES,
   COMMUNITY_ERROR_CODES,
   COMMUNITY_INDEX_MAX_BYTES,
   COMMUNITY_INDEX_URL_DEFAULT,
@@ -23,6 +24,7 @@ import {
   type CommunityListResult,
   type CommunityPackageItem,
   type CommunityPackageVersion,
+  type CommunityPackContent,
   type CommunitySettingsPatch,
   type CommunitySnapshot,
 } from "../../shared/community.ts";
@@ -31,6 +33,9 @@ import { communityCacheDir, communitySettingsFile } from "./config.ts";
 import { CommunityError } from "./community-errors.ts";
 import { BlockedAddressError, createSafeFetch, isBlockedHostLiteral, resolveHostAddresses } from "./community-net.ts";
 import { summarizePack } from "./community-package.ts";
+import { HOBPACK_MAX_ENTRIES, HOBPACK_MAX_UNPACKED_BYTES, packPathAllowed, packPathError } from "../../shared/hobpack.ts";
+import { decodeUtf8Text } from "./hobpack-skills.ts";
+import { readZip } from "./hobpack-zip.ts";
 import { readSecrets } from "./secrets.ts";
 import { readCurrentVersion } from "./update-check.ts";
 
@@ -442,6 +447,43 @@ export class CommunityIndex {
       if (error instanceof CommunityError) return { available: false, error: error.message };
       return { available: false, error: t("读不出包内容：{error}", { error: reason(error) }) };
     }
+  }
+
+  /**
+   * 按需读包内一个文本文件（设计 §3.4）：只允许白名单里的路径、无 ..，单次最多 32 KiB。
+   * 包字节走 download 的磁盘缓存，不重复下载；非文本返回 415。
+   */
+  async content(entry: CommunityPackageVersion, path: string): Promise<CommunityPackContent> {
+    const trimmed = path.trim();
+    if (!trimmed) throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("缺少 path 参数。"));
+    if (trimmed.includes("..") || packPathError(trimmed) || !packPathAllowed(trimmed)) {
+      throw new CommunityError(400, COMMUNITY_ERROR_CODES.badRequest, t("不允许读取这个包内路径。"));
+    }
+    const bytes = await this.download(entry);
+    let entries: ReturnType<typeof readZip>;
+    try {
+      entries = readZip(bytes, { maxEntries: HOBPACK_MAX_ENTRIES, maxUnpackedBytes: HOBPACK_MAX_UNPACKED_BYTES, maxEntryBytes: HOBPACK_MAX_UNPACKED_BYTES });
+    } catch (error) {
+      throw new CommunityError(500, COMMUNITY_ERROR_CODES.failed, t("读不出包内容：{error}", { error: reason(error) }));
+    }
+    const data = entries.find((item) => item.path === trimmed)?.data;
+    if (!data) throw new CommunityError(404, COMMUNITY_ERROR_CODES.notFound, t("包里没有这个文件。"));
+    const text = decodeUtf8Text(data, trimmed);
+    if (text === null) throw new CommunityError(415, COMMUNITY_ERROR_CODES.badRequest, t("这个文件不是文本，不能在线查看。"));
+    const full = Buffer.from(text, "utf8");
+    if (full.byteLength <= COMMUNITY_CONTENT_MAX_BYTES) {
+      return { path: trimmed, sha256: sha256Hex(data), text, truncated: false };
+    }
+    // 按 UTF-8 字节截断，不切坏多字节字符
+    let bytesUsed = 0;
+    let cut = "";
+    for (const char of text) {
+      const size = Buffer.byteLength(char, "utf8");
+      if (bytesUsed + size > COMMUNITY_CONTENT_MAX_BYTES) break;
+      cut += char;
+      bytesUsed += size;
+    }
+    return { path: trimmed, sha256: sha256Hex(data), text: cut, truncated: true };
   }
 
   /** 找到要安装的那条记录：默认取最新的已发布版本。 */

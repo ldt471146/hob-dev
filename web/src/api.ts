@@ -25,6 +25,7 @@ import type {
   CommunityListQuery,
   CommunityListResult,
   CommunityLocalInstallRecordV1,
+  CommunityPackContent,
   CommunityPublishRequest,
   CommunityPublishResult,
   CommunityRollbackRequest,
@@ -1150,6 +1151,10 @@ export const community = {
   },
   detail(id: string): Promise<CommunityDetailResult> {
     return req<CommunityDetailResult>(`/api/community/packages/${encodeURIComponent(id)}`);
+  },
+  /** 按需读包内一个文本文件（内容清单里点开某一项时才读，单次 ≤ 32 KiB）。 */
+  content(id: string, path: string, version?: string): Promise<CommunityPackContent> {
+    return req<CommunityPackContent>(`/api/community/packages/${encodeURIComponent(id)}/content${queryString({ path, version })}`);
   },
   /** 下载 + 校验 + 建导入暂存；返回的东西和上传文件后的检查结果一样。 */
   install(id: string, version?: string): Promise<CommunityInstallResult> {
