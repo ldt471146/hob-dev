@@ -1,7 +1,7 @@
 // 消耗：不另外记账，直接从会话文件里 assistant 消息的 usage 统计（见 docs/architecture.md“消耗”）。
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { TokenPrice, UsageAssistant, UsageModelPrice, UsagePrices, UsageRow, UsageSource, UsageView } from "../../shared/types.ts";
+import type { ItemUsage, TokenPrice, UsageAssistant, UsageModelPrice, UsagePrices, UsageRow, UsageSource, UsageView } from "../../shared/types.ts";
 import type { SettingsStore } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { UsagePrices as PriceTable } from "./usage-prices.ts";
@@ -39,6 +39,23 @@ interface Target {
 
 function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** 一条 assistant 消息的 usage → 对话条目上的 usage；没有用量字段或全 0 时返回 undefined。 */
+export function itemUsageOf(raw: unknown): ItemUsage | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const usage = raw as Record<string, unknown>;
+  const input = num(usage.input);
+  const output = num(usage.output);
+  const cacheRead = num(usage.cacheRead);
+  const cacheWrite = num(usage.cacheWrite);
+  if (!input && !output && !cacheRead && !cacheWrite) return undefined;
+  return { input, output, cacheRead, cacheWrite };
+}
+
+/** 一条用量按单价（美元 / 百万 token）算的估算花费。 */
+export function usageCost(usage: Pick<ItemUsage, "input" | "output" | "cacheRead" | "cacheWrite">, price: TokenPrice): number {
+  return (usage.input * price.input + usage.output * price.output + usage.cacheRead * price.cacheRead + usage.cacheWrite * price.cacheWrite) / 1e6;
 }
 
 /** 一行会话记录 → 用量；不是带用量字段的 assistant 消息就返回 undefined。 */
@@ -201,6 +218,19 @@ export class UsageService {
   async priceOf(model: string): Promise<UsageModelPrice | null> {
     await this.options.prices.ensure();
     return modelPrice(model, this.options.prices.table().prices, this.options.settings.settings.usage?.prices ?? {});
+  }
+
+  /** 现在内存里的价格表 + 设置里改过的单价；不触发联网拉取，没有单价返回 null（对话里的估算花费用）。 */
+  priceFor(model: string): TokenPrice | null {
+    if (!model) return null;
+    const table = this.options.prices.table().prices;
+    const overrides = this.options.settings.settings.usage?.prices ?? {};
+    return modelPrice(model, table, overrides)?.price ?? null;
+  }
+
+  /** 价格表或自定单价变了会变：派生的对话条目缓存用它判断 cost 要不要重算。 */
+  priceVersion(): string {
+    return `${this.options.prices.table().fetchedAt ?? ""}:${this.options.settings.get().revision}`;
   }
 
   private async priceTable(): Promise<Record<string, UsageModelPrice>> {

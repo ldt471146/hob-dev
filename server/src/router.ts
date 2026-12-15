@@ -37,7 +37,10 @@ import type {
   RewindResult,
   SendMessageBody,
   RouterActivity,
+  ItemUsage,
+  TokenPrice,
 } from "../../shared/types.ts";
+import { itemUsageOf, usageCost } from "./usage.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { refreshSystemPrompt } from "./pi.ts";
 import { conversationPick, assistantForPlace, defaultWorkRef, followUpPick, jobModel, nameOf, noteOf, thinkingForPick, thinkingLevelsOf, fitThinking, usableRefs, NO_MODEL_NOTE, NoModelError } from "./models.ts";
@@ -619,7 +622,7 @@ function silentEventTexts(entries: SessionEntry[]): Set<number> {
  * 事件之后的第一条标 lead（新一轮回复，前端拉开间距）；事件带 cont 表示任务的图片已经先开了这一组，回复接着图片走。
  * 返回值里的 lead 是“下一条该不该标”，实时推送的条目用它，和刷新后推导的一致。
  */
-function walk(entries: SessionEntry[], sources?: Map<string, number>): { items: Item[]; lead: boolean } {
+function walk(entries: SessionEntry[], sources?: Map<string, number>, priceOf?: (model: string) => TokenPrice | null): { items: Item[]; lead: boolean } {
   // 被 context_edit 从模型上下文里拿掉的条目（重试前失败的半截）也不该出现在对话里
   const edits = new Map<string, unknown>();
   for (const entry of entries) if (entry.type === "context_edit") edits.set(entry.targetId, entry.replacement);
@@ -681,12 +684,16 @@ function walk(entries: SessionEntry[], sources?: Map<string, number>): { items: 
       if (errorEcho(entry.message)) continue;
       const text = stripThinking(stripNoReply(messageText(entry.message.content)));
       if (!text) continue;
+      const base = itemUsageOf(entry.message.usage);
+      const price = base && priceOf ? priceOf(entry.message.model) : null;
+      const usage = base ? { ...base, ...(price ? { cost: usageCost(base, price) } : {}) } : undefined;
       push({
         kind: "assistant",
         id: `a-${assistantIndex}`,
         at: entry.timestamp,
         text,
         ...(routine ? { routine } : {}),
+        ...(usage ? { usage } : {}),
       }, source);
       routine = undefined;
     }
@@ -819,9 +826,10 @@ export class RouterManager {
         version = "missing";
       }
     }
+    version = `${version}|${this.runtime.usage?.priceVersion() ?? ""}`;
     const cached = this.itemCache.get(key);
     if (cached && cached.manager === manager && cached.version === version) return cached;
-    const result = walk(manager ? manager.getEntries() : readEntries(file));
+    const result = walk(manager ? manager.getEntries() : readEntries(file), undefined, (model) => this.runtime.usage?.priceFor(model) ?? null);
     const positions = new Map<string, number>();
     const assistantTimes: string[] = [];
     let last: { text: string; at: Iso } | undefined;
@@ -1355,7 +1363,7 @@ export class RouterManager {
         if (shown && !state.turnSilent) state.turnLastText = shown;
       }
       if (state.place.groupId) {
-        this.runtime.groups?.settle(state.place.groupId, state.assistantId, text);
+        this.runtime.groups?.settle(state.place.groupId, state.assistantId, text, this.messageUsage(event.message));
         return;
       }
       const streaming = state.streaming;
@@ -1389,6 +1397,15 @@ export class RouterManager {
     state.turnCalls = undefined;
     if (!calls?.size) return;
     for (const { label, error } of calls.values()) await this.note(state, "info", t("「{tool}」执行失败", { tool: label }), error);
+  }
+
+  /** 一条 assistant 消息的 usage + 按当前价格表估算的花费（群时间线的条目落盘时用）。 */
+  private messageUsage(message: { usage?: unknown; model?: unknown }): ItemUsage | undefined {
+    const base = itemUsageOf(message.usage);
+    if (!base) return undefined;
+    const model = typeof message.model === "string" ? message.model : "";
+    const price = model ? this.runtime.usage?.priceFor(model) : null;
+    return price ? { ...base, cost: usageCost(base, price) } : base;
   }
 
   private emitSettledAssistant(assistantId: string, text: string, expectedId?: string, place?: Place): void {

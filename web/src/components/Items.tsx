@@ -2,7 +2,7 @@
 import { t } from "../../../shared/i18n.ts";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { Approval, ApprovalOption, AssistantSummary, Delegation, Draft, GroupItem, GroupSummary, Item, Job, NoteIcon, SedimentStatus } from "../../../shared/types.ts";
+import type { Approval, ApprovalOption, AssistantSummary, Delegation, Draft, GroupItem, GroupSummary, Item, ItemUsage, Job, NoteIcon, SedimentStatus } from "../../../shared/types.ts";
 import { attachmentName, isImagePath } from "../../../shared/media.ts";
 import { plainText as plain } from "../../../shared/plain-text.ts";
 import { isRoutineDueNote } from "../../../shared/routine-note.ts";
@@ -57,6 +57,7 @@ import {
   useAppSelect, shallow, type State,
 } from "../store.ts";
 import { fmtDuration, fmtElapsed, fmtList, fmtWhen, isToday, needDivider } from "../util.ts";
+import { usageDetails, usageSummary } from "../usage-text.ts";
 import { jobReason, jobRoundView } from "../steps.ts";
 import { actionsFor, isMessageDialogAction, menuPosition, moveSwipe, swipeReply, type MessageAction, type MessageDialogAction, type SwipeState } from "../message-menu.ts";
 import { DELEGATION_STATUS, JOB_STATUS, StatusTag, jobStatusIcon, jobStatusMeta, sedimentText } from "./status-meta.tsx";
@@ -217,6 +218,29 @@ function Tools({
         })}
       </div>, document.body)}
     </>
+  );
+}
+
+/** 一条助手回复气泡下方的 token 用量：一行摘要，点开看输入明细和估算花费。 */
+function MessageUsage({ usage }: { usage: ItemUsage }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`msg-usage${open ? " open" : ""}`}>
+      <button
+        type="button"
+        className="msg-usage-line"
+        aria-expanded={open}
+        title={t("本轮 token 用量，点开看明细")}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {usageSummary(usage)}
+      </button>
+      {open ? (
+        <div className="msg-usage-detail">
+          {usageDetails(usage).map((text, index) => <span key={index}>{text}</span>)}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -1035,6 +1059,7 @@ function ItemContent({ item, historical, inlineDraft, fresh, tools, mentions, qu
   if (item.kind === "assistant") {
     const grpCls = groupPos !== "solo" ? ` grp-${groupPos}` : "";
     const measure = historical && !fresh && !item.streaming && !inlineDraft ? measureHistoryBubble : undefined;
+    const usage = !item.streaming && item.usage && (item.usage.input || item.usage.output || item.usage.cacheRead || item.usage.cacheWrite) ? item.usage : undefined;
     return (
       <>
         {item.routine ? (
@@ -1046,7 +1071,7 @@ function ItemContent({ item, historical, inlineDraft, fresh, tools, mentions, qu
         ) : null}
         <div className={`message-row${grpCls}`} data-item-id={item.id} onPointerDown={tools.start} onContextMenu={preventMenu}>
           {swipeIcon}
-          <div className={`hov msg${enter}`}>
+          <div className={`hov msg${enter}${usage ? " with-usage" : ""}`}>
           {/* 表格单独成卡片（框内左右滑），前后的文字照旧是气泡；第一块接住滑动回复和菜单定位 */}
           {parts.map((part, i, parts) =>
             part.table ? (
@@ -1061,6 +1086,7 @@ function ItemContent({ item, historical, inlineDraft, fresh, tools, mentions, qu
               </div>
             ),
           )}
+          {usage ? <MessageUsage usage={usage} /> : null}
           <Tools kind="assistant" text={item.text} itemId={item.id} openDialog={tools.openDialog} />
           </div>
         </div>

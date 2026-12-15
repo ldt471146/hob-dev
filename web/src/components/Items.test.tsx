@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Approval, ApprovalQuestion, Draft, Item, JobStatus, SedimentStatus } from "../../../shared/types.ts";
 import { ROUTINE_DUE_TEXT_LEGACY } from "../../../shared/routine-note.ts";
+import { cacheHitPercent } from "../../../shared/usage.ts";
+import { usageDetails, usageSummary } from "../usage-text.ts";
 
 const state = vi.hoisted(() => ({ sediment: undefined as SedimentStatus | undefined, status: "done" as JobStatus, statusReason: undefined as string | undefined, approvals: {} as Record<string, Approval>, drafts: {} as Record<string, Draft> }));
 
@@ -257,3 +259,49 @@ describe("模型失败后的继续", () => {
   });
 });
 
+
+
+describe("每条回复下方的 token 用量", () => {
+  const at = "2026-01-01T00:00:00Z";
+  const reply = (extra: Partial<Extract<Item, { kind: "assistant" }>> = {}): Item => ({ kind: "assistant", id: "a-usage", at, text: "答完了", ...extra });
+  const html = (item: Item) => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    try { return renderToStaticMarkup(<ItemList items={[item]} />); }
+    finally { vi.unstubAllGlobals(); }
+  };
+
+  it("有 usage 时显示缓存命中、未命中、命中率和输出", () => {
+    const out = html(reply({ usage: { input: 1200, output: 456, cacheRead: 12300, cacheWrite: 0 } }));
+    expect(out).toContain("msg-usage");
+    expect(out).toContain("缓存命中 12k");
+    expect(out).toContain("未命中 1.2k");
+    expect(out).toContain("命中 91%");
+    expect(out).toContain("输出 456");
+    expect(out).not.toContain("msg-usage-detail");
+  });
+
+  it("旧消息没有 usage、全 0 或还在流式时不显示", () => {
+    expect(html(reply())).not.toContain("msg-usage");
+    expect(html(reply({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }))).not.toContain("msg-usage");
+    expect(html(reply({ streaming: true, usage: { input: 1200, output: 456, cacheRead: 12300, cacheWrite: 300 } }))).not.toContain("msg-usage");
+  });
+
+  it("百分比算法：命中 / 总输入（含缓存写），没有输入时不算", () => {
+    expect(cacheHitPercent({ input: 1200, cacheRead: 12300, cacheWrite: 0 })).toBe(91);
+    expect(cacheHitPercent({ input: 100, cacheRead: 900, cacheWrite: 50 })).toBe(86);
+    expect(cacheHitPercent({ input: 100, cacheRead: 0, cacheWrite: 0 })).toBe(0);
+    expect(cacheHitPercent({ input: 0, cacheRead: 0, cacheWrite: 0 })).toBeNull();
+    expect(usageSummary({ input: 1200, output: 456, cacheRead: 12300, cacheWrite: 0 })).toBe("缓存命中 12k · 未命中 1.2k · 命中 91% · 输出 456");
+  });
+
+  it("明细有输入命中/未命中、缓存写、输出和估算费用；没单价写未定价", () => {
+    expect(usageDetails({ input: 1200, output: 456, cacheRead: 12300, cacheWrite: 300, cost: 0.0123 })).toEqual([
+      "输入（命中）12k",
+      "输入（未命中）1.2k",
+      "缓存写 300",
+      "输出 456",
+      "估算费用 $0.0123",
+    ]);
+    expect(usageDetails({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 })).toContain("未定价");
+  });
+});

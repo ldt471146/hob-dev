@@ -2840,6 +2840,43 @@ svg.i {
   max-width: 340px;
 }
 .message-star { position: absolute; left: 100%; bottom: 3px; padding-left: 5px; color: var(--text3); }
+/* 每条助手回复下面的 token 用量：一行小字，点开看明细 */
+.msg-usage {
+  margin: 4px 0 0 4px;
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text3);
+}
+.msg-usage-line {
+  display: block;
+  max-width: 100%;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .msg-usage-line:hover { color: var(--text2); }
+}
+.msg-usage-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.msg-usage-detail {
+  margin-top: 3px;
+  padding: 6px 9px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  border-radius: 8px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--surface-hairline);
+  color: var(--text2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.hov.msg.with-usage > .tools { bottom: 20px; }
+.hov.msg.with-usage > .message-star { bottom: 23px; }
 .hov.right .message-star { left: auto; right: 100%; padding: 0 5px 0 0; }
 @media (hover: hover) { .hov.msg:hover .message-star { opacity: 0; } }
 .tools {
@@ -13413,6 +13450,11 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   .mmsgs {
     padding-left: 12px;
     padding-right: 12px;
+  }
+  /* 回复下方的 token 用量：手机上次要信息也是 12px */
+  .msg-usage,
+  .msg-usage-detail {
+    font-size: 12px;
   }
   /* 气泡内边距左右统一 14px（用户气泡原来多 1px）；任务卡、提问卡这些卡片有自己的内边距，不动 */
   .mmsgs .hov > .b:not(.jobcard, .q, .topiccard, .delegation-card),
