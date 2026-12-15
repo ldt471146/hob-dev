@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import nodeFs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { DiscoveredModels, ModelsView, ProvidersView, SettingsFile } from "../../shared/types.ts";
 import type { HobConfig } from "../src/config.ts";
@@ -432,6 +433,73 @@ describe("引擎目录", () => {
       expect(putBuiltin.status).toBe(200);
       const modelsJson = JSON.parse(readFileSync(hob.runtime.pi.modelsPath, "utf8")) as { providers: Record<string, { baseUrl?: string }> };
       expect(modelsJson.providers.deepseek?.baseUrl).toBe("https://proxy.example.com/deepseek/v1");
+    } finally {
+      hob.close();
+    }
+  });
+});
+
+describe("models.json 写入加固", () => {
+  it("并发调用 applyBuiltinOverrides 串行执行、tmp 名不重复，不互相踩文件", async () => {
+    const hob = makeHob();
+    try {
+      const runtime = await hob.runtime.pi.runtime();
+      // 引擎首次创建时的 configure 已经写过一次空的 models.json；现在换一个内置服务商地址再触发写
+      hob.runtime.settings.setProvider({ kind: "builtin", id: "openai", baseUrl: "https://first.example/v1" });
+      const renames: string[] = [];
+      const realRename = nodeFs.renameSync;
+      const modelsPrefix = `${hob.runtime.pi.modelsPath}.`;
+      const renameSpy = vi.spyOn(nodeFs, "renameSync").mockImplementation((from, to) => {
+        // settings.json 等其他原子写也会走 fs.renameSync，这里只看 models.json 的临时文件
+        if (String(from).startsWith(modelsPrefix)) renames.push(String(from));
+        realRename(from, to);
+      });
+      let refreshCalls = 0;
+      let activeRefreshes = 0;
+      let maxActiveRefreshes = 0;
+      let releaseFirst!: () => void;
+      const gate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+      const realRefresh = runtime.refresh.bind(runtime);
+      const refreshSpy = vi.spyOn(runtime, "refresh").mockImplementation(async (options) => {
+        refreshCalls += 1;
+        activeRefreshes += 1;
+        maxActiveRefreshes = Math.max(maxActiveRefreshes, activeRefreshes);
+        try {
+          if (refreshCalls === 1) await gate;
+          return await realRefresh(options);
+        } finally {
+          activeRefreshes -= 1;
+        }
+      });
+      try {
+        const first = hob.runtime.providers.apply();
+        while (refreshCalls < 1) await new Promise((resolve) => setTimeout(resolve, 1));
+        // 第一次还在 await runtime.refresh()，这时改设置并再次 apply（重入场景）
+        hob.runtime.settings.setProvider({ kind: "builtin", id: "openai", baseUrl: "https://second.example/v1" });
+        const second = hob.runtime.providers.apply();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        // 第二次必须排队等第一次写+refresh 完成，不能同时写 models.json / 同时 refresh
+        expect(refreshCalls).toBe(1);
+        expect(renames.length).toBe(1);
+        releaseFirst();
+        await Promise.all([first, second]);
+        expect(maxActiveRefreshes).toBe(1);
+        expect(renames.length).toBe(2);
+        expect(new Set(renames).size).toBe(2);
+        for (const tmp of renames) {
+          expect(tmp.startsWith(`${hob.runtime.pi.modelsPath}.${process.pid}.`)).toBe(true);
+          expect(existsSync(tmp)).toBe(false);
+        }
+        const models = JSON.parse(readFileSync(hob.runtime.pi.modelsPath, "utf8")) as {
+          providers: { openai?: { baseUrl?: string } };
+        };
+        expect(models.providers.openai?.baseUrl).toBe("https://second.example/v1");
+        const leftovers = readdirSync(dirname(hob.runtime.pi.modelsPath)).filter((name) => name.endsWith(".tmp"));
+        expect(leftovers).toEqual([]);
+      } finally {
+        renameSpy.mockRestore();
+        refreshSpy.mockRestore();
+      }
     } finally {
       hob.close();
     }

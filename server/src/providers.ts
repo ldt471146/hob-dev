@@ -1,7 +1,7 @@
 // 服务商：设置里只放不敏感的部分，Key 存 HOB_HOME/secrets.json（键名 provider:<id>），任何接口都不回显。
 // 内置服务商（引擎自带模型目录）只填 Key；兼容接口带上地址、协议和模型列表，注册进引擎。
-import { mkdirSync, writeFileSync } from "node:fs";
-import { renameSyncWithRetry } from "./fs-retry.ts";
+import { mkdirSync } from "node:fs";
+import { writeFileAtomicWithRetry } from "./fs-retry.ts";
 import { dirname } from "node:path";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
@@ -243,6 +243,8 @@ export class ProviderService {
   private applied = new Map<string, ProviderSettings["kind"]>();
   /** 上次写给引擎的 modelOverrides（内置服务商的思考档），没变就不重写、不刷新引擎配置。 */
   private appliedOverrides?: string;
+  /** applyBuiltinOverrides 的串行队列，避免并发/重入同时写 models.json。 */
+  private overrideQueue: Promise<void> = Promise.resolve();
   private providerPlugins?: ProviderPluginManager;
 
   constructor(private readonly options: ProviderServiceOptions) {}
@@ -442,8 +444,17 @@ export class ProviderService {
   /**
    * 内置服务商的思考档和自定义中转地址走引擎的 models.json，写完刷新一次引擎配置。
    * 文件在 Hob 自己的引擎目录里（HOB_HOME/engine/models.json），不读也不写别的工具的配置。
+   * 多次 applyTo/apply 可能并发或重入（引擎 configure、插件变更、改思考档、价格加载），
+   * 这里用 Promise 队列串行化整段写文件 + runtime.refresh()，避免互相覆盖和重入。
    */
-  private async applyBuiltinOverrides(runtime: ModelRuntime): Promise<void> {
+  private applyBuiltinOverrides(runtime: ModelRuntime): Promise<void> {
+    const run = this.overrideQueue.then(() => this.applyBuiltinOverridesNow(runtime));
+    // 一次失败不阻塞后面排队的调用；错误仍通过 run 返回给调用方
+    this.overrideQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async applyBuiltinOverridesNow(runtime: ModelRuntime): Promise<void> {
     const providers: Record<string, { baseUrl?: string; modelOverrides?: Record<string, { thinkingLevelMap: unknown }> }> = {};
     for (const provider of this.settings.settings.providers) {
       if (provider.kind !== "builtin") continue;
@@ -470,9 +481,8 @@ export class ProviderService {
     if (text === this.appliedOverrides) return;
     const path = this.options.pi.modelsPath;
     mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, text);
-    renameSyncWithRetry(tmp, path);
+    // 临时文件名每次唯一（pid + 时间戳 + 随机），rename 重试耗尽时降级覆盖写并保留旧内容
+    writeFileAtomicWithRetry(path, text);
     this.appliedOverrides = text;
     await runtime.refresh();
   }
