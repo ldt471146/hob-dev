@@ -29,7 +29,7 @@ import { prepareFillNewPassword } from "./new-password.ts";
 import { cronToChinese, timePointText } from "./cron-text.ts";
 import { newId } from "./ids.ts";
 import { isValidTopicId, placeFields, placeOf, samePlace } from "./place.ts";
-import { deleteKnowledgeTool, findKnowledgeTool, saveKnowledgeTool, searchKnowledgeTool, updateKnowledgeTool } from "./knowledge-tools.ts";
+import { boundKnowledge, deleteKnowledgeTool, findKnowledgeTool, saveKnowledgeTool, searchKnowledgeTool, updateKnowledgeTool } from "./knowledge-tools.ts";
 import { generateImage, imageConfigured } from "./image.ts";
 import { assistantForPlace, defaultWorkRef, jobModel, noteOf, thinkingLevelsOf, usableRefs } from "./models.ts";
 import { overviewTool } from "./overview.ts";
@@ -379,7 +379,11 @@ export function buildRouterTools(
       if (file.startsWith(`${root}${sep}`) && statSync(file).isFile()) return file;
     } catch { /* 交给普通文件规则报告错误 */ }
     const found = lookupFile(runtime.home, path, [...store.jobs().flatMap((job) => job.cwd ? [job.cwd] : []), cwd]);
-    if (found.ok) return found.info.path;
+    if (found.ok) {
+      const allowed = runtime.knowledge.knowledgePathAllowed(found.info.path, () => boundKnowledge(runtime, assistantId).map((collection) => collection.id));
+      if (allowed === false) throw new Error("这个文件在你看不到的知识库里");
+      return found.info.path;
+    }
     // 技能清单里列出来的文件都能读：Lore 的在 system/ 里，本机和自带的在数据目录外，普通文件规则会拒掉
     try {
       const file = realpathSync(path);
@@ -1949,7 +1953,7 @@ export function buildRouterTools(
   const notesSource: NotesSource = place?.groupId
     ? { kind: "chat", id: `group:${place.groupId}` }
     : place?.topicId ? { kind: "chat", id: `topic:${place.topicId}` } : { kind: "chat" };
-  tools.push(updateTodosTool(runtime, { assistantId, ...(place ? { place } : {}) }), workingNotesTool(runtime, assistantId, notesSource), findKnowledgeTool(runtime), searchKnowledgeTool(runtime, assistantId), saveKnowledgeTool(runtime, assistantId), updateKnowledgeTool(runtime, assistantId), deleteKnowledgeTool(runtime, assistantId), ...searchTools(runtime.home, () => runtime.settings.settings.search, () => runtime.settings.settings.providers));
+  tools.push(updateTodosTool(runtime, { assistantId, ...(place ? { place } : {}) }), workingNotesTool(runtime, assistantId, notesSource), findKnowledgeTool(runtime, assistantId), searchKnowledgeTool(runtime, assistantId), saveKnowledgeTool(runtime, assistantId), updateKnowledgeTool(runtime, assistantId), deleteKnowledgeTool(runtime, assistantId), ...searchTools(runtime.home, () => runtime.settings.settings.search, () => runtime.settings.settings.providers));
   return tools;
 }
 

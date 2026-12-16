@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { renameSyncWithRetry } from "./fs-retry.ts";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileKind, isTextKind } from "../../shared/files.ts";
 import { knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeDomain, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeScope } from "../../shared/knowledge.ts";
 import type { Assistant, EmbeddingSettings, FileKind } from "../../shared/types.ts";
@@ -38,7 +38,20 @@ export type AssistantEntryPatch = { name?: string; content?: string; description
  * 写的结果：saved=新建或更新了；conflict=库里已有同名（name）或同内容（content）的条目，但那条不是助手写的，不能动它。
  */
 export type AssistantEntryResult = { kind: "saved"; entry: Entry; updated: boolean } | { kind: "conflict"; entry: Entry; reason: "name" | "content" };
-type Query = { origin?: string; collection?: string; kind?: string; assistantId?: string; groupId?: string; topicId?: string; exact?: boolean; q?: string; before?: string; limit?: number };
+type Query = {
+  origin?: string;
+  collection?: string;
+  kind?: string;
+  assistantId?: string;
+  groupId?: string;
+  topicId?: string;
+  exact?: boolean;
+  q?: string;
+  before?: string;
+  limit?: number;
+  /** 只保留未归库条目和这些库里的条目（助手可查范围过滤用）；不传时不按库过滤。 */
+  visibleCollectionIds?: string[];
+};
 type Collection = Omit<KnowledgeCollection, "count">;
 type CreateCollectionInput = { name: string; description?: string; domain?: KnowledgeDomain; scope?: KnowledgeScope; groups?: string[]; assistants?: string[] };
 type IndexFile = { model: string; dims: number; name?: string; chunks: IndexedChunk[] };
@@ -342,7 +355,8 @@ export class KnowledgeStore {
     const collections = this.collectionList();
     const q = query.q?.toLocaleLowerCase();
     const limit = Math.max(1, Math.min(200, query.limit || 50));
-    const candidates = all.filter((e) => (!query.origin || e.origin === query.origin) && (!query.groupId || (e.origin === "output" && (query.groupId === "none" ? !e.source?.jobId || !this.store.job(e.source.jobId)?.groupId : !!e.source?.jobId && !!this.store.job(e.source.jobId) && this.store.groupMatches(query.groupId, this.store.job(e.source.jobId)?.groupId, query.exact)))) && (!query.topicId || (e.origin === "output" && (e.source?.topicId === query.topicId || (!!e.source?.jobId && this.store.job(e.source.jobId)?.topicId === query.topicId)))) && (!query.collection || e.collections.includes(query.collection)) && (!query.kind || knowledgeGroup(e.kind) === query.kind as KnowledgeGroup) && (!query.assistantId || e.source?.assistantId === query.assistantId) && (!query.before || e.updatedAt < query.before)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const visibleCollections = query.visibleCollectionIds ? new Set(query.visibleCollectionIds) : undefined;
+    const candidates = all.filter((e) => (!visibleCollections || e.collections.length === 0 || e.collections.some((id) => visibleCollections.has(id))) && (!query.origin || e.origin === query.origin) && (!query.groupId || (e.origin === "output" && (query.groupId === "none" ? !e.source?.jobId || !this.store.job(e.source.jobId)?.groupId : !!e.source?.jobId && !!this.store.job(e.source.jobId) && this.store.groupMatches(query.groupId, this.store.job(e.source.jobId)?.groupId, query.exact)))) && (!query.topicId || (e.origin === "output" && (e.source?.topicId === query.topicId || (!!e.source?.jobId && this.store.job(e.source.jobId)?.topicId === query.topicId)))) && (!query.collection || e.collections.includes(query.collection)) && (!query.kind || knowledgeGroup(e.kind) === query.kind as KnowledgeGroup) && (!query.assistantId || e.source?.assistantId === query.assistantId) && (!query.before || e.updatedAt < query.before)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     // ponytail: 几千条以内线性扫描，凑够一页（多一条判断 hasMore）就停；后续向量检索时改为索引。
     const entries: (KnowledgeEntry & { snippet?: string })[] = [];
     for (const e of candidates) {
@@ -364,6 +378,30 @@ export class KnowledgeStore {
     const selected = chunk === undefined ? undefined : index?.chunks.find((c) => c.index === chunk);
     const displayed = selected && index?.name && selected.heading.startsWith(index.name) ? { ...selected, heading: entry.name + selected.heading.slice(index.name.length) } : selected;
     return { entry, ...(displayed ? { chunk: displayed } : {}) };
+  }
+
+  /**
+   * read 工具的知识库路径校验：路径在 knowledge/blobs 或 knowledge/pages 下时，
+   * 只有至少一条可见条目（未归库或所属库在 collectionIds 里）引用它才放行；
+   * 不在这些目录下返回 undefined，交给普通文件规则。collectionIds 延迟到确实命中知识库目录时才取。
+   */
+  knowledgePathAllowed(path: string, collectionIds: () => string[]): boolean | undefined {
+    const targets = [resolve(path), realpath(path)];
+    const roots = [resolve(this.root), realpath(this.root)];
+    let inside = false;
+    for (const root of roots) {
+      for (const target of targets) {
+        const rel = relative(root, target);
+        if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
+        const top = rel.split(sep)[0];
+        if (top === "blobs" || top === "pages") { inside = true; break; }
+      }
+      if (inside) break;
+    }
+    if (!inside) return undefined;
+    const visible = new Set(collectionIds());
+    const matches = this.entries().filter((entry) => [entry.path, ...(entry.versions ?? []).map((version) => version.path)].some((candidate) => targets.includes(resolve(candidate)) || targets.includes(realpath(candidate))));
+    return matches.some((entry) => entry.collections.length === 0 || entry.collections.some((id) => visible.has(id)));
   }
 
   /** 导出助手拥有的文本知识；调用方再按 .hobpack 的预算和包内 id 编排。 */

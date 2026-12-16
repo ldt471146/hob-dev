@@ -298,11 +298,11 @@ export function deleteKnowledgeTool(runtime: HobRuntime, assistantId: string): T
   };
 }
 
-export function findKnowledgeTool(runtime: HobRuntime): ToolDefinition<any, any> {
+export function findKnowledgeTool(runtime: HobRuntime, assistantId: string): ToolDefinition<any, any> {
   return {
     name: "find_knowledge",
     label: "找资料",
-    description: "在知识库里找文件：助手产出、用户在对话里发的素材和用户建的知识库都在里面。按关键词、类型和时间找，找到后用 read 打开。",
+    description: "在你能看到的资料里找文件：助手产出、用户在对话里发的素材，以及你能查的知识库条目（看不到的知识库不会出现）。按关键词、类型和时间找，找到后用 read 打开。",
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: "可选，关键词，匹配名称、说明和文字内容；不填就按时间列最近的。" })),
       type: Type.Optional(Type.Union([Type.Literal("image"), Type.Literal("document"), Type.Literal("table"), Type.Literal("page")], { description: "可选：image 图片、document 文档、table 表格、page 网页。" })),
@@ -311,7 +311,8 @@ export function findKnowledgeTool(runtime: HobRuntime): ToolDefinition<any, any>
     execute: async (_id, params: { query?: string; type?: string; days?: number }) => {
       try {
         if (params.days !== undefined && (!Number.isFinite(params.days) || params.days <= 0)) throw new Error("days 必须是大于 0 的数字。");
-        const page = await runtime.knowledge.list({ q: params.query?.trim(), kind: params.type, limit: 21 });
+        const visibleCollectionIds = boundKnowledge(runtime, assistantId).map((collection) => collection.id);
+        const page = await runtime.knowledge.list({ q: params.query?.trim(), kind: params.type, limit: 21, visibleCollectionIds });
         const since = params.days === undefined ? -Infinity : Date.now() - params.days * 86400_000;
         const entries = page.entries.filter((entry) => Date.parse(entry.updatedAt) >= since);
         const labels = { image: "图片", document: "文档", table: "表格", page: "网页", other: "其他" };
