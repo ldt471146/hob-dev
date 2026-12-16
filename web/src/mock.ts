@@ -4836,6 +4836,22 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return pairView();
     },
     pairQr: async () => pairView(),
+    backups: async () => ({
+      backups: [
+        { id: "hob-backup-20261216T033000Z-a1b2c3d4", kind: "automatic", state: "ready", createdAt: "2026-12-16T03:30:00.000Z", fileCount: 42, sizeBytes: 3145728 },
+        { id: "hob-backup-20261215T120000Z-b2c3d4e5", kind: "manual", state: "ready", createdAt: "2026-12-15T12:00:00.000Z", fileCount: 40, sizeBytes: 2949120 },
+      ],
+      settings: { retentionCount: 7, dailyTime: "03:30", timezone: "Asia/Shanghai" },
+    }),
+    createBackup: async () => ({ backup: { id: "hob-backup-20261216T120000Z-c3d4e5f6", kind: "manual", state: "ready", createdAt: new Date().toISOString(), fileCount: 42, sizeBytes: 3145728 } }),
+    restoreBackup: async (id) => ({
+      ok: true,
+      restored: { id, kind: "manual", state: "ready", createdAt: new Date().toISOString(), fileCount: 42, sizeBytes: 3145728 },
+      safetyBackup: { id: "hob-backup-20261216T120100Z-d4e5f6a7", kind: "safety", state: "ready", createdAt: new Date().toISOString(), fileCount: 42, sizeBytes: 3145728 },
+      restartScheduled: false,
+      pendingRestart: true,
+    }),
+    setBackupRetention: async (retentionCount) => ({ settings: { retentionCount, dailyTime: "03:30", timezone: "Asia/Shanghai" } }),
     about: async () => ({
       version: "1.16.0",
       home: "/var/lib/hob",

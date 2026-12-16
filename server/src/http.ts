@@ -102,6 +102,8 @@ import { mountJobDiffRoutes } from "./router-job-diff.ts";
 import { mountJobRevertRoutes } from "./router-job-revert.ts";
 import { mountPushRoutes } from "./router-push.ts";
 import { mountAssistantPersonaRoutes } from "./router-persona.ts";
+import { mountBackupRoutes } from "./router-backups.ts";
+import { beginBackupAwareWrite, endBackupAwareWrite, isRestoreLocked } from "./backups.ts";
 import { PairingStore, type PairingOptions } from "./pairing.ts";
 
 const COOKIE = "hob";
@@ -118,7 +120,7 @@ async function optionalJobOptions(request: Request): Promise<Record<string, unkn
   throw new Error("请求体必须是 JSON 对象。");
 }
 
-export function createApp(runtime: HobRuntime, options: { webDir?: string; home: string; pairing?: PairingOptions }): Hono {
+export function createApp(runtime: HobRuntime, options: { webDir?: string; home: string; pairing?: PairingOptions; restart?: () => void; restartMode?: boolean }): Hono {
   const { store, bus, router, jobs, routines, config } = runtime;
   const app = new Hono();
   const sendMessage = createChatMessageSender();
@@ -138,7 +140,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   app.use("/api/*", async (c, next) => {
     // 登录和配对兑换是给还没有 Cookie 的客户端用的，其余 /api/* 一律要登录
-    if (c.req.path === "/api/login" || c.req.path === "/api/pair/claim") return next();
+    if (c.req.path === "/api/login" || c.req.path === "/api/pair/claim" || c.req.path === "/api/health") return next();
     if (!validCookie(config, getCookie(c, COOKIE))) return c.json({ error: "未登录" }, 401);
     return next();
   });
@@ -163,6 +165,15 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
   });
 
   app.get("/api/me", (c) => c.json({ ok: true }));
+  app.get("/api/health", (c) => c.json({ ok: true }));
+
+  // 恢复期间和恢复后等重启期间短暂停写：所有写请求一律 503，GET 仍可看状态
+  app.use("/api/*", async (c, next) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(c.req.method)) return next();
+    if (isRestoreLocked(runtime.home)) return c.json({ error: t("恢复已完成，重启 Hob 前不能继续写入。"), code: "BACKUP_PENDING_RESTART" }, 503, { "cache-control": "no-store" });
+    beginBackupAwareWrite(runtime.home);
+    try { return await next(); } finally { endBackupAwareWrite(runtime.home); }
+  });
 
   app.get("/api/bootstrap", (c) => c.json(router.bootstrap()));
 
@@ -1519,6 +1530,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 人格与工作笔记：看 / 改人格、工作笔记与历史版本、回滚（见 router-persona.ts）
   mountAssistantPersonaRoutes(app, runtime);
+  mountBackupRoutes(app, runtime, { restart: options.restart, restartMode: options.restartMode });
 
   app.post("/api/assistants/:id/messages", async (c) => {
     const id = c.req.param("id");

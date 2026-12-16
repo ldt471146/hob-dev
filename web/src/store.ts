@@ -1063,6 +1063,11 @@ export async function importProviders(
   }
 }
 
+export const loadBackups = () => api.backups();
+export const createBackupNow = () => api.createBackup();
+export const restoreBackupNow = (id: string) => api.restoreBackup(id);
+export const setBackupRetention = (count: number) => api.setBackupRetention(count);
+
 export const loadSkills = () => api.skills();
 export const loadSkillImports = (source: import("../../shared/skills.ts").SkillImportSource) => api.skillsImport(source);
 export const importSelectedSkills = (source: import("../../shared/skills.ts").SkillImportSource, ids: string[], overwrite: boolean) => api.importSkills(source, ids, overwrite);

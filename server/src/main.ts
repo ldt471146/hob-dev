@@ -8,6 +8,7 @@ import { engineDir, loadConfig, resolveHome } from "./config.ts";
 import { installRenameRetry } from "./fs-retry.ts";
 import { oneDriveWarning } from "./home-warning.ts";
 import { startCleanupSchedule } from "./cleanup.ts";
+import { cleanupRestoreLeftovers, clearPendingRestore, recoverInterruptedRestore, startBackupSchedule } from "./backups.ts";
 import { pruneCommunitySnapshots } from "./community-snapshots.ts";
 import { createApp } from "./http.ts";
 import { prepareHome } from "./layout.ts";
@@ -32,6 +33,8 @@ export interface StartOptions {
   /** Used only when neither a stored password nor HOB_PASSWORD is configured. */
   initialPassword?: string;
   pi?: PiHost;
+  restartMode?: boolean;
+  restart?: () => void;
 }
 
 export interface HobServer {
@@ -69,6 +72,9 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   if (homeWarning) console.warn(homeWarning);
   // 从 boot.ts 进来时已经迁过（幂等）；直接从 main 起的路径也补上
   prepareHome(home);
+  try { recoverInterruptedRestore(home); } catch (error) { console.error("恢复中断状态处理失败：", error); }
+  clearPendingRestore(home);
+  cleanupRestoreLeftovers(home);
   ensurePlaywrightCli(engineDir(home));
   const env = process.env;
   const pi = options.pi ?? new PiHost({ engineDir: engineDir(home) });
@@ -117,10 +123,11 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   runtime.pluginUpdates.start();
   // 数据目录清理：启动 3 分钟后跑一次，之后每 24 小时一次（策略在 system/cleanup.json，可关）
   const stopCleanup = startCleanupSchedule(home, (line) => console.log(line));
+  const stopBackups = startBackupSchedule(home, runtime, (line) => console.log(line));
   // 社区快照按保留策略清一次（独立于 cleanup 的边界，见 community-snapshots.ts）
   void Promise.resolve().then(() => pruneCommunitySnapshots(home)).catch((error) => console.error("社区快照启动清理失败：", error));
 
-  const app = createApp(runtime, { webDir: options.webDir ?? fileURLToPath(new URL("../../dist/web", import.meta.url)), home });
+  const app = createApp(runtime, { webDir: options.webDir ?? fileURLToPath(new URL("../../dist/web", import.meta.url)), home, restartMode: options.restartMode, restart: options.restart });
   const port = options.port ?? Number(env.HOB_PORT ?? config.port);
   const server = serve({ fetch: app.fetch, port, hostname: config.host });
   const detachWebSockets = attachWebSockets(server, runtime);
@@ -133,6 +140,7 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
     runtime.update.stop();
     runtime.pluginUpdates.stop();
     stopCleanup();
+    stopBackups();
     runtime.desktopEvents.stop();
     runtime.desktopControl.dispose();
     runtime.routines.stop();
