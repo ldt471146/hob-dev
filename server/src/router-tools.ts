@@ -380,8 +380,9 @@ export function buildRouterTools(
     } catch { /* 交给普通文件规则报告错误 */ }
     const found = lookupFile(runtime.home, path, [...store.jobs().flatMap((job) => job.cwd ? [job.cwd] : []), cwd]);
     if (found.ok) {
-      const allowed = runtime.knowledge.knowledgePathAllowed(found.info.path, () => boundKnowledge(runtime, assistantId).map((collection) => collection.id));
-      if (allowed === false) throw new Error("这个文件在你看不到的知识库里");
+      const access = runtime.knowledge.knowledgePathAccess(found.info.path, () => boundKnowledge(runtime, assistantId).map((collection) => collection.id));
+      if (access === "internal") throw new Error("知识库的内部文件不能直接读，请用知识库工具查看");
+      if (access === "hidden") throw new Error("这个文件在你看不到的知识库里");
       return found.info.path;
     }
     // 技能清单里列出来的文件都能读：Lore 的在 system/ 里，本机和自带的在数据目录外，普通文件规则会拒掉

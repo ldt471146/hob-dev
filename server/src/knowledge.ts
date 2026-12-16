@@ -381,27 +381,52 @@ export class KnowledgeStore {
   }
 
   /**
-   * read 工具的知识库路径校验：路径在 knowledge/blobs 或 knowledge/pages 下时，
-   * 只有至少一条可见条目（未归库或所属库在 collectionIds 里）引用它才放行；
-   * 不在这些目录下返回 undefined，交给普通文件规则。collectionIds 延迟到确实命中知识库目录时才取。
+   * read 工具的知识库路径校验：
+   * - knowledge/blobs|pages：按条目路径映射（含历史版本），至少一条可见条目引用才放行；
+   * - knowledge/text/<hash>.txt、knowledge/index/<hash>.*：按 hash 映射到条目（含 versions[].hash），仅条目可见时放行；
+   * - knowledge/ 下的其它内部 / 元数据文件（entries.json、collections.json 等）：一律拒绝；
+   * - 不在知识库目录下的路径返回 undefined，交给普通文件规则。
+   * collectionIds 延迟到确实命中知识库目录时才取。
    */
-  knowledgePathAllowed(path: string, collectionIds: () => string[]): boolean | undefined {
+  knowledgePathAccess(path: string, collectionIds: () => string[]): "allow" | "hidden" | "internal" | undefined {
     const targets = [resolve(path), realpath(path)];
     const roots = [resolve(this.root), realpath(this.root)];
-    let inside = false;
+    let rel: string | undefined;
     for (const root of roots) {
       for (const target of targets) {
-        const rel = relative(root, target);
-        if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
-        const top = rel.split(sep)[0];
-        if (top === "blobs" || top === "pages") { inside = true; break; }
+        const candidate = relative(root, target);
+        if (!candidate || candidate === ".." || candidate.startsWith(`..${sep}`) || isAbsolute(candidate)) continue;
+        rel = candidate;
+        break;
       }
-      if (inside) break;
+      if (rel !== undefined) break;
     }
-    if (!inside) return undefined;
-    const visible = new Set(collectionIds());
-    const matches = this.entries().filter((entry) => [entry.path, ...(entry.versions ?? []).map((version) => version.path)].some((candidate) => targets.includes(resolve(candidate)) || targets.includes(realpath(candidate))));
-    return matches.some((entry) => entry.collections.length === 0 || entry.collections.some((id) => visible.has(id)));
+    if (rel === undefined) return undefined;
+    const parts = rel.split(sep);
+    const top = parts[0] ?? "";
+    const visible = (matches: Entry[]): boolean => {
+      const allowed = new Set(collectionIds());
+      return matches.some((entry) => entry.collections.length === 0 || entry.collections.some((id) => allowed.has(id)));
+    };
+    if (top === "blobs" || top === "pages") {
+      const matches = this.entries().filter((entry) => [entry.path, ...(entry.versions ?? []).map((version) => version.path)].some((candidate) => targets.includes(resolve(candidate)) || targets.includes(realpath(candidate))));
+      return visible(matches) ? "allow" : "hidden";
+    }
+    if (top === "text" && parts.length === 2) {
+      const match = /^([0-9a-f]{64})\.txt$/i.exec(parts[1]!);
+      if (!match) return "internal";
+      const hash = match[1]!.toLowerCase();
+      const matches = this.entries().filter((entry) => entry.hash === hash || (entry.versions ?? []).some((version) => version.hash === hash));
+      return visible(matches) ? "allow" : "hidden";
+    }
+    if (top === "index" && parts.length === 2) {
+      const match = /^([0-9a-f]{64})\.[A-Za-z0-9]+$/.exec(parts[1]!);
+      if (!match) return "internal";
+      const hash = match[1]!.toLowerCase();
+      const matches = this.entries().filter((entry) => entry.hash === hash || (entry.versions ?? []).some((version) => version.hash === hash));
+      return visible(matches) ? "allow" : "hidden";
+    }
+    return "internal";
   }
 
   /** 导出助手拥有的文本知识；调用方再按 .hobpack 的预算和包内 id 编排。 */

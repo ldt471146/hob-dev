@@ -176,4 +176,39 @@ describe("find_knowledge / read 的知识库可见范围", () => {
       expect((await read.execute("x", { path: output.path })).content[0].text).toBe("未归库产出内容");
     } finally { hob.close(); }
   });
+
+  it("knowledge/text 与 index 按条目可见性放行，entries.json 等元数据一律拒绝", async () => {
+    const hob = makeHob();
+    try {
+      const hiddenCollection = await hob.runtime.knowledge.createCollection({ name: "受限库", scope: "restricted", assistants: ["ops"] });
+      const hidden = await uploadEntry(hob, hiddenCollection.id, "hidden.txt", "隐藏条目的全文内容");
+      const visibleCollection = await hob.runtime.knowledge.createCollection({ name: "可见库", scope: "restricted", assistants: ["hob"] });
+      const visible = await uploadEntry(hob, visibleCollection.id, "visible.txt", "可见条目的全文内容");
+      await hob.runtime.knowledge.whenIndexed();
+
+      const indexDir = join(hob.home, "knowledge", "index");
+      const hiddenIndexJson = join(indexDir, `${hidden.hash}.json`);
+      const hiddenIndexVec = join(indexDir, `${hidden.hash}.vec`);
+      writeFileSync(hiddenIndexVec, "hidden-vector");
+      const read = buildRouterTools(hob.runtime, "hob").find((item) => item.name === "read")!;
+      const hiddenText = join(hob.home, "knowledge", "text", `${hidden.hash}.txt`);
+      for (const path of [hiddenText, hiddenIndexJson, hiddenIndexVec]) {
+        const denied = await read.execute("x", { path });
+        expect(denied.isError).toBe(true);
+        expect(denied.content[0].text).not.toContain("隐藏条目");
+        expect(denied.content[0].text).not.toContain("hidden-vector");
+      }
+
+      const visibleText = join(hob.home, "knowledge", "text", `${visible.hash}.txt`);
+      expect((await read.execute("x", { path: visibleText })).content[0].text).toBe("可见条目的全文内容");
+      const visibleIndexJson = join(indexDir, `${visible.hash}.json`);
+      expect((await read.execute("x", { path: visibleIndexJson })).content[0].text).toContain("可见条目的全文内容");
+
+      for (const path of [join(hob.home, "knowledge", "entries.json"), join(hob.home, "knowledge", "collections.json")]) {
+        const denied = await read.execute("x", { path });
+        expect(denied.isError).toBe(true);
+        expect(denied.content[0].text).toContain("内部文件");
+      }
+    } finally { hob.close(); }
+  });
 });
