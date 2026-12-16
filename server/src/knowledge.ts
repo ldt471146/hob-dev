@@ -24,6 +24,18 @@ function jobIdFromPath(rel: string): string | undefined {
 }
 
 type Entry = KnowledgeEntry & { sourceKey?: string };
+/** 对外返回条目时复制一层：entries.json 现在在进程内缓存，不能把缓存对象直接交给调用方改。 */
+function cloneEntry(entry: Entry): Entry {
+  return {
+    ...entry,
+    collections: [...entry.collections],
+    ...(entry.index ? { index: { ...entry.index } } : {}),
+    ...(entry.versions ? { versions: entry.versions.map((version) => ({ ...version })) } : {}),
+    ...(entry.tags ? { tags: [...entry.tags] } : {}),
+    ...(entry.source ? { source: { ...entry.source } } : {}),
+    ...(entry.author ? { author: { ...entry.author } } : {}),
+  };
+}
 export interface KnowledgePackCandidate {
   entry: KnowledgeEntry;
   collection: { id: string; name: string; description?: string; domain?: string };
@@ -372,7 +384,7 @@ export class KnowledgeStore {
       const entries = this.entries();
       const entry = entries.find((item) => item.id === id);
       if (!entry) return;
-      if (entry.hash === hash) return entry;
+      if (entry.hash === hash) return cloneEntry(entry);
       const version = entry.versions?.find((item) => item.hash === hash);
       if (!version) throw new Error("历史版本不存在");
       const root = resolve(this.root);
@@ -401,7 +413,7 @@ export class KnowledgeStore {
       }
       this.write("entries.json", entries);
       this.changed();
-      return entry;
+      return cloneEntry(entry);
     });
   }
 

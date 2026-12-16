@@ -122,6 +122,56 @@ describe("知识库存储", () => {
     await expect(knowledge.restoreEntry("k-missing", first.hash)).resolves.toBeUndefined();
   });
 
+  it("restoreEntry 返回副本：改返回值不污染条目和 entries.json", async () => {
+    const { home, knowledge } = setup();
+    const collection = await knowledge.createCollection("资料");
+    const path = join(home, "note.md");
+    writeFileSync(path, "第一版");
+    const first = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    await knowledge.updateEntry(first.id, { collections: [collection.id] });
+    writeFileSync(path, "第二版");
+    const second = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    const restored = (await knowledge.restoreEntry(second.id, first.hash))!;
+    restored.name = "MUTATED";
+    restored.hash = "0".repeat(64);
+    restored.versions = [];
+    expect((await knowledge.entry(second.id))?.entry).toMatchObject({ name: second.name, hash: first.hash });
+    expect((await knowledge.list()).entries.find((entry) => entry.id === second.id)).toMatchObject({ name: second.name, hash: first.hash });
+    // 幂等返回当前版本时也不能把缓存对象交出去
+    const current = (await knowledge.restoreEntry(second.id, first.hash))!;
+    current.name = "MUTATED-AGAIN";
+    expect((await knowledge.entry(second.id))?.entry.name).toBe(second.name);
+    await knowledge.whenIndexed();
+    const disk = JSON.parse(readFileSync(join(home, "knowledge", "entries.json"), "utf8")) as { id: string; name: string; hash: string; versions?: unknown[] }[];
+    const saved = disk.find((item) => item.id === second.id)!;
+    expect(saved).toMatchObject({ name: second.name, hash: first.hash });
+    expect(saved.versions).toHaveLength(1);
+  });
+
+  it("恢复历史版本拒绝越界路径、缺失正文和哈希不符的版本", async () => {
+    const { home, knowledge } = setup();
+    const path = join(home, "note.md");
+    writeFileSync(path, "第一版");
+    const first = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    writeFileSync(path, "第二版");
+    const second = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    const entriesFile = join(home, "knowledge", "entries.json");
+    const tamper = (mutate: (version: { hash: string; path: string }) => void) => {
+      const stored = JSON.parse(readFileSync(entriesFile, "utf8")) as { id: string; versions: { hash: string; path: string }[] }[];
+      mutate(stored.find((item) => item.id === second.id)!.versions[0]!);
+      writeFileSync(entriesFile, JSON.stringify(stored));
+    };
+    tamper((version) => { version.path = join(home, "outside.md"); });
+    await expect(knowledge.restoreEntry(second.id, first.hash)).rejects.toThrow("历史版本正文路径无效");
+    tamper((version) => { version.path = join(home, "knowledge", "blobs", "missing.md"); });
+    await expect(knowledge.restoreEntry(second.id, first.hash)).rejects.toThrow("历史版本正文不存在");
+    tamper((version) => { version.path = first.path; });
+    writeFileSync(first.path, "被改坏的正文");
+    await expect(knowledge.restoreEntry(second.id, first.hash)).rejects.toThrow("历史版本正文校验失败");
+    // 失败不能改动当前条目
+    expect((await knowledge.entry(second.id))?.entry.hash).toBe(second.hash);
+  });
+
   it("清理条目时保留仍被其他条目的历史版本引用的 blob", async () => {
     const { home, knowledge } = setup();
     const collection = await knowledge.createCollection("资料");
