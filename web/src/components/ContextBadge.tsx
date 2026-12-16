@@ -1,13 +1,15 @@
 // 首页助手行里的上下文占用小标记：70% 起才出现，85% 起变红。
 // 点它打开对话详情里那张上下文卡（ContextUsage.tsx 的 ContextUsageCard），不另写一套。
 // 数据来自 ../context-usage.ts 的缓存：进首页时统一取一次，60 秒内不重复取。
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../shared/i18n.ts";
 import type { ContextUsage } from "../../../shared/context.ts";
 import { contextLevel, contextUsageVersion, loadContextUsage, peekContextUsage, subscribeContextUsage } from "../context-usage.ts";
 import { fmtTokens } from "../util.ts";
-import { ContextUsageCard } from "./ContextUsage.tsx";
 import { DialogShell } from "./DialogShell.tsx";
+
+// 点开才用到的上下文详情卡：首页行里只显示一个百分比小标记，不把整张卡和群上下文拉进首屏。
+const ContextUsageCard = lazy(() => import("./ContextUsage.tsx").then((module) => ({ default: module.ContextUsageCard })));
 
 /** 悬停提示：「上下文已用 72% · 12.3k / 17k · 点开可整理」。 */
 function hint(usage: ContextUsage, percent: number): string {
@@ -84,7 +86,9 @@ export function ContextBadge({ assistantId }: { assistantId: string }) {
           onSubmit={(event) => event.preventDefault()}
           actions={<button type="button" className="hob-btn" onClick={() => setOpen(false)}>{t("完成")}</button>}
         >
-          <ContextUsageCard assistantId={assistantId} />
+          <Suspense fallback={<div className="lazy-page-loading" role="status">{t("正在加载…")}</div>}>
+            <ContextUsageCard assistantId={assistantId} />
+          </Suspense>
         </DialogShell>
       ) : null}
     </>

@@ -11,7 +11,6 @@ import { DropFiles } from "./components/DropFiles.tsx";
 import { LazyPageBoundary } from "./components/LazyPageBoundary.tsx";
 import { Login } from "./components/Login.tsx";
 import { MobileList, Sheet } from "./components/Mobile.tsx";
-import { Panel } from "./components/Panel.tsx";
 import { PushPrompt } from "./components/PushPrompt.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { Home } from "./components/Home.tsx";
@@ -37,6 +36,7 @@ const eagerTopics = import.meta.env.MODE === "test" ? await import("./components
 const eagerAssistantCreate = import.meta.env.MODE === "test" ? await import("./components/AssistantCreate.tsx") : null;
 const eagerHobpack = import.meta.env.MODE === "test" ? await import("./components/HobpackExport.tsx") : null;
 const eagerShareInbox = import.meta.env.MODE === "test" ? await import("./components/ShareInboxDialog.tsx") : null;
+const eagerPanel = import.meta.env.MODE === "test" ? await import("./components/Panel.tsx") : null;
 const Chat = eagerChat ? eagerChat.Chat : lazy(() => import("./components/Chat.tsx").then((module) => ({ default: module.Chat })));
 const ChatPage = eagerChat ? eagerChat.ChatPage : lazy(() => import("./components/Chat.tsx").then((module) => ({ default: module.ChatPage })));
 const Knowledge = eagerKnowledge ? eagerKnowledge.Knowledge : lazy(() => import("./components/Knowledge.tsx").then((module) => ({ default: module.Knowledge })));
@@ -49,6 +49,7 @@ const MobileTopics = eagerTopics ? eagerTopics.MobileTopics : lazy(() => import(
 const NewAssistantDialog = eagerAssistantCreate ? eagerAssistantCreate.NewAssistantDialog : lazy(() => import("./components/AssistantCreate.tsx").then((module) => ({ default: module.NewAssistantDialog })));
 const LazyPackExportDialog = eagerHobpack ? eagerHobpack.HobpackExportDialog : lazy(() => import("./components/HobpackExport.tsx").then((module) => ({ default: module.HobpackExportDialog })));
 const LazyShareInboxDialog = eagerShareInbox ? eagerShareInbox.ShareInboxDialog : lazy(() => import("./components/ShareInboxDialog.tsx").then((module) => ({ default: module.ShareInboxDialog })));
+const Panel = eagerPanel ? eagerPanel.Panel : lazy(() => import("./components/Panel.tsx").then((module) => ({ default: module.Panel })));
 const ImageViewerHost = lazy(() => import("./components/ImageViewerHost.tsx").then((module) => ({ default: module.ImageViewerHost })));
 
 const LoginDesktop = lazy(() => import("./components/DesktopView.tsx").then((module) => ({ default: module.DesktopView })));

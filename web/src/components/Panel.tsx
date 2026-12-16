@@ -10,11 +10,12 @@ import { createPortal } from "react-dom";
 import { useMenu } from "./use-menu.ts";
 import { skillUsage } from "../skill-usage.ts";
 import { skillOriginText } from "../skill-origin.ts";
-import { commandSummary } from "../../../shared/command.ts";
+import { activityParts } from "../activity-parts.ts";
 import type { PluginView, ActivityLine, Assistant, AssistantSummary, AssistantTopicSummary, EffectiveRule, GroupReplyMode, GroupSummary, ModelInfo, ModelsView, Routine, Rule, ThinkingLevel } from "../../../shared/types.ts";
 import { Icon } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
-import { assistantStatus, followingModel, formatNext, nextRoutine, sidebarJobs } from "../sidebar-data.ts";
+import { assistantStatus, followingModel, sidebarJobs } from "../sidebar-data.ts";
+import { formatNext, nextRoutine } from "../routine-data.ts";
 import { ArtifactPage } from "./ArtifactPage.tsx";
 import { PetPicker } from "./PetPicker.tsx";
 import type { PetActionId } from "../../../shared/pet.ts";
@@ -103,15 +104,8 @@ const DesktopScreen = lazy(() => import("./DesktopView.tsx").then((m) => ({ defa
 
 const desktopWakeTracker = new DesktopWakeTracker();
 
-function verbLabel(verb: string): string {
-  const labels: Record<string, string> = { 读: t("读取"), 跑: t("运行"), 改: t("修改"), 写: t("写入"), 搜: t("搜索") };
-  return labels[verb] ?? verb;
-}
-
 /** 活动行的动词和正文；命令去掉 cd/timeout/ssh 外壳。 */
-export function activityParts(line: ActivityLine): [string, string] {
-  return [verbLabel(line.verb), line.verb === "跑" ? commandSummary(line.text) : line.text];
-}
+export { activityParts } from "../activity-parts.ts";
 
 const pickPanel = (s: State) => ({
   panelStack: s.panelStack, sel: s.sel, tsel: s.tsel, gsel: s.gsel, groups: s.groups,

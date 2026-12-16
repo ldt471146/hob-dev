@@ -1,6 +1,8 @@
 import { desktopBridge, type NotificationTarget } from "./desktop-bridge.ts";
 // 一个小的外部 store：bootstrap + 当前对话 + jobs/approvals/drafts 按 id 存，SSE 事件合并进来。
-import "./i18n/en/index.ts";
+// 测试沿用同步英文词条；生产环境按当前语言动态加载（见 ensureEnglishCatalog）。
+if (import.meta.env.MODE === "test") await import("./i18n/en/index.ts");
+import { ensureEnglishCatalog, englishCatalogLoaded } from "./i18n/en/load.ts";
 import { parseRoute, type SettingsSection } from "./route.ts";
 import { clampSideWidth, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from "./sidebar-resize.ts";
 import { useRef, useSyncExternalStore } from "react";
@@ -459,7 +461,7 @@ function storedLocale(): Locale | null {
 
 const urlParams = new URLSearchParams(location.search);
 const urlLocale = urlParams.get("lang") === "en" ? "en" : urlParams.get("lang") === "zh-CN" ? "zh-CN" : null;
-const initialLocale = urlLocale ?? storedLocale() ?? localeFromBrowser(navigator.languages);
+export const initialLocale = urlLocale ?? storedLocale() ?? localeFromBrowser(navigator.languages);
 setSharedLocale(initialLocale);
 if (typeof document !== "undefined" && document.documentElement) document.documentElement.lang = initialLocale;
 // 演示模式在 start() 中按需动态加载 mock.ts，避免将数千行演示数据打进生产主包
@@ -762,6 +764,11 @@ function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   return next;
 }
 
+/** 切到英文前先拿到英文词条；中文不需要额外加载。 */
+export async function prepareLocale(locale: Locale): Promise<void> {
+  if (locale === "en") await ensureEnglishCatalog();
+}
+
 function applyLocale(locale: Locale) {
   setSharedLocale(locale);
   if (typeof document !== "undefined" && document.documentElement) document.documentElement.lang = locale;
@@ -770,9 +777,16 @@ function applyLocale(locale: Locale) {
 
 /** 换界面语言；登录页还没登录，只换本机显示，登录后由 bootstrap 存进设置。 */
 export function setLocale(locale: Locale, save = true) {
-  applyLocale(locale);
-  set({ locale });
-  if (save) void saveSettings({ general: { locale } });
+  const apply = () => {
+    applyLocale(locale);
+    set({ locale });
+    if (save) void saveSettings({ general: { locale } });
+  };
+  if (locale === "en" && !englishCatalogLoaded()) {
+    void ensureEnglishCatalog().then(apply, apply);
+    return;
+  }
+  apply();
 }
 
 function mergeSettings(base: Settings, patch: SettingsPatch): Settings {
@@ -816,6 +830,10 @@ export function saveSettings(patch: SettingsPatch | ((settings: SettingsFile["se
 async function writeSettings(patch: SettingsPatch): Promise<boolean> {
   const session = sessionGeneration;
   const beforeLocale = state.locale;
+  if (patch.general?.locale) {
+    try { await prepareLocale(patch.general.locale); } catch { /* 词条加载失败时退回中文显示，设置本身照常保存 */ }
+  }
+  if (session !== sessionGeneration) return false;
   const before = state.settings;
   const optimistic: SettingsFile = { revision: before.revision, settings: mergeSettings(before.settings, patch) };
   const optimisticLocale = optimistic.settings.general.locale;
@@ -829,6 +847,8 @@ async function writeSettings(patch: SettingsPatch): Promise<boolean> {
     const next = await api.putSettings(before.revision, patch);
     if (session !== sessionGeneration) return false;
     const nextLocale = next.settings.general.locale;
+    if (nextLocale) { try { await prepareLocale(nextLocale); } catch { /* 保持现有词条 */ } }
+    if (session !== sessionGeneration) return false;
     set({ settings: next, ...(nextLocale ? { locale: nextLocale } : {}), theme: next.settings.general.theme });
     if (nextLocale) applyLocale(nextLocale);
     applyLook(next.settings.general.theme, state.palette);
@@ -842,6 +862,8 @@ async function writeSettings(patch: SettingsPatch): Promise<boolean> {
         const fresh = await api.settings();
         if (session !== sessionGeneration) return false;
         const freshLocale = fresh.settings.general.locale;
+        if (freshLocale) { try { await prepareLocale(freshLocale); } catch { /* 保持现有词条 */ } }
+        if (session !== sessionGeneration) return false;
         set({ settings: fresh, ...(freshLocale ? { locale: freshLocale } : {}), theme: fresh.settings.general.theme });
         if (freshLocale) applyLocale(freshLocale);
         applyLook(fresh.settings.general.theme, state.palette);
@@ -1742,6 +1764,9 @@ async function loadBootstrap(reconnect = false) {
   try {
     const boot = await api.bootstrap();
     if (generation !== bootstrapGeneration) return;
+    const nextLocale = boot.settings.settings.general.locale ?? state.locale;
+    try { await prepareLocale(nextLocale); } catch { /* 词条加载失败时退回中文显示 */ }
+    if (generation !== bootstrapGeneration) return;
     const incoming = reconnect ? null : await consumeIncomingShare();
     if (generation !== bootstrapGeneration) return;
     set({
@@ -1762,7 +1787,7 @@ async function loadBootstrap(reconnect = false) {
       ...(boot.settings.settings.general.locale ? { locale: boot.settings.settings.general.locale } : {}),
       theme: boot.settings.settings.general.theme,
     });
-    applyLocale(boot.settings.settings.general.locale ?? state.locale);
+    applyLocale(nextLocale);
     // 新装还没定界面语言：存下现在显示的语言，服务端这时才按它建默认规则和敏捷团队
     if (!boot.settings.settings.general.locale) {
       // 默认内容是存下语言时才建的，建完重拉一遍，界面上的助手和群才是新建的那份

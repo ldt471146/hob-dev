@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Delegation, Job, Routine } from "../../shared/types.ts";
 import type { KnowledgeEntry } from "../../shared/knowledge.ts";
-import { assistantStatus, formatNext, groupSidebarFiles, nextRoutine, routineSummary, sidebarInfoValues, sidebarJobs } from "../src/sidebar-data.ts";
+import { assistantStatus, groupSidebarFiles, sidebarInfoValues, sidebarJobs } from "../src/sidebar-data.ts";
+import { formatNext, nextRoutine, routineSummary } from "../src/routine-data.ts";
 
 const routine = (active = true): Routine => ({ id: "r", assistantId: "a", name: "简报", instruction: "", schedules: ["0 9 * * *"], active, createdAt: "2026-01-01T00:00:00Z", runs: [] });
 const job = (status: Job["status"], id = status): Job => ({ id, assistantId: "a", title: id, instruction: "", status, createdAt: "2026-01-01T00:00:00Z", endedAt: ["done", "failed", "stuck", "stopped"].includes(status) ? "2026-01-01T02:00:00Z" : undefined, stats: { reads: 0, edits: 0, commands: 0 }, activity: [] });
