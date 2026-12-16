@@ -14437,6 +14437,17 @@ html.desktop-app .desktop-directory button { flex-shrink: 0; }
   box-shadow: inset 0 0 0 0.5px var(--surface-hairline), var(--shadow-xs);
   overflow: hidden;
 }
+.ov-trash { margin: 0 26px 26px; padding: 16px; border-radius: var(--r-md); background: var(--card); box-shadow: inset 0 0 0 0.5px var(--surface-hairline), var(--shadow-xs); }
+.ov-trash-head { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; }
+.ov-trash-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.ov-trash-head p { margin: 5px 0 0; color: var(--text2); font-size: 12px; }
+.ov-trash-list { display: grid; gap: 6px; margin-top: 14px; }
+.ov-trash-row { display: grid; grid-template-columns: 48px minmax(120px, 1fr) minmax(160px, auto) auto auto; align-items: center; gap: 8px; min-height: 38px; padding: 5px 7px; border-radius: var(--r-sm); background: var(--field); }
+.ov-trash-kind { color: var(--text3); font-size: 12px; }
+.ov-trash-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-trash-time { color: var(--text3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ov-trash-row .danger { color: var(--danger, #c33); }
+@media (max-width: 720px) { .ov-trash { margin: 0 12px 18px; padding: 12px; } .ov-trash-row { grid-template-columns: 42px minmax(0, 1fr) auto auto; } .ov-trash-time { grid-column: 2 / -1; } }
 /* 列宽：每一档的轨道数都等于这一档实际显示的格子数（少一个就是隐式 auto 列，长内容会把行撑出容器）。
    名字、模型、活跃、状态给足内容宽度，只有「职责」伸缩——窄的时候先收它，收成一行 + 省略号，
    再窄就把技能数和知识库并成一列，再窄依次去掉分类、合并列、状态。

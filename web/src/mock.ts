@@ -78,6 +78,7 @@ import { accessibleCollections, knowledgeGroup, normalizeCollection, type Knowle
 import { WORKING_NOTES_MAX_CHARS, WORKING_NOTES_WARN_CHARS, countNotesChars, type NotesHistorySummary, type PersonaView } from "../../shared/persona.ts";
 import type { PluginLoginView, PluginUpdate, PluginView } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
+import type { ArchiveList } from "../../shared/archive.ts";
 import { knowledgeStatsView, skillStatsView, type KnowledgeStatsFile, type KnowledgeStatsView, type SkillRef, type SkillStatsFile, type SkillStatsView } from "../../shared/stats.ts";
 import { ApiError, type HobApi } from "./api.ts";
 import type { DiffFile } from "./job-changes.ts";
@@ -2952,6 +2953,10 @@ export function mockJobDiff(jobs: Record<string, Job>): Pick<HobApi, "jobDiff" |
 
 export function createMock(scene: SceneId = "s1"): HobApi {
   const db = buildDb(scene);
+  const archive: ArchiveList = {
+    assistants: [{ name: "ledger-2026-12-01T08-00-00-000Z", archiveId: "ledger-2026-12-01T08-00-00-000Z", id: "ledger", displayName: "记账管家", archivedAt: "2026-12-01T08:00:00.000Z" }],
+    groups: [{ name: "g-old-2026-11-30T08-00-00-000Z", archiveId: "g-old-2026-11-30T08-00-00-000Z", id: "g-old", displayName: "旧项目群", archivedAt: "2026-11-30T08:00:00.000Z" }],
+  };
   // 连接配对：演示环境给一个固定码，5 分钟有效
   let pair: { code: string; expiresAt: string } | null = null;
   const pairView = (): PairCodeView => {
@@ -6070,6 +6075,21 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       delete target.avatarImage;
       setAssistant(assistantId, { ...(body.sprite ? { sprite: body.sprite } : {}), avatarRevision: body.expectedRevision + 1 });
       return { assistant: clone(assistant(assistantId)!) };
+    },
+    archive: async () => clone(archive),
+    restoreArchive: async (kind, name) => {
+      const list = archive[kind];
+      const item = list.find((entry) => entry.name === name);
+      if (!item) throw new ApiError(404, "归档条目不存在");
+      list.splice(list.indexOf(item), 1);
+      if (kind === "assistants" && item.id) db.assistants.push({ id: item.id, name: item.displayName ?? item.id, duty: "", sprite: "page", primary: false, pinned: false, hidden: false, notify: false, createdAt: new Date().toISOString(), unread: 0, busy: false });
+      return undefined;
+    },
+    deleteArchive: async (kind, name) => {
+      const list = archive[kind];
+      const index = list.findIndex((entry) => entry.name === name);
+      if (index < 0) throw new ApiError(404, "归档条目不存在");
+      list.splice(index, 1);
     },
     archiveAssistant: async (assistantId) => {
       const target = assistant(assistantId);

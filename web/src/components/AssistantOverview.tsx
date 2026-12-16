@@ -1,15 +1,16 @@
 // 助手总览：一屏看全所有助手（分类、职责、模型、技能、知识库、最近活跃、状态）。
 // 名字就地改；勾选多个后底部浮出批量条，能改模型、技能、知识库、分类，也能归档。
 // 入口在左栏顶部（侧栏「全部助手」），地址是 #/assistants。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
 import { assistantNameError } from "../../../shared/assistant-create.ts";
 import type { Assistant, AssistantSummary, ModelsView } from "../../../shared/types.ts";
+import type { ArchiveEntry, ArchiveList } from "../../../shared/archive.ts";
 import type { KnowledgeCollection } from "../../../shared/knowledge.ts";
 import {
-  archiveAssistant, changeAssistantSkill, closeAssistants, loadAssistantSkills, loadKnowledge, loadModels,
-  moveToCategory, openAssistant, openAssistantEdit, patchAssistant, setAssistantCreateOpen, shallow, useAppSelect, type State,
+  archiveAssistant, changeAssistantSkill, closeAssistants, deleteArchive, loadArchive, loadAssistantSkills, loadKnowledge, loadModels,
+  moveToCategory, openAssistant, openAssistantEdit, patchAssistant, restoreArchive, setAssistantCreateOpen, shallow, subscribeEvents, useAppSelect, type State,
 } from "../store.ts";
 import { candidateCollections } from "../knowledge-collections.ts";
 import { fitThinking, modelName, rosterOptions } from "../model-list.ts";
@@ -71,6 +72,10 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
   const [newCategory, setNewCategory] = useState(false);
   const [modelsView, setModelsView] = useState<ModelsView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [archive, setArchive] = useState<ArchiveList | null>(null);
+  const archiveRef = useRef<ArchiveList | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: "assistants" | "groups"; entry: ArchiveEntry } | null>(null);
   const menu = useMenu();
 
   // 技能数、知识库数量都要先读一遍；技能接口按助手取，这里一次把全部助手的都排进队列（每个只读一个目录）
@@ -85,6 +90,22 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
   }, [s.collectionsLoaded]);
   useEffect(() => {
     void loadModels().then(setModelsView);
+    void loadArchive().then(setArchive);
+  }, []);
+  useEffect(() => { archiveRef.current = archive; }, [archive]);
+  // 归档、恢复（可能来自另一个窗口）都靠事件刷新回收站列表；短时间内多个事件合并成一次拉取
+  useEffect(() => {
+    let timer: number | undefined;
+    const refresh = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void loadArchive().then(setArchive); }, 200);
+    };
+    const stop = subscribeEvents((ev) => {
+      if (ev.type === "assistant_removed" || ev.type === "group_removed") { refresh(); return; }
+      if (ev.type === "assistant" && archiveRef.current?.assistants.some((item) => item.id === ev.assistant.id)) { refresh(); return; }
+      if (ev.type === "group" && archiveRef.current?.groups.some((item) => item.id === ev.group.id)) refresh();
+    });
+    return () => { stop(); if (timer !== undefined) window.clearTimeout(timer); };
   }, []);
   useEffect(() => {
     if (!notice) return;
@@ -333,6 +354,72 @@ export function AssistantOverview({ narrow }: { narrow: boolean }) {
           )}
         </div>
       </div>
+
+      <section className="ov-trash" aria-labelledby="ov-trash-title">
+        <div className="ov-trash-head">
+          <div>
+            <h2 id="ov-trash-title">{t("回收站")}</h2>
+            <p>{t("已归档的助手和群可以恢复；彻底删除后无法恢复。")}</p>
+          </div>
+          <button type="button" className="hob-btn" onClick={() => void loadArchive().then(setArchive)}>{t("刷新")}</button>
+        </div>
+        {archive === null ? (
+          <div className="ov-empty">{t("正在读取回收站…")}</div>
+        ) : archive.assistants.length + archive.groups.length === 0 ? (
+          <div className="ov-empty">{t("回收站是空的")}</div>
+        ) : (
+          <div className="ov-trash-list">
+            {[
+              ...archive.assistants.map((entry) => ({ kind: "assistants" as const, entry })),
+              ...archive.groups.map((entry) => ({ kind: "groups" as const, entry })),
+            ].map(({ kind, entry }) => {
+              const key = `${kind}/${entry.name}`;
+              return (
+                <div className="ov-trash-row" key={key}>
+                  <span className="ov-trash-kind">{kind === "assistants" ? t("助手") : t("群")}</span>
+                  <span className="ov-trash-name">{entry.displayName ?? entry.id ?? entry.name}</span>
+                  <span className="ov-trash-time">{entry.archivedAt ?? entry.name}</span>
+                  <button
+                    type="button"
+                    className="hob-btn"
+                    disabled={archiveBusy === key}
+                    onClick={async () => {
+                      setArchiveBusy(key);
+                      if (await restoreArchive(kind, entry.name)) setArchive(await loadArchive());
+                      setArchiveBusy(null);
+                    }}
+                  >{t("恢复")}</button>
+                  <button type="button" className="hob-btn danger" disabled={archiveBusy === key} onClick={() => setDeleteTarget({ kind, entry })}>{t("彻底删除")}</button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {deleteTarget ? (
+        <DialogShell
+          label={t("确认彻底删除")}
+          title={t("彻底删除「{name}」？", { name: deleteTarget.entry.displayName ?? deleteTarget.entry.name })}
+          onClose={() => setDeleteTarget(null)}
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const key = `${deleteTarget.kind}/${deleteTarget.entry.name}`;
+            setArchiveBusy(key);
+            if (await deleteArchive(deleteTarget.kind, deleteTarget.entry.name)) {
+              setArchive(await loadArchive());
+              setDeleteTarget(null);
+            }
+            setArchiveBusy(null);
+          }}
+          actions={<>
+            <button type="button" className="hob-btn" onClick={() => setDeleteTarget(null)}>{t("取消")}</button>
+            <button type="submit" className="hob-btn danger" disabled={archiveBusy === `${deleteTarget.kind}/${deleteTarget.entry.name}`}>{t("彻底删除")}</button>
+          </>}
+        >
+          <p>{t("这会永久删除归档目录，不能恢复。")}</p>
+        </DialogShell>
+      ) : null}
 
       {menu.menu && menu.box ? createPortal(
         <div className="amenu ov-menu" ref={menu.box} role="menu">
