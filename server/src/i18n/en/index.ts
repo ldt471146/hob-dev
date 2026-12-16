@@ -7,5 +7,6 @@ import { sessionRoutesEn } from "./sessions.ts";
 import { modelsEn } from "./models.ts";
 import { cacheEn } from "./cache.ts";
 import { archiveEn } from "./archive.ts";
+import { backupsEn } from "./backups.ts";
 
-addEnglish({ ...userFacingEn, ...cleanupEn, ...jobRevertEn, ...categoriesEn, ...sessionRoutesEn, ...modelsEn, ...cacheEn, ...archiveEn });
+addEnglish({ ...userFacingEn, ...cleanupEn, ...jobRevertEn, ...categoriesEn, ...sessionRoutesEn, ...modelsEn, ...cacheEn, ...archiveEn, ...backupsEn });

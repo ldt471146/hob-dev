@@ -1,5 +1,6 @@
 // 真实客户端：REST 路由见 docs/architecture.md，事件契约见 shared/types.ts。
 import { t } from "../../shared/i18n.ts";
+import { BACKUP_WRITE_HEADER, BACKUP_WRITE_HEADER_VALUE, type BackupCreateResult, type BackupListResult, type BackupRestoreResult } from "../../shared/backups.ts";
 import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
 import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
 import { PUSH_WRITE_HEADER, PUSH_WRITE_HEADER_VALUE } from "../../shared/push.ts";
@@ -393,6 +394,10 @@ export interface HobApi {
   putImage(revision: number, image: ImageSettings, apiKey?: string): Promise<ImageSettingsSaved>;
   imageTest(body: { image?: ImageSettings; apiKey?: string }): Promise<ImageTestResult>;
   changePassword(old: string, next: string): Promise<void>;
+  backups(): Promise<BackupListResult>;
+  createBackup(): Promise<BackupCreateResult>;
+  restoreBackup(id: string): Promise<BackupRestoreResult>;
+  setBackupRetention(retentionCount: number): Promise<{ settings: BackupListResult["settings"] }>;
   about(): Promise<AboutInfo>;
   /** 连接配对：发一个新码（旧的作废） */
   pairNew(): Promise<PairCodeView>;
@@ -688,6 +693,10 @@ export const realApi: HobApi = {
     req<ImageSettingsSaved>("/api/image", json({ revision, image, ...(apiKey ? { apiKey } : {}) }, "PUT")),
   imageTest: (body) => req<ImageTestResult>("/api/image/test", json(body)),
   changePassword: (old, next) => req<void>("/api/password", json({ old, new: next })),
+  backups: () => req<BackupListResult>("/api/backups"),
+  createBackup: () => req<BackupCreateResult>("/api/backups", json({}, "POST", { [BACKUP_WRITE_HEADER]: BACKUP_WRITE_HEADER_VALUE })),
+  restoreBackup: (id) => req<BackupRestoreResult>(`/api/backups/${encodeURIComponent(id)}/restore`, json({ confirm: "restore" }, "POST", { [BACKUP_WRITE_HEADER]: BACKUP_WRITE_HEADER_VALUE })),
+  setBackupRetention: (retentionCount) => req("/api/backups/settings", json({ retentionCount }, "PUT", { [BACKUP_WRITE_HEADER]: BACKUP_WRITE_HEADER_VALUE })),
   about: () => req<AboutInfo>("/api/about"),
   pairNew: () => req<PairCodeView>("/api/pair/new", { method: "POST" }),
   pairQr: () => req<PairCodeView>("/api/pair/qr"),
