@@ -3,6 +3,8 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/i18n.ts";
+import { CMDK_EVENT, isMacPlatform } from "./command-palette-trigger.ts";
+export { cmdkShortcut, triggerCommandPalette } from "./command-palette-trigger.ts";
 import type { HistoryMatch, Theme } from "../../../shared/types.ts";
 import { conversations, pinList } from "../home.ts";
 import { Icon } from "../icons.tsx";
@@ -36,20 +38,6 @@ import { cronText, fmtWhen } from "../util.ts";
 import { GroupCluster } from "./Groups.tsx";
 import { JOB_STATUS } from "./status-meta.tsx";
 import { exportConversationMarkdown } from "../download.ts";
-
-export const CMDK_EVENT = "hob:open-cmdk";
-
-function isMacPlatform(): boolean {
-  return typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-}
-
-export function cmdkShortcut(): string {
-  return isMacPlatform() ? "⌘K" : "Ctrl K";
-}
-
-export function triggerCommandPalette() {
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(CMDK_EVENT));
-}
 
 export interface PaletteItem {
   id: string;
@@ -389,8 +377,8 @@ const closedPalette = () => null;
 type PaletteState = ReturnType<typeof pickPalette> | null;
 const samePalette = (a: PaletteState, b: PaletteState) => a === b || (a !== null && b !== null && shallow(a, b));
 
-export const CommandPalette = memo(function CommandPalette() {
-  const [open, setOpen] = useState(false);
+export const CommandPalette = memo(function CommandPalette({ initiallyOpen = false }: { initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [msgState, setMsgState] = useState<MessageSearchState | null>(null);

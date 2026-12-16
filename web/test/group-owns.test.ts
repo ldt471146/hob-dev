@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMock } from "../src/mock.ts";
-import { followingModel, routineSummary, sidebarInfoValues } from "../src/sidebar-data.ts";
+import { followingModel, sidebarInfoValues } from "../src/sidebar-data.ts";
+import { routineSummary } from "../src/routine-data.ts";
 
 describe("群资源", () => {
   it("群信息汇总定时、技能和规则", async () => {

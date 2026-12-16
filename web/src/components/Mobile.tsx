@@ -1,17 +1,19 @@
 // 手机（宽 < 768px）：列表页 + 右栏内容的整页。
-import { memo, useMemo, useRef, useState } from "react";
+import { lazy, memo, useMemo, useRef, useState } from "react";
 import { t } from "../../../shared/i18n.ts";
 import { conversations, pinList } from "../home.ts";
 import { Icon } from "../icons.tsx";
 import { closeSheet, openKnowledge, openPlugins, openSettings, openStars, shallow, useAppSelect, type PanelPage, type State } from "../store.ts";
-import { triggerCommandPalette } from "./CommandPalette.tsx";
+import { triggerCommandPalette } from "./command-palette-trigger.ts";
 import { HomeSections, pinLayout, Pin } from "./HomeSections.tsx";
 import { AwayDigest } from "./AwayDigest.tsx";
 import { GroupPin } from "./Groups.tsx";
 import { PlusButton } from "./GroupCreate.tsx";
-import { Panel } from "./Panel.tsx";
+import { LazyPageBoundary } from "./LazyPageBoundary.tsx";
 import { usePinDrag } from "./PinDrag.ts";
 import { UpdateDot, useUpdateVersion } from "./SettingsParts.tsx";
+
+const Panel = lazy(() => import("./Panel.tsx").then((module) => ({ default: module.Panel })));
 
 /** 手机首页只关心这几位：切页（mobile/sel/gsel）变了不重画这一大片。 */
 const pickList = (s: State) => ({
@@ -122,7 +124,7 @@ export function Sheet({ leaving, page }: { leaving: boolean; page?: PanelPage | 
             <span className="sheet-grab" aria-hidden="true" />
           </div>
         ) : null}
-        <Panel mobile page={page} />
+        <LazyPageBoundary><Panel mobile page={page} /></LazyPageBoundary>
       </div>
     </>
   );

@@ -23,7 +23,8 @@ import {
   useApp,
 } from "../store.ts";
 import { AwayDigest } from "./AwayDigest.tsx";
-import { ComposerAttachments, sendName } from "./Chat.tsx";
+import { ComposerAttachments } from "./ComposerAttachments.tsx";
+import { sendName } from "../name-format.ts";
 
 function greeting(hour = new Date().getHours()): string {
   if (hour < 6) return t("夜深了");

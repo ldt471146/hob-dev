@@ -14937,3 +14937,6 @@ html[data-hob-bg] .dr-fld textarea {
 .ap-check.bad { color: var(--danger); }
 .ap-upload { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .ap-note { font-size: 11.5px; color: var(--text3); line-height: 1.55; margin-top: 6px; }
+
+/* Lazy pages reserve a compact status row instead of leaving a blank gap during chunk fetch. */
+.lazy-page-loading { display: grid; place-items: center; min-height: 2.5rem; padding: 0.75rem; color: var(--text2); font-size: 0.875rem; }

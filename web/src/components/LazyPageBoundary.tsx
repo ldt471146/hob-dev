@@ -13,6 +13,6 @@ export class LazyPageBoundary extends Component<{ children: ReactNode }, { faile
         <button className="hob-btn hob-btn-primary" onClick={() => location.reload()}>{t("刷新")}</button>
       </div>
     );
-    return <Suspense fallback={null}>{this.props.children}</Suspense>;
+    return <Suspense fallback={<div className="lazy-page-loading" role="status">{t("正在加载…")}</div>}>{this.props.children}</Suspense>;
   }
 }
