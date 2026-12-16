@@ -98,6 +98,7 @@ import { popPage, pushPage, removeMissingLivePages, replacePage, selectPanelStac
 import { FOLDABLE_SECTIONS, foldedForFilter, type FoldableSection, type HomeFolded } from "./home.ts";
 import { EMPTY_CATEGORIES } from "./categories.ts";
 import type { Category, CategoryKind, CategoryList } from "../../shared/categories.ts";
+import type { ArchiveList } from "../../shared/archive.ts";
 import { COLLECTIONS_VIEW, STATS_VIEW } from "./knowledge-collections.ts";
 export type { FilePreviewState, PanelPage } from "./panel-stack.ts";
 
@@ -3568,6 +3569,22 @@ export async function dismissDraft(id: string) {
   } catch (e) {
     set({ notice: t("撤销失败：{error}", { error: errText(e) }) });
   }
+}
+
+/** 归档回收站：列表按需拉取，写操作完成后由页面重新加载。 */
+export async function loadArchive(): Promise<ArchiveList> {
+  try { return await api.archive(); }
+  catch (e) { set({ notice: t("读取回收站失败：{error}", { error: errText(e) }) }); return { assistants: [], groups: [] }; }
+}
+
+export async function restoreArchive(kind: "assistants" | "groups", name: string): Promise<boolean> {
+  try { await api.restoreArchive(kind, name); return true; }
+  catch (e) { set({ notice: t("恢复失败：{error}", { error: errText(e) }) }); return false; }
+}
+
+export async function deleteArchive(kind: "assistants" | "groups", name: string): Promise<boolean> {
+  try { await api.deleteArchive(kind, name); return true; }
+  catch (e) { set({ notice: t("彻底删除失败：{error}", { error: errText(e) }) }); return false; }
 }
 
 /** 归档助手：列表由 assistant_removed 事件更新，正看着它的切到主助手。 */

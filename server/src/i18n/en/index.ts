@@ -6,5 +6,6 @@ import { jobRevertEn } from "./job-revert.ts";
 import { sessionRoutesEn } from "./sessions.ts";
 import { modelsEn } from "./models.ts";
 import { cacheEn } from "./cache.ts";
+import { archiveEn } from "./archive.ts";
 
-addEnglish({ ...userFacingEn, ...cleanupEn, ...jobRevertEn, ...categoriesEn, ...sessionRoutesEn, ...modelsEn, ...cacheEn });
+addEnglish({ ...userFacingEn, ...cleanupEn, ...jobRevertEn, ...categoriesEn, ...sessionRoutesEn, ...modelsEn, ...cacheEn, ...archiveEn });

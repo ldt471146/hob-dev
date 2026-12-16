@@ -144,6 +144,7 @@ import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
 import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
+import { ARCHIVE_CONFIRM_HEADER, ARCHIVE_WRITE_HEADER, ARCHIVE_WRITE_HEADER_VALUE, type ArchiveList } from "../../shared/archive.ts";
 import { CATEGORY_WRITE_HEADER, CATEGORY_WRITE_HEADER_VALUE, type Category, type CategoryList, type CreateCategoryBody, type UpdateCategoryBody } from "../../shared/categories.ts";
 import type { SearchSettings, SearchView } from "../../shared/search.ts";
 import type { PluginCatalogView, PluginLoginsView, PluginPatch, PluginToolLoginPollResult, PluginToolLoginStartResult, PluginToolLoginStatus, PluginView, PluginsView } from "../../shared/types.ts";
@@ -470,6 +471,9 @@ export interface HobApi {
   /** 切回内置果冻造型（图片文件保留在盘上） */
   setAssistantAvatarSprite(assistantId: string, body: AssistantAvatarSpriteBody): Promise<AssistantAvatarSaved>;
   archiveAssistant(assistantId: string): Promise<void>;
+  archive(): Promise<ArchiveList>;
+  restoreArchive(kind: "assistants" | "groups", name: string): Promise<void>;
+  deleteArchive(kind: "assistants" | "groups", name: string): Promise<void>;
   deleteRule(assistantId: string, ruleId: string): Promise<void>;
   retryDelegation(id: string): Promise<void>;
   answerApproval(approvalId: string, answer: AnswerApprovalBody): Promise<void>;
@@ -855,6 +859,9 @@ export const realApi: HobApi = {
     }),
   archiveAssistant: (assistantId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/archive`, { method: "POST" }),
+  archive: () => req<ArchiveList>("/api/archive"),
+  restoreArchive: (kind, name) => req<void>(`/api/archive/${kind}/${encodeURIComponent(name)}/restore`, { method: "POST", headers: { [ARCHIVE_WRITE_HEADER]: ARCHIVE_WRITE_HEADER_VALUE } }),
+  deleteArchive: (kind, name) => req<void>(`/api/archive/${kind}/${encodeURIComponent(name)}`, { method: "DELETE", headers: { [ARCHIVE_WRITE_HEADER]: ARCHIVE_WRITE_HEADER_VALUE, [ARCHIVE_CONFIRM_HEADER]: "delete" } }),
   deleteRule: (assistantId, ruleId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/rules/${encodeURIComponent(ruleId)}`, {
       method: "DELETE",
