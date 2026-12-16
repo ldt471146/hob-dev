@@ -1138,6 +1138,8 @@ export function clearPluginInstallProgress(pluginId: string) {
   });
 }
 export const loadSearch = () => api.search();
+export const getCacheUsage = () => api.cacheUsage();
+export const clearCacheFiles = () => api.clearCache();
 export const testSearch = (name: string, baseUrl?: string, apiKey?: string, extra?: { providerId?: string; model?: string }) => api.testSearch(name, baseUrl, apiKey, extra);
 export async function saveSearch(providers: SearchSettings, keys?: Record<string, string>) {
   try { const saved = await api.putSearch(state.settings.revision, providers, keys); set({ settings: saved }); return null; }

@@ -29,6 +29,22 @@ describe("上传文件", () => {
   });
 });
 
+describe("缓存接口", () => {
+  it("读取占用并用专用写入头清空缓存", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ usage: { bytes: 12, files: 2 }, maxSizeMiB: 512 })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ usage: { bytes: 0, files: 0 }, deleted: { bytes: 12, files: 2 } })));
+    vi.stubGlobal("fetch", fetch);
+    await expect(realApi.cacheUsage()).resolves.toEqual({ usage: { bytes: 12, files: 2 }, maxSizeMiB: 512 });
+    await expect(realApi.clearCache()).resolves.toEqual({ usage: { bytes: 0, files: 0 }, deleted: { bytes: 12, files: 2 } });
+    expect(fetch).toHaveBeenNthCalledWith(2, "/api/cache/clear", expect.objectContaining({
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Hob-Cache-Request": "1" },
+      body: JSON.stringify({ confirm: true }),
+    }));
+  });
+});
+
 describe("推送订阅", () => {
   it("订阅后取服务端回的 push 视图（曾经整包当视图用，设置页白屏）", async () => {
     const push = { publicKey: "k", email: "", devices: [{ endpoint: "e", label: "iPhone", createdAt: "2026-11-02T00:00:00Z" }] };
