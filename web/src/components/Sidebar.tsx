@@ -6,7 +6,7 @@ import { conversations, pinList } from "../home.ts";
 import { Icon } from "../icons.tsx";
 import { rowId, useRows } from "../motion.ts";
 import { goHome, openAssistants, openKnowledge, openPlugins, openSettings, openStars, shallow, toggleSideCollapsed, useAppSelect, type State } from "../store.ts";
-import { cmdkShortcut, triggerCommandPalette } from "./CommandPalette.tsx";
+import { cmdkShortcut, triggerCommandPalette } from "./command-palette-trigger.ts";
 import { HomeSections, pinLayout, Pin } from "./HomeSections.tsx";
 import { GroupPin } from "./Groups.tsx";
 import { PlusButton } from "./GroupCreate.tsx";

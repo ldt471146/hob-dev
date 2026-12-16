@@ -4,7 +4,7 @@ import { t } from "../../../shared/i18n.ts";
 import { conversations, pinList } from "../home.ts";
 import { Icon } from "../icons.tsx";
 import { closeSheet, openKnowledge, openPlugins, openSettings, openStars, shallow, useAppSelect, type PanelPage, type State } from "../store.ts";
-import { triggerCommandPalette } from "./CommandPalette.tsx";
+import { triggerCommandPalette } from "./command-palette-trigger.ts";
 import { HomeSections, pinLayout, Pin } from "./HomeSections.tsx";
 import { AwayDigest } from "./AwayDigest.tsx";
 import { GroupPin } from "./Groups.tsx";

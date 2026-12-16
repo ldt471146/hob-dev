@@ -1,25 +1,19 @@
-import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n.ts";
 import { desktopBridge, desktopPrefsBridge, desktopTrayBridge } from "./desktop-bridge.ts";
-import { watchDesktopState } from "./desktop-state.ts";
+import { useDesktopPrefs, useManualDesktopOnboarding, watchDesktopState } from "./desktop-state.ts";
 import { AssistantMenu } from "./components/AssistantMenu.tsx";
-import { Chat, ChatPage } from "./components/Chat.tsx";
-import { NewAssistantDialog } from "./components/AssistantCreate.tsx";
-import { HobpackExportDialog } from "./components/HobpackExport.tsx";
-import { ShareInboxDialog } from "./components/ShareInboxDialog.tsx";
-import { CommandPalette } from "./components/CommandPalette.tsx";
+
+import { CommandPaletteHost } from "./components/CommandPaletteHost.tsx";
 import { DropFiles } from "./components/DropFiles.tsx";
-import { FilePreviewOverlay } from "./components/FilePreview.tsx";
-import { JobOverlay } from "./components/JobDetail.tsx";
+
 import { LazyPageBoundary } from "./components/LazyPageBoundary.tsx";
 import { Login } from "./components/Login.tsx";
-import { Knowledge } from "./components/Knowledge.tsx";
 import { MobileList, Sheet } from "./components/Mobile.tsx";
 import { Panel } from "./components/Panel.tsx";
 import { PushPrompt } from "./components/PushPrompt.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
-import { AssistantSidebar, GroupSidebar, MobileAssistantTopics, MobileTopics } from "./components/Topics.tsx";
 import { Home } from "./components/Home.tsx";
 import { assistantSidebarFor, groupSidebarFor } from "./topics.ts";
 import { useLeave } from "./motion.ts";
@@ -32,6 +26,30 @@ import { isNarrow, updateStatusColor } from "./theme.ts";
 import { pageTitle, pickTitle } from "./title.ts";
 import { useDesktopScreens } from "./desktop-screens.ts";
 import { Avatar } from "./sprites.tsx";
+
+// Home and sidebar remain synchronous for the first screen; large or conditional pages load on demand.
+// Vitest resolves these imports before evaluating App so its static markup tests retain their synchronous fixtures.
+const eagerChat = import.meta.env.MODE === "test" ? await import("./components/Chat.tsx") : null;
+const eagerKnowledge = import.meta.env.MODE === "test" ? await import("./components/Knowledge.tsx") : null;
+const eagerJob = import.meta.env.MODE === "test" ? await import("./components/JobDetail.tsx") : null;
+const eagerFile = import.meta.env.MODE === "test" ? await import("./components/FilePreview.tsx") : null;
+const eagerTopics = import.meta.env.MODE === "test" ? await import("./components/Topics.tsx") : null;
+const eagerAssistantCreate = import.meta.env.MODE === "test" ? await import("./components/AssistantCreate.tsx") : null;
+const eagerHobpack = import.meta.env.MODE === "test" ? await import("./components/HobpackExport.tsx") : null;
+const eagerShareInbox = import.meta.env.MODE === "test" ? await import("./components/ShareInboxDialog.tsx") : null;
+const Chat = eagerChat ? eagerChat.Chat : lazy(() => import("./components/Chat.tsx").then((module) => ({ default: module.Chat })));
+const ChatPage = eagerChat ? eagerChat.ChatPage : lazy(() => import("./components/Chat.tsx").then((module) => ({ default: module.ChatPage })));
+const Knowledge = eagerKnowledge ? eagerKnowledge.Knowledge : lazy(() => import("./components/Knowledge.tsx").then((module) => ({ default: module.Knowledge })));
+const JobOverlay = eagerJob ? eagerJob.JobOverlay : lazy(() => import("./components/JobDetail.tsx").then((module) => ({ default: module.JobOverlay })));
+const FilePreviewOverlay = eagerFile ? eagerFile.FilePreviewOverlay : lazy(() => import("./components/FilePreview.tsx").then((module) => ({ default: module.FilePreviewOverlay })));
+const AssistantSidebar = eagerTopics ? eagerTopics.AssistantSidebar : lazy(() => import("./components/Topics.tsx").then((module) => ({ default: module.AssistantSidebar })));
+const GroupSidebar = eagerTopics ? eagerTopics.GroupSidebar : lazy(() => import("./components/Topics.tsx").then((module) => ({ default: module.GroupSidebar })));
+const MobileAssistantTopics = eagerTopics ? eagerTopics.MobileAssistantTopics : lazy(() => import("./components/Topics.tsx").then((module) => ({ default: module.MobileAssistantTopics })));
+const MobileTopics = eagerTopics ? eagerTopics.MobileTopics : lazy(() => import("./components/Topics.tsx").then((module) => ({ default: module.MobileTopics })));
+const NewAssistantDialog = eagerAssistantCreate ? eagerAssistantCreate.NewAssistantDialog : lazy(() => import("./components/AssistantCreate.tsx").then((module) => ({ default: module.NewAssistantDialog })));
+const LazyPackExportDialog = eagerHobpack ? eagerHobpack.HobpackExportDialog : lazy(() => import("./components/HobpackExport.tsx").then((module) => ({ default: module.HobpackExportDialog })));
+const LazyShareInboxDialog = eagerShareInbox ? eagerShareInbox.ShareInboxDialog : lazy(() => import("./components/ShareInboxDialog.tsx").then((module) => ({ default: module.ShareInboxDialog })));
+const ImageViewerHost = lazy(() => import("./components/ImageViewerHost.tsx").then((module) => ({ default: module.ImageViewerHost })));
 
 const LoginDesktop = lazy(() => import("./components/DesktopView.tsx").then((module) => ({ default: module.DesktopView })));
 const Plugins = lazy(() => import("./components/Plugins.tsx").then((module) => ({ default: module.Plugins })));
@@ -169,13 +187,15 @@ const pickShell = (s: State) => ({
   collapsed: s.collapsed, nowWide: s.nowWide, viewer: s.viewer, desktopLogin: s.desktopLogin,
   assistants: s.assistants, assistantTopics: s.assistantTopics, groups: s.groups,
   groupPrefs: s.groupPrefs, approvals: s.approvals, jobs: s.jobs, sharedInbox: s.sharedInbox,
-  assistantCreateOpen: s.assistantCreateOpen, locale: s.locale, theme: s.theme,
+  assistantCreateOpen: s.assistantCreateOpen, assistantEdit: s.assistantEdit, packExport: s.packExport, locale: s.locale, theme: s.theme,
   error: s.error, notice: s.notice, offline: s.offline,
 });
 
 export function App() {
   const s = useAppSelect(pickShell, shallow);
   const desktop = useDesktopScreens();
+  const desktopPrefs = useDesktopPrefs();
+  const manualOnboarding = useManualDesktopOnboarding();
   const [narrow, setNarrow] = useState(isNarrow);
   const chat = useLeave(s.mobile === "chat" && Boolean(s.sel ?? s.gsel), 240);
   const settings = useLeave(s.page === "settings", 180);
@@ -203,8 +223,8 @@ export function App() {
   const layers = useLayers(s.panelStack, s.gsel ?? s.sel);
   const mobileLayers = layers.map(({ page, leaving }) => (
     <div key={pageKey(page)} className={`mlayer${leaving ? " leaving" : ""}`}>
-      {page.kind === "file" ? <FilePreviewOverlay page={page} />
-        : page.kind === "job" || page.kind === "jobs" ? <JobOverlay page={page} />
+      {page.kind === "file" ? <LazyPageBoundary key="FilePreview"><FilePreviewOverlay page={page} /></LazyPageBoundary>
+        : page.kind === "job" || page.kind === "jobs" ? <LazyPageBoundary key="JobOverlay"><JobOverlay page={page} /></LazyPageBoundary>
         : <Sheet page={page} leaving={false} />}
     </div>
   ));
@@ -471,12 +491,15 @@ export function App() {
   const pushPrompt = desktopBridge() ? null : <PushPrompt />;
   const dialogs = <>
     <BackgroundLayer />
-    <CommandPalette />
-    <LazyPageBoundary key="AssistantDrawer"><AssistantDrawer narrow={narrow} /></LazyPageBoundary>
-    <HobpackExportDialog />
-    {s.sharedInbox && <ShareInboxDialog />}
-    {s.assistantCreateOpen && <NewAssistantDialog onClose={() => setAssistantCreateOpen(false)} />}
-    {desktopPrefsBridge() && <LazyPageBoundary key="DesktopOnboarding"><DesktopOnboarding /></LazyPageBoundary>}
+    <CommandPaletteHost />
+    {s.assistantEdit ? <LazyPageBoundary key="AssistantDrawer"><AssistantDrawer narrow={narrow} /></LazyPageBoundary> : null}
+    {s.packExport ? <LazyPageBoundary key="HobpackExport"><LazyPackExportDialog /></LazyPageBoundary> : null}
+    {s.sharedInbox ? <LazyPageBoundary key="ShareInbox"><LazyShareInboxDialog /></LazyPageBoundary> : null}
+    {s.assistantCreateOpen ? <LazyPageBoundary key="AssistantCreate"><NewAssistantDialog onClose={() => setAssistantCreateOpen(false)} /></LazyPageBoundary> : null}
+    {desktopPrefsBridge() && (manualOnboarding || (s.phase === "ready" && desktopPrefs?.onboardingDone === false))
+      ? <LazyPageBoundary key="DesktopOnboarding"><DesktopOnboarding /></LazyPageBoundary>
+      : null}
+    {s.viewer ? <Suspense fallback={null}><ImageViewerHost /></Suspense> : null}
   </>;
 
   // 拖文件进窗口：只在界面里接管，登录页/连不上时不管
@@ -489,7 +512,7 @@ export function App() {
           <SettingsPage narrow={narrow} leaving={settings.leaving} />
         </LazyPageBoundary>
         {/* 设置 → 工作 → 查看全部任务：任务记录直接盖在设置页上 */}
-        {narrow ? mobileLayers : <><JobOverlay /><FilePreviewOverlay /></>}
+        {narrow ? mobileLayers : <><LazyPageBoundary key="JobOverlay"><JobOverlay /></LazyPageBoundary><LazyPageBoundary key="FilePreview"><FilePreviewOverlay /></LazyPageBoundary></>}
         {drop}
         {offline}
         {toast}
@@ -507,7 +530,7 @@ export function App() {
     return (
       <>
         {/* 知识库自己能拖文件进分类，这里不接管，免得一次拖放传两份 */}
-        <Knowledge narrow={narrow} leaving={knowledge.leaving} />
+        <LazyPageBoundary key="Knowledge"><Knowledge narrow={narrow} leaving={knowledge.leaving} /></LazyPageBoundary>
         {narrow ? mobileLayers : null}
         {offline}
         {toast}
@@ -575,8 +598,8 @@ export function App() {
               {...edgeHandlers("topics", leaveTopicList)}
             >
               {topicsTarget.current.kind === "group"
-                ? <MobileTopics groupId={topicsTarget.current.id} />
-                : <MobileAssistantTopics assistantId={topicsTarget.current.id} />}
+                ? <LazyPageBoundary key="MobileTopics"><MobileTopics groupId={topicsTarget.current.id} /></LazyPageBoundary>
+                : <LazyPageBoundary key="MobileAssistantTopics"><MobileAssistantTopics assistantId={topicsTarget.current.id} /></LazyPageBoundary>}
             </div>
           ) : null}
           {chat.mounted ? (
@@ -585,7 +608,7 @@ export function App() {
               style={chatDrag > 0 ? { transform: `translateX(${chatDrag}px)` } : undefined}
               {...edgeHandlers("chat", leaveChat)}
             >
-              <ChatPage />
+              <LazyPageBoundary key="ChatPage"><ChatPage /></LazyPageBoundary>
             </div>
           ) : null}
           {sheet.mounted ? <Sheet leaving={sheet.leaving} page={null} /> : null}
@@ -619,9 +642,9 @@ export function App() {
         </div>
         {groupSide.mounted && sideTarget.current ? (
           <div className={`sidepane grp${groupSide.leaving ? " out" : ""}${sideStill.current ? " still" : ""}`}>
-            {sideTarget.current.kind === "group"
+            <LazyPageBoundary key="TopicsSidebar">{sideTarget.current.kind === "group"
               ? <GroupSidebar groupId={sideTarget.current.id} />
-              : <AssistantSidebar assistantId={sideTarget.current.id} />}
+              : <AssistantSidebar assistantId={sideTarget.current.id} />}</LazyPageBoundary>
           </div>
         ) : null}
         {!sideHidden ? (
@@ -648,7 +671,7 @@ export function App() {
         <LazyPageBoundary key="AssistantOverview">
           <AssistantOverview narrow={false} />
         </LazyPageBoundary>
-      ) : home ? <Home /> : <Chat />}
+      ) : home ? <Home /> : <LazyPageBoundary key="Chat"><Chat /></LazyPageBoundary>}
       {!fullPage && (widePage || (!home && !s.collapsed)) ? (
         <div
           className="panel-scrim"
@@ -674,12 +697,12 @@ export function App() {
           />
         )}
         {/* 首页右栏是收起的：不渲染根页，免得回首页那一刻在滑出去的面板里重画一遍主助手的资料 */}
-        {home ? null : <Panel page={null} />}
+        {home ? null : <LazyPageBoundary key="Panel"><Panel page={null} /></LazyPageBoundary>}
         {layers.map(({ page, leaving }) => (
           <div key={pageKey(page)} className={`panel-layer${page.kind === "file" || page.kind === "job" || page.kind === "jobs" || page.kind === "artifact" ? " wide" : ""}${page.kind === "job" && page.instant ? " instant" : ""}${leaving ? " leaving" : ""}`}>
-            {page.kind === "file" ? <FilePreviewOverlay embedded page={page} />
-              : page.kind === "job" || page.kind === "jobs" ? <JobOverlay embedded page={page} />
-              : <Panel page={page} />}
+            {page.kind === "file" ? <LazyPageBoundary key="FilePreview"><FilePreviewOverlay embedded page={page} /></LazyPageBoundary>
+              : page.kind === "job" || page.kind === "jobs" ? <LazyPageBoundary key="JobOverlay"><JobOverlay embedded page={page} /></LazyPageBoundary>
+              : <LazyPageBoundary key="Panel"><Panel page={page} /></LazyPageBoundary>}
           </div>
         ))}
       </div>

@@ -1,15 +1,17 @@
 import { DirectoryField } from "./DirectoryField.tsx";
 // 中间一栏：头部 + 消息区 + 输入框。
-import { currentLocale, t } from "../../../shared/i18n.ts";
+import { t } from "../../../shared/i18n.ts";
+import { ComposerAttachments } from "./ComposerAttachments.tsx";
+import { sendName } from "../name-format.ts";
+export { sendName } from "../name-format.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { positionPopup, revealOption, watchPopup } from "./popup-position.ts";
 import { createPortal } from "react-dom";
 import type { AssistantSummary, AssistantTopicSummary, ConversationRef, GroupItem, GroupSummary, Item, RouterActivity, TodoItem } from "../../../shared/types.ts";
 import { artifactNameKey, normalizeArtifactName } from "../../../shared/group-artifact.ts";
 import { suggestArtifactTitleAndName } from "../../../shared/export-markdown.ts";
-import { isImagePath } from "../../../shared/media.ts";
 import { downloadMarkdownFile } from "../download.ts";
-import { localPath, type Attachment } from "../outbox.ts";
+import type { Attachment } from "../outbox.ts";
 import { pastedFiles } from "../pasted-files.ts";
 import { deriveChatMood, typingLook, useJustFinished, useTypingPulse } from "../pet/pet-mood.ts";
 import { fileIcon } from "../file-icons.ts";
@@ -726,16 +728,6 @@ function openLine(g: { createdBy?: string; createdAt: string }, assistants: Assi
   return `${who} · ${fmtWhen(g.createdAt)}`;
 }
 
-/**
- * 名字嵌进中文句子：中文名直接连着写，英文名和前后的汉字之间留一个空格（「给 Hob 发消息」「给服务器发消息」）。
- * tail=false：后面紧跟标点或句子结束，不留后空格。
- */
-export function sendName(name: string, tail = true): string {
-  // 中英文之间补空格是中文排版的规矩，英文句子里的空格由译文自己带
-  if (currentLocale() === "en") return name;
-  const latin = (c: string | undefined) => Boolean(c && /[A-Za-z0-9]/.test(c));
-  return `${latin(name[0]) ? " " : ""}${name}${tail && latin(name.at(-1)) ? " " : ""}`;
-}
 
 /** 当前对话整体的版本号：换了助手或重新拉了对话就变，用来判断该不该平滑滚动。 */
 function chatKey(sel: string | null, gen: number | undefined): string {
@@ -980,38 +972,6 @@ function FollowUpStrip({ items, group, prefix, onPick }: { items?: string[]; gro
   );
 }
 
-/** 输入框上方的待办和附件都在这里排成一列。 */
-export function ComposerAttachments({ attachments, onRemove }: { attachments: Attachment[]; onRemove: (id: string) => void }) {
-  if (!attachments.length) return null;
-  return (
-    <div className="comp-files">
-      {attachments.map((att) => {
-        const path = att.path ?? localPath(att);
-        const state = att.status === "uploading" ? " uploading" : att.status === "failed" ? " failed" : "";
-        return isImagePath(att.name) ? (
-          <span className={`comp-thumb${state}`} key={att.id}>
-            <img src={photoUrl(path)} alt={att.name} role="button" tabIndex={0} title={t("查看")} onClick={() => openFilePreview(path, att.name)} onKeyDown={(e) => { if (e.key === "Enter") openFilePreview(path, att.name); }} />
-            {att.status === "uploading" ? <span className="att-spin"><Icon name="spin" size={18} w={2.2} className="spin" /></span> : null}
-            {att.status === "failed" ? <span className="att-bad">!</span> : null}
-            <button type="button" onClick={() => onRemove(att.id)} title={t("移除")} aria-label={t("移除")}>
-              <Icon name="close" size={11} w={2.2} />
-            </button>
-          </span>
-        ) : (
-          <span className={`filechip${state}`} key={att.id}>
-            <span className="fi">
-              {att.status === "uploading" ? <Icon name="spin" size={16} w={2.2} className="spin" /> : <Icon name={fileIcon(att.name)} size={16} />}
-            </span>
-            <span className="fn">{att.name}</span>
-            <button type="button" onClick={() => onRemove(att.id)} title={t("移除")} aria-label={t("移除")}>
-              <Icon name="close" size={12} />
-            </button>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
 
 function ComposerModelPill({ g, a, topic }: { g?: GroupSummary; a?: AssistantSummary; topic?: AssistantTopicSummary }) {
   const s = useAppSelect(s => ({ availableModels: s.availableModels, settings: s.settings, groups: s.groups,
