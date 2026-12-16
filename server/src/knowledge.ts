@@ -553,7 +553,7 @@ export class KnowledgeStore {
       const entries = this.entries();
       const entry = entries.find((item) => item.id === id);
       if (!entry) return;
-      if (entry.hash === hash) return entry;
+      if (entry.hash === hash) return cloneEntry(entry);
       const version = entry.versions?.find((item) => item.hash === hash);
       if (!version) throw new Error("历史版本不存在");
       const root = resolve(this.root);
@@ -582,7 +582,7 @@ export class KnowledgeStore {
       }
       this.write("entries.json", entries);
       this.changed();
-      return entry;
+      return cloneEntry(entry);
     });
   }
 
