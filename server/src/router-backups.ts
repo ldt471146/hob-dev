@@ -34,17 +34,17 @@ function failure(c: Context, error: unknown): Response {
 }
 
 export function mountBackupRoutes(app: Hono, runtime: HobRuntime, options: { restart?: () => void; restartMode?: boolean } = {}): void {
-  app.get("/api/backups", (c) => {
-    try { return c.json(listBackups(runtime.home), 200, NO_STORE); }
+  app.get("/api/backups", async (c) => {
+    try { return c.json(await listBackups(runtime.home), 200, NO_STORE); }
     catch (error) { return failure(c, error); }
   });
 
-  app.post("/api/backups", (c) => {
+  app.post("/api/backups", async (c) => {
     const denied = guard(c);
     if (denied) return denied;
     if (isRestoreLocked(runtime.home)) return fail(c, 503, "BACKUP_PENDING_RESTART", t("恢复已完成，重启 Hob 前不能继续写入。"));
     if (backupRuntimeBusy(runtime)) return fail(c, 409, "BACKUP_RUNTIME_BUSY", t("有任务或助手正在运行，请等它们结束后再备份。"));
-    try { return c.json({ backup: createBackup(runtime.home, "manual") }, 201, NO_STORE); }
+    try { return c.json({ backup: await createBackup(runtime.home, "manual") }, 201, NO_STORE); }
     catch (error) { return failure(c, error); }
   });
 
@@ -56,8 +56,8 @@ export function mountBackupRoutes(app: Hono, runtime: HobRuntime, options: { res
     if (!body || !Number.isInteger(body.retentionCount)) return fail(c, 400, "BACKUP_BAD_RETENTION", t("保留份数必须是 1 到 365 的整数。"));
     if (body.dailyTime !== undefined && typeof body.dailyTime !== "string") return fail(c, 400, "BACKUP_BAD_TIME", t("每日备份时间必须是 HH:mm 格式的本地时间。"));
     try {
-      const current = listBackups(runtime.home).settings;
-      const settings = updateBackupSettings(runtime.home, body.retentionCount as number, (body.dailyTime as string | undefined) ?? current.dailyTime);
+      const current = (await listBackups(runtime.home)).settings;
+      const settings = await updateBackupSettings(runtime.home, body.retentionCount as number, (body.dailyTime as string | undefined) ?? current.dailyTime);
       return c.json({ settings }, 200, NO_STORE);
     } catch (error) { return failure(c, error); }
   });

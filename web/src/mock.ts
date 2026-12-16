@@ -6102,6 +6102,9 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       if (!item) throw new ApiError(404, "归档条目不存在");
       list.splice(list.indexOf(item), 1);
       if (kind === "assistants" && item.id) db.assistants.push({ id: item.id, name: item.displayName ?? item.id, duty: "", sprite: "page", primary: false, pinned: false, hidden: false, notify: false, createdAt: new Date().toISOString(), unread: 0, busy: false });
+      if (kind === "groups" && item.id) db.groups.push(item.group
+        ? { ...item.group, unread: 0, busy: [] }
+        : { id: item.id, name: item.displayName ?? item.id, purpose: "", ownerId: "hob", members: ["hob"], createdAt: item.archivedAt ?? new Date().toISOString(), unread: 0, busy: [] });
       return undefined;
     },
     deleteArchive: async (kind, name) => {

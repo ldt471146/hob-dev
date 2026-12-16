@@ -3,7 +3,7 @@ import type { TranslationEntry } from "../../../../shared/i18n-en.ts";
 
 export const backupsEn: Record<string, TranslationEntry> = {
   "备份与恢复": "Backups & restore",
-  "备份助手档案、群、技能、记忆、知识库和系统设置；缓存、日志、客户端文件和任务工作树会排除。": "Backs up assistant profiles, groups, skills, memory, knowledge and system settings. Cache, logs, client files and job worktrees are left out.",
+  "备份助手档案、群、技能、记忆、知识库和系统设置；缓存、日志、客户端文件、任务工作树和临时工作目录会排除。": "Backs up assistant profiles, groups, skills, memory, knowledge and system settings. Cache, logs, client files, job worktrees and temporary work folders are left out.",
   "每日自动备份时间：{time}（本地时区 {timezone}），默认保留 7 份。": "Daily automatic backup at {time} ({timezone}); 7 copies are kept by default.",
   "保留份数": "Copies to keep",
   "保留份数必须是 1 到 365 的整数。": "Copies to keep must be a whole number from 1 to 365.",

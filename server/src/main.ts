@@ -73,9 +73,9 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   if (homeWarning) console.warn(homeWarning);
   // 从 boot.ts 进来时已经迁过（幂等）；直接从 main 起的路径也补上
   prepareHome(home);
-  try { recoverInterruptedRestore(home); } catch (error) { console.error("恢复中断状态处理失败：", error); }
-  clearPendingRestore(home);
-  cleanupRestoreLeftovers(home);
+  try { await recoverInterruptedRestore(home); } catch (error) { console.error("恢复中断状态处理失败：", error); }
+  await clearPendingRestore(home);
+  await cleanupRestoreLeftovers(home);
   ensurePlaywrightCli(engineDir(home));
   const env = process.env;
   const pi = options.pi ?? new PiHost({ engineDir: engineDir(home) });

@@ -204,6 +204,8 @@ export function App() {
   const plugins = useLeave(s.page === "plugins", 180);
   const stars = useLeave(s.page === "stars", 180);
   const sheet = useLeave(s.sheet, 180);
+  // 抽屉自己用 useLeave 播关闭滑出动画：父层多留一会儿再卸载，别在关闭当帧就把它摘掉
+  const assistantDrawer = useLeave(Boolean(s.assistantEdit), 260);
   // 左栏的群/多话题助手二级页（桌面）和手机的话题列表：退场时还要画着刚才那个群或助手，id 先记下来
   const sideGroup = groupSidebarFor(s.gsel, s.sideHome, s.groups);
   const sideAssistant = sideGroup ? undefined : assistantSidebarFor(s.sel, s.sideHome, s.assistants);
@@ -493,7 +495,7 @@ export function App() {
   const dialogs = <>
     <BackgroundLayer />
     <CommandPaletteHost />
-    {s.assistantEdit ? <LazyPageBoundary key="AssistantDrawer"><AssistantDrawer narrow={narrow} /></LazyPageBoundary> : null}
+    {assistantDrawer.mounted ? <LazyPageBoundary key="AssistantDrawer"><AssistantDrawer narrow={narrow} /></LazyPageBoundary> : null}
     {s.packExport ? <LazyPageBoundary key="HobpackExport"><LazyPackExportDialog /></LazyPageBoundary> : null}
     {s.sharedInbox ? <LazyPageBoundary key="ShareInbox"><LazyShareInboxDialog /></LazyPageBoundary> : null}
     {s.assistantCreateOpen ? <LazyPageBoundary key="AssistantCreate"><NewAssistantDialog onClose={() => setAssistantCreateOpen(false)} /></LazyPageBoundary> : null}
