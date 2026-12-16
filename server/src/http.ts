@@ -95,6 +95,7 @@ import { mountAssistantContextRoutes } from "./router-context.ts";
 import { mountSessionRoutes } from "./router-sessions.ts";
 import { SessionError } from "./sessions.ts";
 import { mountCleanupRoutes } from "./router-cleanup.ts";
+import { mountCacheRoutes } from "./router-cache.ts";
 import { mountCategoryRoutes } from "./router-categories.ts";
 import { CategoryError } from "./categories.ts";
 import { mountStatsRoutes } from "./router-stats.ts";
@@ -252,6 +253,10 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     if (!next) return c.json({ error: "设置已在别处修改，已刷新" }, 409);
     if (next.settings.general.locale) setLocale(next.settings.general.locale);
     if (!hadLocale && next.settings.general.locale) runtime.initializeLocale(next.settings.general.locale);
+    if (patch.general?.cacheMaxSizeMiB !== undefined) {
+      const { enforceCacheBudget } = await import("./cache-budget.ts");
+      enforceCacheBudget(runtime.home, next.settings.general.cacheMaxSizeMiB);
+    }
     if (patch.general?.proxy !== undefined || patch.general?.noProxy !== undefined) {
       applyNetworkProxy(next.settings.general.proxy, next.settings.general.noProxy);
       await Promise.all(runtime.plugins.store.list().map((plugin) => runtime.plugins.reload(plugin.id)));
@@ -1505,6 +1510,8 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
 
   // 数据目录清理：看策略 / 改策略 / dry-run 或真删（见 router-cleanup.ts）
   mountCleanupRoutes(app, runtime);
+  // 可再生缓存配额与显式确认清理（见 router-cache.ts）
+  mountCacheRoutes(app, runtime);
   // 助手与群的分类（文件夹）：列表 / 新建 / 改名挪位 / 删除（见 router-categories.ts）
   mountCategoryRoutes(app, runtime);
 
@@ -2534,7 +2541,7 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     }
     // 对话里的图片只要缩略图（?thumb=1）；缩不了 / 不值得缩就给原图
     if (c.req.query("thumb") === "1" && info.kind === "image") {
-      const thumb = await thumbnail(options.home, info);
+      const thumb = await thumbnail(options.home, info, runtime.settings.settings.general.cacheMaxSizeMiB);
       if (thumb) return c.body(new Uint8Array(thumb.data), 200, { ...nosniff, "content-type": thumb.mime, "cache-control": "private, max-age=604800" });
     }
     // 文本只拉 1 MB：预览面板对超大文件只显示前 1 MB，剩下的走下载

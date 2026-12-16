@@ -2,6 +2,7 @@ import type { TranslationEntry } from "../../../../shared/i18n-en.ts";
 
 /** English translations for settings and management pages. */
 export const settingsEn: Record<string, TranslationEntry> = {
+  "缓存上限（MiB）": "Cache limit (MiB)", "占用 {size}，共 {files} 个文件。上限只管理可再生的缩略图缓存；填 0 不自动清理。": "Using {size} across {files} files. The limit covers regenerable thumbnails only; set to 0 to disable automatic eviction.", "正在读取缓存占用…": "Loading cache usage…", "清空缩略图缓存": "Clear thumbnail cache", "确认清空可再生的缩略图缓存吗？": "Clear the regenerable thumbnail cache?", "已清空": "Cleared", "请输入 0 到 65536 之间的整数。": "Enter a whole number from 0 to 65,536.",
   "无法注册此快捷键，请选择其他组合。": "This shortcut is unavailable. Choose a different combination.",
   "页面加载失败，请刷新后重试。": "This page could not load. Refresh to try again.",
   "能看图": "Image input", "会推理": "Reasoning",

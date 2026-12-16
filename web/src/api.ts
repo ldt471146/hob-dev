@@ -67,6 +67,8 @@ import type {
   AssistantTopicSummary,
   CreateAssistantBody,
   Bootstrap,
+  CacheBudgetResultView,
+  CacheUsageView,
   DiscoveredModels,
   Draft,
   DesktopScreen,
@@ -300,6 +302,8 @@ export interface HobApi {
   logout(): Promise<void>;
   bootstrap(): Promise<Bootstrap>;
   settings(): Promise<SettingsFile>;
+  cacheUsage(): Promise<{ usage: CacheUsageView; maxSizeMiB: number }>;
+  clearCache(): Promise<CacheBudgetResultView>;
   rules(): Promise<{ rules: Rule[] }>;
   saveRules(rules: { id?: string; text: string }[]): Promise<{ rules: Rule[] }>;
   models(): Promise<ModelsView>;
@@ -585,6 +589,8 @@ export const realApi: HobApi = {
   logout: () => req<void>("/api/logout", { method: "POST" }),
   bootstrap: () => req<Bootstrap>("/api/bootstrap"),
   settings: () => req<SettingsFile>("/api/settings"),
+  cacheUsage: () => req<{ usage: CacheUsageView; maxSizeMiB: number }>("/api/cache"),
+  clearCache: () => req<CacheBudgetResultView>("/api/cache/clear", json({ confirm: true }, "POST", { "X-Hob-Cache-Request": "1" })),
   rules: () => req<{ rules: Rule[] }>("/api/rules"),
   saveRules: (rules) => req<{ rules: Rule[] }>("/api/rules", json({ rules }, "PUT")),
   models: () => req<ModelsView>("/api/models"),

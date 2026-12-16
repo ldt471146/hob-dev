@@ -49,7 +49,7 @@ import { Icon, type IconName } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
 import { fitThinking, modelLabel, thinkingLevels } from "../model-list.ts";
 import { PUSH_EVENT_KEYS, currentSubscription, permissionState, pushDeviceTitle, pushEventLabel, pushSupportIssue, pushTestIssue } from "../push.ts";
-import { fmtWhen } from "../util.ts";
+import { fmtBytes, fmtWhen } from "../util.ts";
 import { skillOriginText } from "../skill-origin.ts";
 import {
   changePassword,
@@ -101,6 +101,8 @@ import {
   useApp,
   type SettingsSection,
   type Theme,
+  getCacheUsage,
+  clearCacheFiles,
 } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { DesktopGeneralCard, DesktopUpdaterCard } from "./DesktopSettingsCards.tsx";
@@ -596,6 +598,22 @@ function GeneralSection() {
   const timezoneFeedback = useSaveFeedback();
   const proxyFeedback = useSaveFeedback();
   const aboutFeedback = useSaveFeedback();
+  const cacheFeedback = useSaveFeedback();
+  const [cacheUsage, setCacheUsage] = useState<{ bytes: number; files: number } | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheMessage, setCacheMessage] = useState<string | null>(null);
+  const cacheLimit = s.settings.settings.general.cacheMaxSizeMiB ?? 512;
+  const [cacheLimitDraft, setCacheLimitDraft] = useState(String(cacheLimit));
+  useEffect(() => setCacheLimitDraft(String(cacheLimit)), [cacheLimit]);
+  const loadCacheUsage = () => getCacheUsage().then((view) => setCacheUsage(view.usage)).catch(() => undefined);
+  useEffect(() => { void loadCacheUsage(); }, []);
+  const clearCache = async () => {
+    if (!window.confirm(t("确认清空可再生的缩略图缓存吗？"))) return;
+    setCacheBusy(true); setCacheMessage(null);
+    try { await clearCacheFiles(); await loadCacheUsage(); setCacheMessage(t("已清空")); }
+    catch (error) { setCacheMessage(error instanceof Error ? error.message : String(error)); }
+    finally { setCacheBusy(false); }
+  };
   const proxyValue = s.settings.settings.general.proxy;
   const noProxyValue = s.settings.settings.general.noProxy;
   const [proxyInput, setProxyInput] = useState(proxyValue);
@@ -646,6 +664,16 @@ function GeneralSection() {
         <div className="lbl sub">{t("不走代理的地址")}</div>
         <AutoField value={noProxyValue} placeholder={t("如 localhost,127.0.0.1,::1")} onSave={(noProxy) => proxyFeedback.save({ general: { noProxy } })} />
         <div className="note">{t("填了以后，Hob 连接模型、插件、网页搜索，以及助手运行的命令，都通过这个代理。")}</div>
+      </Group>
+
+      <Group>
+        <div className="lbl">{t("缓存")}</div>
+        <div className="field">
+          <input aria-label={t("缓存上限（MiB）")} type="number" min="0" max="65536" step="1" value={cacheLimitDraft} disabled={cacheBusy || cacheFeedback.busy} onChange={(event) => setCacheLimitDraft(event.target.value)} onBlur={() => { const value = cacheLimitDraft.trim() === "" ? Number.NaN : Number(cacheLimitDraft); if (!Number.isSafeInteger(value) || value < 0 || value > 65536) { setCacheLimitDraft(String(cacheLimit)); setCacheMessage(t("请输入 0 到 65536 之间的整数。")); return; } setCacheMessage(null); if (value !== cacheLimit) void cacheFeedback.save({ general: { cacheMaxSizeMiB: value } }).then(() => void loadCacheUsage()); }} />
+        </div>
+        <div className="note">{cacheUsage ? t("占用 {size}，共 {files} 个文件。上限只管理可再生的缩略图缓存；填 0 不自动清理。", { size: fmtBytes(cacheUsage.bytes), files: cacheUsage.files }) : t("正在读取缓存占用…")}</div>
+        <button type="button" className="hob-btn" disabled={cacheBusy || !cacheUsage?.files} onClick={() => void clearCache()}>{t("清空缩略图缓存")}</button>
+        <SaveFeedback message={cacheFeedback.message ?? cacheMessage} />
       </Group>
 
       <Group>

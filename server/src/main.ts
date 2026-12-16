@@ -8,6 +8,7 @@ import { engineDir, loadConfig, resolveHome } from "./config.ts";
 import { installRenameRetry } from "./fs-retry.ts";
 import { oneDriveWarning } from "./home-warning.ts";
 import { startCleanupSchedule } from "./cleanup.ts";
+import { enforceCacheBudget } from "./cache-budget.ts";
 import { pruneCommunitySnapshots } from "./community-snapshots.ts";
 import { createApp } from "./http.ts";
 import { prepareHome } from "./layout.ts";
@@ -117,6 +118,14 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
   runtime.pluginUpdates.start();
   // 数据目录清理：启动 3 分钟后跑一次，之后每 24 小时一次（策略在 system/cleanup.json，可关）
   const stopCleanup = startCleanupSchedule(home, (line) => console.log(line));
+  // Enforce on startup and daily; writes and limit changes also trigger an immediate sweep.
+  const enforceCache = () => {
+    try { enforceCacheBudget(home, runtime.settings.settings.general.cacheMaxSizeMiB); }
+    catch (error) { console.error("缓存配额清理失败：", error); }
+  };
+  enforceCache();
+  const cacheBudgetTimer = setInterval(enforceCache, 24 * 60 * 60 * 1000);
+  cacheBudgetTimer.unref?.();
   // 社区快照按保留策略清一次（独立于 cleanup 的边界，见 community-snapshots.ts）
   void Promise.resolve().then(() => pruneCommunitySnapshots(home)).catch((error) => console.error("社区快照启动清理失败：", error));
 
@@ -133,6 +142,7 @@ export async function startHob(options: StartOptions = {}): Promise<HobServer> {
     runtime.update.stop();
     runtime.pluginUpdates.stop();
     stopCleanup();
+    clearInterval(cacheBudgetTimer);
     runtime.desktopEvents.stop();
     runtime.desktopControl.dispose();
     runtime.routines.stop();

@@ -2478,6 +2478,7 @@ cp now.txt "$seen"`,
           timezone: "Asia/Tokyo",
           proxy: scene === "s1" || scene === "h-settings" ? "http://demo-user:demo-pass@proxy.example.test:8080" : "",
           noProxy: "localhost,127.0.0.1,::1",
+          cacheMaxSizeMiB: 512,
           aboutYou: { name: L("小林", "Sam"), language: L("中文", "English"), notes: "" },
         },
         providers: [
@@ -4405,6 +4406,8 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return { ok: true as const, removed: clone(category), cleared: { assistants, groups }, ...categoryList() };
     },
     settings: async () => clone(db.settings),
+    cacheUsage: async () => ({ usage: { bytes: 0, files: 0 }, maxSizeMiB: db.settings.settings.general.cacheMaxSizeMiB ?? 512 }),
+    clearCache: async () => ({ usage: { bytes: 0, files: 0 }, deleted: { bytes: 0, files: 0 } }),
     rules: async () => ({ rules: clone(globalRules) }),
     saveRules: async (rules) => {
       globalRules = rules.map((rule) => ({ ...rule, id: rule.id ?? `rule-${crypto.randomUUID()}`, changedAt: globalRules.find((old) => old.id === rule.id && old.text === rule.text)?.changedAt ?? new Date().toISOString() }));
