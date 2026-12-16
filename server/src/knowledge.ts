@@ -426,7 +426,7 @@ export class KnowledgeStore {
     const description = input.description || (jobId ? this.store.job(jobId)?.title : undefined);
     const now = this.timestamp(entries);
     if (previous) {
-      previous.versions = [...(previous.versions ?? []), { hash: previous.hash, path: previous.path, size: previous.size, at: previous.updatedAt }];
+      previous.versions = this.pushVersion(previous.versions, { hash: previous.hash, path: previous.path, size: previous.size, at: previous.updatedAt, kind: previous.kind });
       const oldHash = previous.hash;
       Object.assign(previous, { path, hash, size: data.length, kind, updatedAt: now });
       if (previous.collections.length) { previous.index = { state: "queued" }; this.schedule(previous); }
@@ -545,6 +545,45 @@ export class KnowledgeStore {
       return visible(matches) ? "allow" : "hidden";
     }
     return "internal";
+  }
+
+  /** 恢复一条历史版本：内容按哈希寻址，恢复不会复制 blob，只会重写对应文本缓存。 */
+  restoreEntry(id: string, hash: string): Promise<Entry | undefined> {
+    return this.enqueue(() => {
+      const entries = this.entries();
+      const entry = entries.find((item) => item.id === id);
+      if (!entry) return;
+      if (entry.hash === hash) return entry;
+      const version = entry.versions?.find((item) => item.hash === hash);
+      if (!version) throw new Error("历史版本不存在");
+      const root = resolve(this.root);
+      const target = resolve(version.path);
+      if (target !== root && !target.startsWith(`${root}${sep}`)) throw new Error("历史版本正文路径无效");
+      if (!existsSync(target)) throw new Error("历史版本正文不存在");
+      const content = readFileSync(target);
+      const actualHash = createHash("sha256").update(content).digest("hex");
+      if (actualHash !== version.hash) throw new Error("历史版本正文校验失败");
+      const kind = version.kind ?? fileKind(version.path) ?? (looksText(content) ? "text" : "other");
+      const now = this.timestamp(entries);
+      const oldHash = entry.hash;
+      entry.versions = this.pushVersion((entry.versions ?? []).filter((item) => item.hash !== hash && item.hash !== oldHash), { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt, kind: entry.kind });
+      entry.path = version.path;
+      entry.hash = version.hash;
+      entry.size = content.length;
+      entry.kind = kind;
+      entry.updatedAt = now;
+      this.removeUnusedIndex(oldHash, entries);
+      this.writeTextCache(entry.hash, entry.kind, content);
+      if (entry.collections.length) {
+        entry.index = { state: "queued" };
+        this.schedule(entry);
+      } else {
+        delete entry.index;
+      }
+      this.write("entries.json", entries);
+      this.changed();
+      return entry;
+    });
   }
 
   /** 导出助手拥有的文本知识；调用方再按 .hobpack 的预算和包内 id 编排。 */
@@ -918,6 +957,20 @@ export class KnowledgeStore {
   }
 
   /** 助手写的正文落在 blobs/<哈希>.md：同样的内容只存一份，和上传的文件共用这套去重。 */
+  private pushVersion(versions: KnowledgeEntry["versions"], version: NonNullable<KnowledgeEntry["versions"]>[number]): NonNullable<KnowledgeEntry["versions"]> {
+    return [...(versions ?? []), version];
+  }
+
+  private writeTextCache(hash: string, kind: FileKind, data: Uint8Array): void {
+    if (!isTextKind(kind)) return;
+    const content = Buffer.from(data).toString("utf8");
+    const text = kind === "html"
+      ? content.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]*>/g, " ")
+      : content;
+    mkdirSync(join(this.root, "text"), { recursive: true });
+    writeFileSync(join(this.root, "text", `${hash}.txt`), Buffer.from(text).subarray(0, 64 * 1024), { mode: 0o600 });
+  }
+
   private writeEntryBlob(hash: string, content: string): string {
     const path = join(this.root, "blobs", `${hash}.md`);
     mkdirSync(dirname(path), { recursive: true });
@@ -962,7 +1015,7 @@ export class KnowledgeStore {
       if (target) {
         const oldHash = target.hash;
         if (oldHash !== hash) {
-          target.versions = [...(target.versions ?? []), { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt }];
+          target.versions = this.pushVersion(target.versions, { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt, kind: target.kind });
           target.path = path;
           target.hash = hash;
           target.size = data.length;
@@ -1013,7 +1066,7 @@ export class KnowledgeStore {
         const hash = createHash("sha256").update(data).digest("hex");
         if (hash !== entry.hash) {
           const oldHash = entry.hash;
-          entry.versions = [...(entry.versions ?? []), { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt }];
+          entry.versions = this.pushVersion(entry.versions, { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt, kind: entry.kind });
           entry.path = this.writeEntryBlob(hash, patch.content);
           entry.hash = hash;
           entry.size = data.length;
@@ -1098,7 +1151,7 @@ export class KnowledgeStore {
           const text = Buffer.from(item.content).toString("utf8");
           if (target.hash !== actualHash) {
             const oldHash = target.hash;
-            target.versions = [...(target.versions ?? []), { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt }];
+            target.versions = this.pushVersion(target.versions, { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt, kind: target.kind });
             target.path = this.writeEntryBlob(actualHash, text);
             target.hash = actualHash;
             target.size = item.size;
@@ -1179,7 +1232,7 @@ export class KnowledgeStore {
         const now = new Date().toISOString();
         if (existing) {
           if (existing.hash !== actualHash) {
-            existing.versions = [...(existing.versions ?? []), { hash: existing.hash, path: existing.path, size: existing.size, at: existing.updatedAt }];
+            existing.versions = this.pushVersion(existing.versions, { hash: existing.hash, path: existing.path, size: existing.size, at: existing.updatedAt, kind: existing.kind });
           }
           existing.name = saved.name;
           if (saved.description) existing.description = saved.description; else delete existing.description;

@@ -12,7 +12,7 @@ function keepFocusInDialog(event: ReactKeyboardEvent<HTMLFormElement>) {
   (event.shiftKey ? last : first)?.focus();
 }
 
-export function DialogShell({ label, title, className = "", dismissible = true, onClose, onSubmit, children, actions }: { label: string; title: string; className?: string; dismissible?: boolean; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; children: ReactNode; actions: ReactNode }) {
+export function DialogShell({ label, title, className = "", dismissible = true, stopPropagation = false, onClose, onSubmit, children, actions }: { label: string; title: string; className?: string; dismissible?: boolean; stopPropagation?: boolean; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; children: ReactNode; actions: ReactNode }) {
   const [leaving, setLeaving] = useState(false);
   const timer = useRef<number | null>(null);
   const closeSmooth = useCallback(() => {
@@ -50,7 +50,7 @@ export function DialogShell({ label, title, className = "", dismissible = true, 
     return () => window.removeEventListener("keydown", onKey, true);
   }, [closeSmooth]);
   const backdrop = (event: PointerEvent<HTMLDivElement>) => { if (event.target === event.currentTarget) closeSmooth(); };
-  return createPortal(<div className={`gcreate${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true" aria-label={label} onPointerDown={backdrop}>
+  return createPortal(<div className={`gcreate${leaving ? " leaving" : ""}`} role="dialog" aria-modal="true" aria-label={label} onClick={stopPropagation ? (event) => event.stopPropagation() : undefined} onPointerDown={backdrop}>
     <form className={`gcreate-card${className ? ` ${className}` : ""}`} noValidate onSubmit={onSubmit} onKeyDown={keepFocusInDialog}>
       <div className="gcreate-title">{title}</div>{children}<div className="gcreate-acts">{actions}</div>
     </form>

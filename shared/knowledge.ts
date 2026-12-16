@@ -2,6 +2,9 @@
 
 import type { FileKind } from "./types.ts";
 
+export const KNOWLEDGE_WRITE_HEADER = "X-Hob-Knowledge-Request";
+export const KNOWLEDGE_WRITE_HEADER_VALUE = "1";
+
 /**
  * 怎么进来的：助手产出、对话上传（这两类自动收，不建索引），在知识库里上传，或者助手自己写进来的（save_knowledge）。
  * assistant 这一类是助手自己判断沉淀的，只有它能改能删（见 knowledge-tools.ts）。
@@ -16,6 +19,8 @@ export interface KnowledgeVersion {
   path: string;
   size: number;
   at: string;
+  /** 保存版本时的文件类型；旧记录没有时由服务端按路径和内容推断。 */
+  kind?: FileKind;
 }
 
 export interface KnowledgeEntry {
