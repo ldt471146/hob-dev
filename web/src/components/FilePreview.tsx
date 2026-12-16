@@ -2,23 +2,26 @@
 import { t } from "../../../shared/i18n.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FileMeta, PageLive } from "../../../shared/types.ts";
+import type { KnowledgeEntry } from "../../../shared/knowledge.ts";
 import { livePageHtml } from "../../../shared/page-shell.ts";
 import { Icon } from "../icons.tsx";
 import { fileIcon } from "../file-icons.ts";
 import { numericColumns } from "../csv-columns.ts";
 import { useLeave } from "../motion.ts";
 import { copyText } from "../clipboard.ts";
-import { closeImageViewer, closePanelPages, fetchFileMeta, fileUrl, localImage, photoUrl, setNotice, togglePreviewFull, useApp, type PanelPage } from "../store.ts";
+import { closeImageViewer, closePanelPages, fetchFileMeta, fileUrl, loadKnowledgeEntry, localImage, openFilePreview, photoUrl, restoreKnowledgeEntry, setNotice, togglePreviewFull, updateKnowledgeFilePreview, useApp, type PanelPage } from "../store.ts";
 import { PanelHead } from "./PanelHead.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
 import { DelayedText } from "./Empty.tsx";
 import { fmtBytes, fmtWhen } from "../util.ts";
 import { Markdown } from "./Markdown.tsx";
+import { DialogShell } from "./DialogShell.tsx";
 import { matchKnowledgeText } from "../knowledge-highlight.ts";
 
 /** 文本预览最多显示这么多（服务端也按这个截）。 */
 const MAX_TEXT = 1024 * 1024;
 
+type KnowledgeVersion = NonNullable<KnowledgeEntry["versions"]>[number];
 type Load =
   | { state: "loading" }
   | { state: "error"; outside: boolean; message: string }
@@ -37,7 +40,7 @@ export function FilePreviewOverlay({ embedded = false, page }: { embedded?: bool
   return (
     <div className={`${embedded ? "fp-embedded" : "fpwrap"}${presence.leaving ? " leaving" : ""}`} onClick={embedded ? undefined : closePanelPages}>
       <div className={`fp${shown.full ? " full" : ""}`} onClick={(event) => event.stopPropagation()}>
-        {shown.liveId && s.livePages[shown.liveId] ? <LivePreview page={s.livePages[shown.liveId]} /> : <FilePreview path={shown.path} title={shown.title} find={shown.find} page={shown.page} />}
+        {shown.liveId && s.livePages[shown.liveId] ? <LivePreview page={s.livePages[shown.liveId]} /> : <FilePreview path={shown.path} title={shown.title} find={shown.find} page={shown.page} knowledgeEntryId={shown.knowledgeEntryId} />}
       </div>
     </div>
   );
@@ -79,8 +82,11 @@ function LivePreview({ page }: { page: PageLive }) {
 }
 
 /** 点开一个文件：先拉元数据，按 kind 选展示方式。 */
-function FilePreview({ path, title, find, page }: { path: string; title?: string; find?: string; page?: number }) {
+function FilePreview({ path, title, find, page, knowledgeEntryId }: { path: string; title?: string; find?: string; page?: number; knowledgeEntryId?: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
+  const [history, setHistory] = useState<KnowledgeEntry | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -103,9 +109,34 @@ function FilePreview({ path, title, find, page }: { path: string; title?: string
 
   const meta = load.state === "ok" ? load.meta : null;
   const name = title ?? meta?.name ?? path.split("/").pop() ?? path;
+  const showHistory = async () => {
+    if (!knowledgeEntryId) return;
+    try {
+      const result = await loadKnowledgeEntry(knowledgeEntryId);
+      setHistory(result.entry);
+      setHistoryOpen(true);
+    } catch (error) {
+      setNotice(t("无法加载文件信息：{error}", { error: error instanceof Error ? error.message : String(error) }));
+    }
+  };
+  const previewVersion = (version: KnowledgeVersion) => {
+    setHistoryOpen(false);
+    openFilePreview(version.path, name, { knowledgeEntryId });
+  };
+  const restoreVersion = async (version: KnowledgeVersion) => {
+    if (!knowledgeEntryId || historyBusy) return;
+    if (!window.confirm(t("恢复到这个版本？当前内容会被覆盖，当前版本会留在历史里。"))) return;
+    setHistoryBusy(true);
+    try {
+      const entry = await restoreKnowledgeEntry(knowledgeEntryId, version.hash);
+      if (!entry) return;
+      setHistory(entry);
+      updateKnowledgeFilePreview(entry);
+    } finally { setHistoryBusy(false); }
+  };
   return (
     <>
-      <Head name={name} meta={meta} path={path} />
+      <Head name={name} meta={meta} path={path} onHistory={knowledgeEntryId ? showHistory : undefined} />
       <div className="fp-body">
         {load.state === "loading" ? (
           <div className="fp-center dim"><DelayedText text={t("正在读取文件信息…")} /></div>
@@ -128,12 +159,29 @@ function FilePreview({ path, title, find, page }: { path: string; title?: string
           <Body meta={load.meta} find={find} page={page} />
         )}
       </div>
+      {historyOpen && history ? <KnowledgeHistoryDialog entry={history} busy={historyBusy} onClose={() => setHistoryOpen(false)} onPreview={previewVersion} onRestore={(version) => void restoreVersion(version)} /> : null}
     </>
   );
 }
 
+function KnowledgeHistoryDialog({ entry, busy, onClose, onPreview, onRestore }: { entry: KnowledgeEntry; busy: boolean; onClose: () => void; onPreview: (version: KnowledgeVersion) => void; onRestore: (version: KnowledgeVersion) => void }) {
+  const versions = [...(entry.versions ?? [])].sort((a, b) => b.at.localeCompare(a.at));
+  return <DialogShell label={t("历史版本")} title={t("历史版本")} className="knowledge-history-dialog" stopPropagation={true} onClose={onClose} onSubmit={(event) => event.preventDefault()} actions={<button type="button" className="hob-btn" onClick={onClose}>{t("关闭")}</button>}>
+    <div className="knowledge-history">
+      {!versions.length ? <div className="dim">{t("还没有历史版本。")}</div> : versions.map((version) => <div className="knowledge-history-row" key={version.hash}>
+        <div><strong>{fmtWhen(version.at)}</strong><span className="knowledge-history-meta">{fmtBytes(version.size)}</span></div>
+        <div className="knowledge-history-actions">
+          <button type="button" className="hob-btn" onClick={() => onPreview(version)}>{t("预览")}</button>
+          <a className="hob-btn" href={fileUrl(version.path)} download={entry.name}>{t("下载")}</a>
+          <button type="button" className="hob-btn hob-btn-primary" disabled={busy} onClick={() => onRestore(version)}>{t("恢复")}</button>
+        </div>
+      </div>)}
+    </div>
+  </DialogShell>;
+}
+
 /** 顶部：文件名、大小、修改时间、下载、在新窗口打开、全宽切换。 */
-function Head({ name, meta, path, liveStatus, disabled }: { name: string; meta: FileMeta | null; path: string; liveStatus?: string; disabled?: boolean }) {
+function Head({ name, meta, path, liveStatus, disabled, onHistory }: { name: string; meta: FileMeta | null; path: string; liveStatus?: string; disabled?: boolean; onHistory?: () => void }) {
   const top = useApp().panelStack.at(-1);
   const full = top?.kind === "file" && top.full;
   return (
@@ -149,6 +197,7 @@ function Head({ name, meta, path, liveStatus, disabled }: { name: string; meta: 
           </div>
         ) : null}
       </div>
+      {onHistory ? <button className="hob-icon-btn fp-act" title={t("历史版本")} aria-label={t("历史版本")} onClick={onHistory}><Icon name="clock" size={17} /></button> : null}
       {disabled ? <button className="hob-icon-btn fp-act" title={t("下载")} disabled><Icon name="dl" size={17} /></button> : <a className="hob-icon-btn fp-act" title={t("下载")} href={fileUrl(path)} download={name}>
         <Icon name="dl" size={17} />
       </a>}

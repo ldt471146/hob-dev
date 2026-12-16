@@ -4,6 +4,7 @@ import type { DesktopScreenUser, Place } from "../../shared/types.ts";
 export interface FilePreviewState {
   path: string;
   full: boolean;
+  knowledgeEntryId?: string;
   title?: string;
   liveId?: string;
   find?: string;

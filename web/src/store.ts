@@ -4717,6 +4717,20 @@ export async function patchKnowledgeEntry(id: string, patch: { name?: string; co
   try { await api.patchKnowledgeEntry(id, patch); await loadKnowledge(false, true); return true; }
   catch (e) { set({ notice: t("保存失败：{error}", { error: errText(e) }) }); return false; }
 }
+export async function loadKnowledgeEntry(id: string) {
+  return api.knowledgeEntry(id);
+}
+export async function restoreKnowledgeEntry(id: string, hash: string) {
+  try {
+    const entry = await api.restoreKnowledgeEntry(id, hash);
+    await loadKnowledge(false, true);
+    set({ notice: t("已恢复") });
+    return entry;
+  } catch (e) {
+    set({ notice: t("恢复失败：{error}", { error: errText(e) }) });
+    return undefined;
+  }
+}
 export async function deleteKnowledgeEntry(id: string) {
   try { await api.deleteKnowledgeEntry(id); await loadKnowledge(false, true); }
   catch (e) { set({ notice: t("删除失败：{error}", { error: errText(e) }) }); }
@@ -5047,14 +5061,23 @@ export function revertJobChanges(jobId: string): Promise<JobRevertResult> {
 }
 
 /** 打开文件预览（盖在最上层；点 esc 或背景关闭）。 */
-export function openFilePreview(path: string, title?: string, location?: { find?: string; page?: number }) {
-  // 图片（含 svg）直接全屏看，不进侧栏预览
-  if (isImagePath(path) || path.toLowerCase().endsWith(".svg")) return set({ viewer: { path, name: title ?? path.split("/").pop() ?? path } });
+export function openFilePreview(path: string, title?: string, location?: { find?: string; page?: number; knowledgeEntryId?: string }) {
+  // 图片（含 svg）直接全屏看，不进侧栏预览；知识库条目要留在侧栏里，头部才有历史版本入口
+  if (!location?.knowledgeEntryId && (isImagePath(path) || path.toLowerCase().endsWith(".svg"))) return set({ viewer: { path, name: title ?? path.split("/").pop() ?? path } });
   set((s) => ({ panelStack: pushPage(s.panelStack, { kind: "file", path, full: false, ...(title ? { title } : {}), ...location }) }));
 }
 
 export function closeImageViewer() {
   set({ viewer: null });
+}
+
+/** 更新打开中的知识库文件预览，恢复后保持预览栈和条目身份不变。 */
+export function updateKnowledgeFilePreview(entry: KnowledgeEntry) {
+  set((s) => {
+    const top = s.panelStack.at(-1);
+    if (top?.kind !== "file" || top.knowledgeEntryId !== entry.id) return {};
+    return { panelStack: replacePage(s.panelStack, { ...top, path: entry.path, title: entry.name }) };
+  });
 }
 
 export function openLivePreview(callId: string) {

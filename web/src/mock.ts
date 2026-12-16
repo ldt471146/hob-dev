@@ -3890,6 +3890,7 @@ export function createMock(scene: SceneId = "s1"): HobApi {
     source: { assistantId: "hob", itemId: scene === "bubbles" || scene === "bubbles-dark" ? ["bubble-file", "bubble-page", "bubble-audio", "bubble-video", "bubble-job"][i % 5] : scene === "image" ? "image-done" : db.items.hob?.[0]?.id }, collections: i % 2 ? ["kc-1"] : ["kc-2"],
     };
   });
+  if (entries[0]) entries[0].versions = [{ hash: "hash-0-old", path: `/mock/knowledge/old-${entries[0].name}`, size: 1500, at: minsAgo(180), kind: entries[0].kind }];
   const indexStates = ["queued", "indexing", "ready", "failed", "unsupported"] as const;
   entries.forEach((entry, i) => { entry.index = { state: indexStates[i % indexStates.length]!, ...(i % indexStates.length === 3 ? { error: "无法读取文件" } : {}) }; });
   if (scene === "readme-knowledge") {
@@ -4325,6 +4326,20 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return { entries: clone(matches.slice(0, limit).map((e) => q ? { ...e, snippet: e.description ?? e.name } : e)), hasMore: matches.length > limit, collections: clone(collections.map((c) => ({ ...c, count: entries.filter((e) => e.collections.includes(c.id)).length, indexed: entries.filter((e) => e.collections.includes(c.id) && e.index?.state === "ready").length, failed: entries.filter((e) => e.collections.includes(c.id) && e.index?.state === "failed").length, unsupported: entries.filter((e) => e.collections.includes(c.id) && e.index?.state === "unsupported").length }))) };
     },
     knowledgeEntry: async (id, chunk) => { const entry = entries.find((e) => e.id === id); if (!entry) throw new ApiError(404, "文件不存在"); return { entry: clone(entry), ...(chunk !== undefined ? { chunk: { index: chunk, heading: entry.name, text: "模拟模式中的项目资料。" } } : {}) }; },
+    restoreKnowledgeEntry: async (id, hash) => {
+      const entry = entries.find((e) => e.id === id);
+      if (!entry) throw new ApiError(404, "文件不存在");
+      if (entry.hash === hash) return clone(entry);
+      const version = entry.versions?.find((item) => item.hash === hash);
+      if (!version) throw new ApiError(400, "历史版本不存在");
+      const oldHash = entry.hash;
+      entry.versions = [...(entry.versions ?? []).filter((item) => item.hash !== hash && item.hash !== oldHash), { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt, kind: entry.kind }];
+      Object.assign(entry, { hash: version.hash, path: version.path, size: version.size, kind: version.kind ?? entry.kind, updatedAt: new Date().toISOString() });
+      if (entry.collections.length) entry.index = { state: "queued" };
+      else delete entry.index;
+      emit({ type: "knowledge" });
+      return clone(entry);
+    },
     reindexKnowledge: async (id) => { if (!collections.some((c) => c.id === id)) throw new ApiError(404, "知识库不存在"); entries.filter((e) => e.collections.includes(id) && e.index?.state === "failed").forEach((e) => { e.index = { state: "queued" }; }); emit({ type: "knowledge" }); return { ok: true }; },
     embeddingKey: async () => ({ keyConfigured: embeddingKeyConfigured }),
     putEmbedding: async (revision, embedding, apiKey) => { if (revision !== db.settings.revision) throw new ApiError(409, "设置已在别处修改"); db.settings = { revision: revision + 1, settings: { ...db.settings.settings, knowledge: { embedding } } }; if (apiKey) embeddingKeyConfigured = true; return { settings: clone(db.settings), keyConfigured: embeddingKeyConfigured }; },

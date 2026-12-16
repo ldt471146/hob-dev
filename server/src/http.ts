@@ -54,7 +54,8 @@ import { verifyPassword } from "./password.ts";
 import type { HobRuntime } from "./runtime.ts";
 import { readSecrets, writeSecret } from "./secrets.ts";
 import { SEARCH_PROVIDERS } from "../../shared/search.ts";
-import { parseCollectionPatch, type KnowledgeCollectionPatch } from "../../shared/knowledge.ts";
+import { KNOWLEDGE_WRITE_HEADER, KNOWLEDGE_WRITE_HEADER_VALUE, parseCollectionPatch, type KnowledgeCollectionPatch } from "../../shared/knowledge.ts";
+import { writeGuard } from "./router-write-guard.ts";
 import { WebSearch } from "./search.ts";
 import { inspectOpenAISearchStatus } from "./openai-search.ts";
 import { archiveSkill, groupSkillsDir, listAssistantSkills, listSkills, rollbackAssistantSkill, rollbackSkill, setAssistantSkillEnabled, setSkillEnabled } from "./assistant-skills.ts";
@@ -2437,6 +2438,21 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     // 打开整个条目算一次完整读取；只看某一段（chunk）不算
     if (view && raw === undefined) runtime.knowledge.noteRead(view.entry.id);
     return view ? c.json(view) : c.json({ error: "条目不存在" }, 404);
+  });
+
+  app.post("/api/knowledge/entries/:id/restore", async (c) => {
+    const denied = writeGuard(c, { header: KNOWLEDGE_WRITE_HEADER, value: KNOWLEDGE_WRITE_HEADER_VALUE, code: "KNOWLEDGE_FORBIDDEN", missingMessage: "知识库写入请求标记缺失。", originMessage: "知识库写入来源不对，请求被拒绝。" });
+    if (denied) return denied;
+    const body = await c.req.json().catch(() => ({})) as { hash?: unknown };
+    if (typeof body.hash !== "string" || !/^[a-f0-9]{64}$/i.test(body.hash)) return c.json({ error: "历史版本哈希无效" }, 400);
+    try {
+      const entry = await runtime.knowledge.restoreEntry(c.req.param("id"), body.hash.toLowerCase());
+      return entry ? c.json({ entry }) : c.json({ error: "条目不存在" }, 404);
+    } catch (error) {
+      if (error instanceof Error && (error.message === "历史版本不存在" || error.message === "历史版本正文路径无效")) return c.json({ error: error.message }, 400);
+      if (error instanceof Error && (error.message === "历史版本正文校验失败" || error.message === "历史版本正文不存在")) return c.json({ error: error.message }, 409);
+      throw error;
+    }
   });
 
   app.post("/api/knowledge/collections/:id/reindex", async (c) => {
