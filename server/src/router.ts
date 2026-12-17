@@ -1464,7 +1464,7 @@ export class RouterManager {
   stallReleaseMs = 10_000;
 
   /** 重试全失败后隔多久自动继续；测试调小。 */
-  autoContinueDelayMs = 30_000;
+  autoContinueDelayMs = 8_000;
 
   private stallMs(): number {
     return this.stallOverrideMs ?? this.runtime.settings.settings.work.routerStallMinutes * 60_000;
@@ -2545,7 +2545,7 @@ export class RouterManager {
     if (state.place.groupId || state.stalled || state.disposed || this.disposed) return;
     if (this.runtime.settings.settings.retry?.autoContinue === false) return;
     if (classifyModelError(error) !== "retryable") return;
-    if ((state.autoContinueCount ?? 0) >= 1) return;
+    if ((state.autoContinueCount ?? 0) >= 2) return;
     state.autoContinueCount = (state.autoContinueCount ?? 0) + 1;
     this.clearAutoContinue(state);
     const timer = setTimeout(() => {
