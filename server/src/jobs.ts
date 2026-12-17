@@ -1193,7 +1193,8 @@ export class JobManager {
         if (inCheckout) throw new Error(t("这个文件不对页面开放"));
         return file;
       }
-      if (checkSensitivePath(file, this.runtime.home)) throw new Error(t("这个文件不对页面开放"));
+      // 工作树可能已经被归档搬到 archive/ 下；复制的是它自己的交付件，放行 archive 根目录，其余敏感规则照旧。
+      if (checkSensitivePath(file, this.runtime.home, { allowArchiveRoot: inCheckout })) throw new Error(t("这个文件不对页面开放"));
       if (!statSync(real).isFile()) throw new Error(t("交付件必须是普通文件：{path}", { path: file }));
       const name = inCheckout ? relative(tree.path, file) : relative(root, real);
       const target = writablePath(this.runtime.home, [outputs], join(outputs, String(round), name));

@@ -46,12 +46,14 @@ export interface FileInfo {
 
 export type Lookup = { ok: true; info: FileInfo } | { ok: false; status: 403 | 404; error: string };
 
-function denied(root: string, path: string): boolean {
+function denied(root: string, path: string, options: { allowArchiveRoot?: boolean } = {}): boolean {
   const rel = relative(root, path);
   if (DENY_AVATAR_DIR.test(rel)) return true;
   const parts = rel.split(sep);
   const top = parts[0] ?? "";
-  if (DENY_ROOT_DIRS.has(top) || DENY_ROOT_PREFIX.test(top)) return true;
+  // archive/ 整份不对页面开放；但任务清理工作树时要把它自己那份（已被归档搬走的）交付件复制到
+  // worktrees/<job>/outputs，内部搬运可以放行，凭据、备份和 .env 之类仍按下面的规则挡住。
+  if ((DENY_ROOT_DIRS.has(top) && !(options.allowArchiveRoot && top === "archive")) || DENY_ROOT_PREFIX.test(top)) return true;
   // 根上的凭据文件（含 settings.json.1234.tmp 这种原子写临时文件）
   if (parts.length === 1 && DENY_ROOT_FILE.test(top)) return true;
   return DENY_ANY_FILE.test(basename(path));
@@ -86,7 +88,7 @@ function headOf(path: string): Uint8Array {
  * 检查路径本身及其 realpath 是否命中敏感目录或敏感文件（.ssh、.gnupg、.aws、.git、.env、id_*、.pem、.key、.bak，以及 HOB_HOME/system 等）。
  * 命中时返回拒绝原因，安全时返回 undefined。
  */
-export function checkSensitivePath(targetPath: string, home?: string): string | undefined {
+export function checkSensitivePath(targetPath: string, home?: string, options: { allowArchiveRoot?: boolean } = {}): string | undefined {
   const resolved = resolve(targetPath);
   const candidates = [resolved];
   try {
@@ -100,7 +102,7 @@ export function checkSensitivePath(targetPath: string, home?: string): string | 
     : [];
   for (const candidate of candidates) {
     for (const root of homeRoots) {
-      if ((candidate === root || candidate.startsWith(`${root}${sep}`)) && denied(root, candidate)) {
+      if ((candidate === root || candidate.startsWith(`${root}${sep}`)) && denied(root, candidate, options)) {
         return "这个文件不对页面开放";
       }
     }
