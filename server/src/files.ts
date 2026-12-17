@@ -6,11 +6,11 @@ import type { FileKind, JobFileEntry, JobFilesView } from "../../shared/types.ts
 import { resolveMovedPath } from "./layout.ts";
 
 /** 数据目录根上不对页面开放的文件：半搬的老目录里也可能有这些。 */
-const DENY_ROOT_FILE = /^(secrets|config|settings|push)\.json/i;
+const DENY_ROOT_FILE = /^(secrets|config|settings|push|\.hob-restore-state)\.json/i;
 /** 数据目录根上整个不对页面开放的目录：配置、凭据、引擎、Lore、记忆都在 system/ 里。 */
-const DENY_ROOT_DIRS = new Set(["system", "client"]);
+const DENY_ROOT_DIRS = new Set(["system", "client", "archive", "backups"]);
 /** 迁移前的备份里面有整份凭据：不自动删，但也不给页面看。 */
-const DENY_ROOT_PREFIX = /^backup/i;
+const DENY_ROOT_PREFIX = /^(backup|\.hob-)/i;
 /** 备份文件一律不给（凭据的备份也在里面）。 */
 const DENY_ANY_FILE = /\.bak/i;
 /**

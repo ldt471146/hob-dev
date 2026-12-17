@@ -70,9 +70,10 @@ async function verifyListenerOwner(port: number) {
 
 export class ServerRunner {
   private child?: ChildProcess;
+  private restartRequested = false;
   managed = false;
 
-  constructor(private root: string, private packaged: boolean, private onExit: () => void) {}
+  constructor(private root: string, private packaged: boolean, private onExit: (restartAfterBackup: boolean) => void) {}
 
   get currentRoot() { return this.root; }
 
@@ -137,6 +138,13 @@ export class ServerRunner {
     });
     this.child = child;
     this.managed = true;
+    child.on("message", (message: unknown) => {
+      // 备份恢复后后端要求重启：记下来，等子进程退出后由 onExit 触发重新拉起
+      if (message && typeof message === "object" && (message as { type?: unknown }).type === "hob:restart-after-backup") {
+        this.restartRequested = true;
+        child.kill("SIGTERM");
+      }
+    });
     let stderr = "";
     child.stdout!.on("data", (chunk: Buffer) => {
       writeLog(chunk.toString());
@@ -151,7 +159,9 @@ export class ServerRunner {
       writeLog(`[${new Date().toISOString()}] backend exited · code ${code ?? "-"} · signal ${signal ?? "-"}\n`);
       if (this.child !== child) return;
       this.child = undefined;
-      this.onExit();
+      const restart = this.restartRequested;
+      this.restartRequested = false;
+      this.onExit(restart);
     });
     const startup = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
     const ready = once(child, "message", { signal: startup });

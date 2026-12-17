@@ -24,7 +24,13 @@ if (windows) app.setAppUserModelId("com.hob.desktop");
 let bundledRoot = resourcesRuntime;
 const shellCompat = app.isPackaged ? readBundledShellCompat(resourcesRuntime) : null;
 let activeVersion = app.getVersion();
-const runner = new ServerRunner(bundledRoot, app.isPackaged, () => { origin = ""; });
+const runner = new ServerRunner(bundledRoot, app.isPackaged, (restartAfterBackup) => {
+  origin = "";
+  if (restartAfterBackup) {
+    // 恢复完成后后端子进程退出：稍等片刻再拉起并重新加载窗口
+    setTimeout(() => { if (!isQuitting) void connect(false); }, 500);
+  }
+});
 const lifetime = new AbortController();
 let win: BrowserWindow | undefined;
 let tray: ReturnType<typeof createTray> | undefined;

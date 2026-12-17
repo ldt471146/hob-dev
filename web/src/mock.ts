@@ -78,6 +78,7 @@ import { accessibleCollections, knowledgeGroup, normalizeCollection, type Knowle
 import { WORKING_NOTES_MAX_CHARS, WORKING_NOTES_WARN_CHARS, countNotesChars, type NotesHistorySummary, type PersonaView } from "../../shared/persona.ts";
 import type { PluginLoginView, PluginUpdate, PluginView } from "../../shared/types.ts";
 import type { AssistantSkill } from "../../shared/skills.ts";
+import type { ArchiveList } from "../../shared/archive.ts";
 import { knowledgeStatsView, skillStatsView, type KnowledgeStatsFile, type KnowledgeStatsView, type SkillRef, type SkillStatsFile, type SkillStatsView } from "../../shared/stats.ts";
 import { ApiError, type HobApi } from "./api.ts";
 import type { DiffFile } from "./job-changes.ts";
@@ -2478,6 +2479,7 @@ cp now.txt "$seen"`,
           timezone: "Asia/Tokyo",
           proxy: scene === "s1" || scene === "h-settings" ? "http://demo-user:demo-pass@proxy.example.test:8080" : "",
           noProxy: "localhost,127.0.0.1,::1",
+          cacheMaxSizeMiB: 512,
           aboutYou: { name: L("小林", "Sam"), language: L("中文", "English"), notes: "" },
         },
         providers: [
@@ -2952,6 +2954,10 @@ export function mockJobDiff(jobs: Record<string, Job>): Pick<HobApi, "jobDiff" |
 
 export function createMock(scene: SceneId = "s1"): HobApi {
   const db = buildDb(scene);
+  const archive: ArchiveList = {
+    assistants: [{ name: "ledger-2026-12-01T08-00-00-000Z", archiveId: "ledger-2026-12-01T08-00-00-000Z", id: "ledger", displayName: "记账管家", archivedAt: "2026-12-01T08:00:00.000Z" }],
+    groups: [{ name: "g-old-2026-11-30T08-00-00-000Z", archiveId: "g-old-2026-11-30T08-00-00-000Z", id: "g-old", displayName: "旧项目群", archivedAt: "2026-11-30T08:00:00.000Z" }],
+  };
   // 连接配对：演示环境给一个固定码，5 分钟有效
   let pair: { code: string; expiresAt: string } | null = null;
   const pairView = (): PairCodeView => {
@@ -4420,6 +4426,8 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return { ok: true as const, removed: clone(category), cleared: { assistants, groups }, ...categoryList() };
     },
     settings: async () => clone(db.settings),
+    cacheUsage: async () => ({ usage: { bytes: 0, files: 0 }, maxSizeMiB: db.settings.settings.general.cacheMaxSizeMiB ?? 512 }),
+    clearCache: async () => ({ usage: { bytes: 0, files: 0 }, deleted: { bytes: 0, files: 0 } }),
     rules: async () => ({ rules: clone(globalRules) }),
     saveRules: async (rules) => {
       globalRules = rules.map((rule) => ({ ...rule, id: rule.id ?? `rule-${crypto.randomUUID()}`, changedAt: globalRules.find((old) => old.id === rule.id && old.text === rule.text)?.changedAt ?? new Date().toISOString() }));
@@ -4851,6 +4859,22 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       return pairView();
     },
     pairQr: async () => pairView(),
+    backups: async () => ({
+      backups: [
+        { id: "hob-backup-20261216T033000Z-a1b2c3d4", kind: "automatic", state: "ready", createdAt: "2026-12-16T03:30:00.000Z", fileCount: 42, sizeBytes: 3145728 },
+        { id: "hob-backup-20261215T120000Z-b2c3d4e5", kind: "manual", state: "ready", createdAt: "2026-12-15T12:00:00.000Z", fileCount: 40, sizeBytes: 2949120 },
+      ],
+      settings: { retentionCount: 7, dailyTime: "03:30", timezone: "Asia/Shanghai" },
+    }),
+    createBackup: async () => ({ backup: { id: "hob-backup-20261216T120000Z-c3d4e5f6", kind: "manual", state: "ready", createdAt: new Date().toISOString(), fileCount: 42, sizeBytes: 3145728 } }),
+    restoreBackup: async (id) => ({
+      ok: true,
+      restored: { id, kind: "manual", state: "ready", createdAt: new Date().toISOString(), fileCount: 42, sizeBytes: 3145728 },
+      safetyBackup: { id: "hob-backup-20261216T120100Z-d4e5f6a7", kind: "safety", state: "ready", createdAt: new Date().toISOString(), fileCount: 42, sizeBytes: 3145728 },
+      restartScheduled: false,
+      pendingRestart: true,
+    }),
+    setBackupRetention: async (retentionCount) => ({ settings: { retentionCount, dailyTime: "03:30", timezone: "Asia/Shanghai" } }),
     about: async () => ({
       version: "1.16.0",
       home: "/var/lib/hob",
@@ -6085,6 +6109,24 @@ export function createMock(scene: SceneId = "s1"): HobApi {
       delete target.avatarImage;
       setAssistant(assistantId, { ...(body.sprite ? { sprite: body.sprite } : {}), avatarRevision: body.expectedRevision + 1 });
       return { assistant: clone(assistant(assistantId)!) };
+    },
+    archive: async () => clone(archive),
+    restoreArchive: async (kind, name) => {
+      const list = archive[kind];
+      const item = list.find((entry) => entry.name === name);
+      if (!item) throw new ApiError(404, "归档条目不存在");
+      list.splice(list.indexOf(item), 1);
+      if (kind === "assistants" && item.id) db.assistants.push({ id: item.id, name: item.displayName ?? item.id, duty: "", sprite: "page", primary: false, pinned: false, hidden: false, notify: false, createdAt: new Date().toISOString(), unread: 0, busy: false });
+      if (kind === "groups" && item.id) db.groups.push(item.group
+        ? { ...item.group, unread: 0, busy: [] }
+        : { id: item.id, name: item.displayName ?? item.id, purpose: "", ownerId: "hob", members: ["hob"], createdAt: item.archivedAt ?? new Date().toISOString(), unread: 0, busy: [] });
+      return undefined;
+    },
+    deleteArchive: async (kind, name) => {
+      const list = archive[kind];
+      const index = list.findIndex((entry) => entry.name === name);
+      if (index < 0) throw new ApiError(404, "归档条目不存在");
+      list.splice(index, 1);
     },
     archiveAssistant: async (assistantId) => {
       const target = assistant(assistantId);

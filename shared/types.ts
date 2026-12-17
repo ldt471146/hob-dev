@@ -1362,6 +1362,8 @@ export interface GeneralSettings {
   proxy: string;
   /** 逗号分隔的 NO_PROXY 主机列表。 */
   noProxy: string;
+  /** Automatically evict explicitly managed disposable cache files when they exceed this many MiB; 0 disables eviction. */
+  cacheMaxSizeMiB?: number;
   aboutYou: { name: string; language: string; notes: string }; // 空字符串 = 没填，提示词里就不出这一节
 }
 
@@ -1524,6 +1526,10 @@ export interface SettingsFile {
   revision: number;
   settings: Settings;
 }
+
+/** Cache quota accounting is intentionally limited to disposable Hob-generated thumbnails. */
+export interface CacheUsageView { bytes: number; files: number }
+export interface CacheBudgetResultView { usage: CacheUsageView; deleted: CacheUsageView }
 
 /** PUT /api/settings：按节合并，没给的项保持原样。 */
 export interface SettingsPatch {

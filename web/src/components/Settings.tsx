@@ -44,12 +44,13 @@ import { Disclosure } from "./Disclosure.tsx";
 const DesktopScreen = lazy(() => import("./DesktopView.tsx").then((module) => ({ default: module.DesktopView })) );
 import { SCORE_STAGES, contextText, guessModelScores, scoreLabel, scoreSummary } from "../../../shared/model-note.ts";
 import { currentLocale, t } from "../../../shared/i18n.ts";
+import type { BackupListResult, BackupView } from "../../../shared/backups.ts";
 import { thinkingText } from "../../../shared/thinking.ts";
 import { Icon, type IconName } from "../icons.tsx";
 import { BrandIcon, brandForRef } from "../brand-icons.tsx";
 import { fitThinking, modelLabel, thinkingLevels } from "../model-list.ts";
 import { PUSH_EVENT_KEYS, currentSubscription, permissionState, pushDeviceTitle, pushEventLabel, pushSupportIssue, pushTestIssue } from "../push.ts";
-import { fmtWhen } from "../util.ts";
+import { fmtBytes, fmtWhen } from "../util.ts";
 import { skillOriginText } from "../skill-origin.ts";
 import {
   changePassword,
@@ -67,6 +68,10 @@ import {
   loadRules,
   saveRules,
   loadSkills,
+  loadBackups,
+  createBackupNow,
+  restoreBackupNow,
+  setBackupRetention,
   loadSkillImports,
   importSelectedSkills,
   deleteSkill,
@@ -101,6 +106,8 @@ import {
   useApp,
   type SettingsSection,
   type Theme,
+  getCacheUsage,
+  clearCacheFiles,
 } from "../store.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { DesktopGeneralCard, DesktopUpdaterCard } from "./DesktopSettingsCards.tsx";
@@ -173,7 +180,7 @@ function AutoField({ value, placeholder, multiline, onSave }: { value: string; p
 }
 
 const SECTION_GROUPS: { id: "basics" | "capabilities" | "workspace" | "usage"; items: SettingsSection[] }[] = [
-  { id: "basics", items: ["general", "appearance", "rules", "push", "pair"] },
+  { id: "basics", items: ["general", "appearance", "rules", "push", "pair", "backups"] },
   { id: "capabilities", items: ["providers", "memory", "image", "knowledge", "search"] },
   { id: "workspace", items: ["skills", "desktop", "work"] },
   { id: "usage", items: ["usage", "about"] },
@@ -205,6 +212,7 @@ function sectionLabel(id: SettingsSection): string {
     case "usage": return t("消耗");
     case "push": return t("通知");
     case "pair": return t("连接手机");
+    case "backups": return t("备份与恢复");
     case "about": return t("关于");
   }
 }
@@ -226,6 +234,7 @@ function sectionIcon(id: SettingsSection): IconName {
     case "work": return "tasks";
     case "usage": return "chart";
     case "pair": return "phone";
+    case "backups": return "archive";
     case "about": return "info";
   }
 }
@@ -409,6 +418,8 @@ export function SettingsPage({ narrow, leaving }: { narrow: boolean; leaving: bo
             <PushSection />
           ) : current === "pair" ? (
             <PairSection />
+          ) : current === "backups" ? (
+            <BackupsSection />
           ) : current === "about" ? (
             <AboutSection />
           ) : (
@@ -586,6 +597,118 @@ function DesktopSection() {
   );
 }
 
+function BackupsSection() {
+  const [view, setView] = useState<BackupListResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<BackupView | null>(null);
+  const [retention, setRetention] = useState("7");
+  const refresh = async () => {
+    try {
+      const next = await loadBackups();
+      setView(next);
+      setRetention(String(next.settings.retentionCount));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  useEffect(() => { void refresh(); }, []);
+  const restoreState = view?.restoreState;
+  const locked = restoreState?.state === "pending-restart" || restoreState?.state === "restoring";
+  const start = () => { setBusy(true); setMessage(null); setError(null); };
+  const create = async () => {
+    start();
+    try {
+      await createBackupNow();
+      setMessage(t("备份已创建"));
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const saveRetention = async () => {
+    const count = Number(retention);
+    if (!Number.isInteger(count) || count < 1 || count > 365) {
+      setError(t("保留份数必须是 1 到 365 的整数。"));
+      return;
+    }
+    start();
+    try {
+      await setBackupRetention(count);
+      setMessage(t("已保存"));
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // 恢复成功后后端会延迟退出并由守护重新拉起：轮询 /api/health，连上就刷新页面
+  const waitReconnect = () => {
+    let stop = 0;
+    const timer = window.setInterval(() => {
+      void fetch("/api/health", { credentials: "same-origin" }).then((response) => {
+        if (!response.ok) return;
+        window.clearInterval(timer);
+        window.clearTimeout(stop);
+        window.location.reload();
+      }).catch(() => undefined);
+    }, 1500);
+    stop = window.setTimeout(() => window.clearInterval(timer), 60_000);
+  };
+  const restore = async () => {
+    if (!confirm) return;
+    const id = confirm.id;
+    setConfirm(null);
+    start();
+    try {
+      const result = await restoreBackupNow(id);
+      setMessage(result.restartScheduled ? t("恢复完成，正在重启，页面稍后会自动重新连接。") : t("恢复完成，请手动重启 Hob。"));
+      if (result.restartScheduled) waitReconnect();
+      else await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    <PageHead title={t("备份与恢复")} desc={<>
+      {t("备份助手档案、群、技能、记忆、知识库和系统设置；缓存、日志、客户端文件、任务工作树和临时工作目录会排除。")}
+      {view ? <> {t("每日自动备份时间：{time}（本地时区 {timezone}），默认保留 7 份。", { time: view.settings.dailyTime, timezone: view.settings.timezone })}</> : null}
+    </>} />
+    {restoreState?.state === "pending-restart" ? <div className="badline" role="status">{t("恢复已完成，请手动重启 Hob。重启前写入会被拒绝。")}</div> : null}
+    {restoreState?.state === "restoring" ? <div className="badline" role="status">{t("正在恢复数据，请稍候…")}</div> : null}
+    {restoreState?.state === "error" ? <div className="badline" role="status">{t("上次恢复没有完成，数据可能处于恢复前或恢复后的状态，请检查后再继续使用。")}</div> : null}
+    {error ? <div className="badline" role="status">{error}</div> : null}
+    {message ? <div className="okline" role="status">{message}</div> : null}
+    <Group><div className="group-card settings-card">
+      <div className="lbl">{t("保留份数")}</div>
+      <div className="field"><input type="number" min="1" max="365" value={retention} disabled={busy || locked} onChange={(e) => setRetention(e.target.value)} /></div>
+      <div className="sfoot">
+        <button className="hob-btn" disabled={busy || locked} onClick={() => void saveRetention()}>{t("保存")}</button>
+        <span className="sp" />
+        <button className="hob-btn hob-btn-primary" disabled={busy || locked} onClick={() => void create()}>{t("立即备份")}</button>
+      </div>
+    </div></Group>
+    <Group><div className="group-card settings-card">
+      {view?.backups.length ? <div className="kvcard">{view.backups.map((backup) => (
+        <div className="kvrow" key={backup.id}>
+          <span className="k">{backup.kind === "safety" ? t("恢复前安全备份") : backup.kind === "automatic" ? t("每日自动备份") : t("手动备份")}</span>
+          <span className="v">{new Date(backup.createdAt).toLocaleString()} · {backup.fileCount} {t("个文件")} · {(backup.sizeBytes / 1024 / 1024).toFixed(1)} MB <button className="hob-btn" disabled={busy || locked} onClick={() => setConfirm(backup)}>{t("恢复")}</button></span>
+        </div>
+      ))}</div> : <Empty>{t("还没有备份")}</Empty>}
+    </div></Group>
+    {confirm ? <DialogShell label={t("确认恢复")} title={t("确认恢复")} onClose={() => setConfirm(null)} onSubmit={(event) => { event.preventDefault(); void restore(); }} actions={<><button type="button" className="hob-btn" onClick={() => setConfirm(null)}>{t("取消")}</button><button type="submit" className="hob-btn hob-btn-primary" disabled={busy}>{t("确认恢复")}</button></>}>
+      <p>{t("恢复会覆盖当前数据（覆盖前会自动留一份当前状态的安全备份）并重启 Hob。")}</p>
+    </DialogShell> : null}
+  </>;
+}
+
 function GeneralSection() {
   const s = useApp();
   const themes = themeItems();
@@ -596,6 +719,22 @@ function GeneralSection() {
   const timezoneFeedback = useSaveFeedback();
   const proxyFeedback = useSaveFeedback();
   const aboutFeedback = useSaveFeedback();
+  const cacheFeedback = useSaveFeedback();
+  const [cacheUsage, setCacheUsage] = useState<{ bytes: number; files: number } | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheMessage, setCacheMessage] = useState<string | null>(null);
+  const [cacheConfirm, setCacheConfirm] = useState(false);
+  const cacheLimit = s.settings.settings.general.cacheMaxSizeMiB ?? 512;
+  const [cacheLimitDraft, setCacheLimitDraft] = useState(String(cacheLimit));
+  useEffect(() => setCacheLimitDraft(String(cacheLimit)), [cacheLimit]);
+  const loadCacheUsage = () => getCacheUsage().then((view) => setCacheUsage(view.usage)).catch(() => undefined);
+  useEffect(() => { void loadCacheUsage(); }, []);
+  const clearCache = async () => {
+    setCacheBusy(true); setCacheMessage(null);
+    try { await clearCacheFiles(); await loadCacheUsage(); setCacheMessage(t("已清空")); }
+    catch (error) { setCacheMessage(error instanceof Error ? error.message : String(error)); }
+    finally { setCacheBusy(false); }
+  };
   const proxyValue = s.settings.settings.general.proxy;
   const noProxyValue = s.settings.settings.general.noProxy;
   const [proxyInput, setProxyInput] = useState(proxyValue);
@@ -649,6 +788,16 @@ function GeneralSection() {
       </Group>
 
       <Group>
+        <div className="lbl">{t("缓存")}</div>
+        <div className="field">
+          <input aria-label={t("缓存上限（MiB）")} type="number" min="0" max="65536" step="1" value={cacheLimitDraft} disabled={cacheBusy || cacheFeedback.busy} onChange={(event) => setCacheLimitDraft(event.target.value)} onBlur={() => { const value = cacheLimitDraft.trim() === "" ? Number.NaN : Number(cacheLimitDraft); if (!Number.isSafeInteger(value) || value < 0 || value > 65536) { setCacheLimitDraft(String(cacheLimit)); setCacheMessage(t("请输入 0 到 65536 之间的整数。")); return; } setCacheMessage(null); if (value !== cacheLimit) void cacheFeedback.save({ general: { cacheMaxSizeMiB: value } }).then(() => void loadCacheUsage()); }} />
+        </div>
+        <div className="note">{cacheUsage ? t("占用 {size}，共 {files} 个文件。上限只管理可再生的缩略图缓存；填 0 不自动清理。", { size: fmtBytes(cacheUsage.bytes), files: cacheUsage.files }) : t("正在读取缓存占用…")}</div>
+        <button type="button" className="hob-btn" disabled={cacheBusy || !cacheUsage?.files} onClick={() => setCacheConfirm(true)}>{t("清空缩略图缓存")}</button>
+        <SaveFeedback message={cacheFeedback.message ?? cacheMessage} />
+      </Group>
+
+      <Group>
         <div className="lbl">{t("展示页面")}</div>
         <button className={`tog${s.settings.settings.general.showPage === false ? " off" : ""}`} aria-label={t("展示页面")} aria-pressed={s.settings.settings.general.showPage !== false} disabled={showPageFeedback.busy} onClick={() => void showPageFeedback.save({ general: { showPage: s.settings.settings.general.showPage === false } })} />
         <SaveFeedback message={showPageFeedback.message} />
@@ -692,6 +841,9 @@ function GeneralSection() {
         <div className="lbl">{t("账号")}</div>
         <AccountSection />
       </Group>
+      {cacheConfirm ? <DialogShell label={t("清空缩略图缓存")} title={t("清空缩略图缓存")} onClose={() => setCacheConfirm(false)} onSubmit={(event) => { event.preventDefault(); setCacheConfirm(false); void clearCache(); }} actions={<><button type="button" className="hob-btn" onClick={() => setCacheConfirm(false)}>{t("取消")}</button><button type="submit" className="hob-btn hob-btn-primary" disabled={cacheBusy}>{t("清空")}</button></>}>
+        <p>{t("确认清空可再生的缩略图缓存吗？")}</p>
+      </DialogShell> : null}
     </>
   );
 }

@@ -27,6 +27,7 @@ import { isMemoryProvider, LORE_PLUGIN_VERSION, loreConnection, resolveMemoryPro
 import { checkProvider } from "./providers.ts";
 import { checkTimezone } from "./time.ts";
 import { systemDir } from "./config.ts";
+import { DEFAULT_CACHE_MAX_SIZE_MIB, normalizeCacheMaxSizeMiB } from "./cache-budget.ts";
 import { checkPrice } from "./usage-prices.ts";
 import { checkProxy, DEFAULT_NO_PROXY, normalizeNoProxy, normalizeProxy } from "./network-proxy.ts";
 import type { Locale } from "../../shared/i18n.ts";
@@ -91,7 +92,7 @@ export function systemTimezone(): string {
 
 export function defaultSettings(timezone = systemTimezone(), models: ModelSettings = seedModels()): Settings {
   return {
-    general: { theme: "system", timezone, showPage: true, avatarBackground: true, proxy: "", noProxy: DEFAULT_NO_PROXY, aboutYou: { name: "", language: "", notes: "" } },
+    general: { theme: "system", timezone, showPage: true, avatarBackground: true, proxy: "", noProxy: DEFAULT_NO_PROXY, cacheMaxSizeMiB: DEFAULT_CACHE_MAX_SIZE_MIB, aboutYou: { name: "", language: "", notes: "" } },
     providers: [],
     models,
     image: { source: "off" },
@@ -239,6 +240,7 @@ function normalize(raw: unknown, base: Settings): Settings {
       avatarBackground: typeof general.avatarBackground === "boolean" ? general.avatarBackground : base.general.avatarBackground !== false,
       proxy: normalizeProxy(general.proxy, base.general.proxy),
       noProxy: normalizeNoProxy(general.noProxy, base.general.noProxy),
+      ...(general.cacheMaxSizeMiB !== undefined || base.general.cacheMaxSizeMiB !== undefined ? { cacheMaxSizeMiB: normalizeCacheMaxSizeMiB(general.cacheMaxSizeMiB ?? base.general.cacheMaxSizeMiB) } : {}),
       aboutYou: {
         name: text(about.name, base.general.aboutYou.name),
         language: text(about.language, base.general.aboutYou.language),

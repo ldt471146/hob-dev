@@ -1,5 +1,6 @@
 // 真实客户端：REST 路由见 docs/architecture.md，事件契约见 shared/types.ts。
 import { t } from "../../shared/i18n.ts";
+import { BACKUP_WRITE_HEADER, BACKUP_WRITE_HEADER_VALUE, type BackupCreateResult, type BackupListResult, type BackupRestoreResult } from "../../shared/backups.ts";
 import { HOBPACK_WRITE_HEADER, HOBPACK_WRITE_HEADER_VALUE } from "../../shared/hobpack.ts";
 import { COMMUNITY_WRITE_HEADER, COMMUNITY_WRITE_HEADER_VALUE } from "../../shared/community.ts";
 import { PUSH_WRITE_HEADER, PUSH_WRITE_HEADER_VALUE } from "../../shared/push.ts";
@@ -67,6 +68,8 @@ import type {
   AssistantTopicSummary,
   CreateAssistantBody,
   Bootstrap,
+  CacheBudgetResultView,
+  CacheUsageView,
   DiscoveredModels,
   Draft,
   DesktopScreen,
@@ -142,6 +145,7 @@ import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./
 
 import type { AssistantSkill, SkillImportResult, SkillImportSource, SkillImportView, SkillsView } from "../../shared/skills.ts";
 import { AVATAR_WRITE_HEADER, AVATAR_WRITE_HEADER_VALUE } from "../../shared/assistant-avatar.ts";
+import { ARCHIVE_CONFIRM_HEADER, ARCHIVE_WRITE_HEADER, ARCHIVE_WRITE_HEADER_VALUE, type ArchiveList } from "../../shared/archive.ts";
 import { CATEGORY_WRITE_HEADER, CATEGORY_WRITE_HEADER_VALUE, type Category, type CategoryList, type CreateCategoryBody, type UpdateCategoryBody } from "../../shared/categories.ts";
 import type { SearchSettings, SearchView } from "../../shared/search.ts";
 import type { PluginCatalogView, PluginLoginsView, PluginPatch, PluginToolLoginPollResult, PluginToolLoginStartResult, PluginToolLoginStatus, PluginView, PluginsView } from "../../shared/types.ts";
@@ -301,6 +305,8 @@ export interface HobApi {
   logout(): Promise<void>;
   bootstrap(): Promise<Bootstrap>;
   settings(): Promise<SettingsFile>;
+  cacheUsage(): Promise<{ usage: CacheUsageView; maxSizeMiB: number }>;
+  clearCache(): Promise<CacheBudgetResultView>;
   rules(): Promise<{ rules: Rule[] }>;
   saveRules(rules: { id?: string; text: string }[]): Promise<{ rules: Rule[] }>;
   models(): Promise<ModelsView>;
@@ -389,6 +395,10 @@ export interface HobApi {
   putImage(revision: number, image: ImageSettings, apiKey?: string): Promise<ImageSettingsSaved>;
   imageTest(body: { image?: ImageSettings; apiKey?: string }): Promise<ImageTestResult>;
   changePassword(old: string, next: string): Promise<void>;
+  backups(): Promise<BackupListResult>;
+  createBackup(): Promise<BackupCreateResult>;
+  restoreBackup(id: string): Promise<BackupRestoreResult>;
+  setBackupRetention(retentionCount: number): Promise<{ settings: BackupListResult["settings"] }>;
   about(): Promise<AboutInfo>;
   /** 连接配对：发一个新码（旧的作废） */
   pairNew(): Promise<PairCodeView>;
@@ -467,6 +477,9 @@ export interface HobApi {
   /** 切回内置果冻造型（图片文件保留在盘上） */
   setAssistantAvatarSprite(assistantId: string, body: AssistantAvatarSpriteBody): Promise<AssistantAvatarSaved>;
   archiveAssistant(assistantId: string): Promise<void>;
+  archive(): Promise<ArchiveList>;
+  restoreArchive(kind: "assistants" | "groups", name: string): Promise<void>;
+  deleteArchive(kind: "assistants" | "groups", name: string): Promise<void>;
   deleteRule(assistantId: string, ruleId: string): Promise<void>;
   retryDelegation(id: string): Promise<void>;
   answerApproval(approvalId: string, answer: AnswerApprovalBody): Promise<void>;
@@ -587,6 +600,8 @@ export const realApi: HobApi = {
   logout: () => req<void>("/api/logout", { method: "POST" }),
   bootstrap: () => req<Bootstrap>("/api/bootstrap"),
   settings: () => req<SettingsFile>("/api/settings"),
+  cacheUsage: () => req<{ usage: CacheUsageView; maxSizeMiB: number }>("/api/cache"),
+  clearCache: () => req<CacheBudgetResultView>("/api/cache/clear", json({ confirm: true }, "POST", { "X-Hob-Cache-Request": "1" })),
   rules: () => req<{ rules: Rule[] }>("/api/rules"),
   saveRules: (rules) => req<{ rules: Rule[] }>("/api/rules", json({ rules }, "PUT")),
   models: () => req<ModelsView>("/api/models"),
@@ -680,6 +695,10 @@ export const realApi: HobApi = {
     req<ImageSettingsSaved>("/api/image", json({ revision, image, ...(apiKey ? { apiKey } : {}) }, "PUT")),
   imageTest: (body) => req<ImageTestResult>("/api/image/test", json(body)),
   changePassword: (old, next) => req<void>("/api/password", json({ old, new: next })),
+  backups: () => req<BackupListResult>("/api/backups"),
+  createBackup: () => req<BackupCreateResult>("/api/backups", json({}, "POST", { [BACKUP_WRITE_HEADER]: BACKUP_WRITE_HEADER_VALUE })),
+  restoreBackup: (id) => req<BackupRestoreResult>(`/api/backups/${encodeURIComponent(id)}/restore`, json({ confirm: "restore" }, "POST", { [BACKUP_WRITE_HEADER]: BACKUP_WRITE_HEADER_VALUE })),
+  setBackupRetention: (retentionCount) => req("/api/backups/settings", json({ retentionCount }, "PUT", { [BACKUP_WRITE_HEADER]: BACKUP_WRITE_HEADER_VALUE })),
   about: () => req<AboutInfo>("/api/about"),
   pairNew: () => req<PairCodeView>("/api/pair/new", { method: "POST" }),
   pairQr: () => req<PairCodeView>("/api/pair/qr"),
@@ -851,6 +870,9 @@ export const realApi: HobApi = {
     }),
   archiveAssistant: (assistantId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/archive`, { method: "POST" }),
+  archive: () => req<ArchiveList>("/api/archive"),
+  restoreArchive: (kind, name) => req<void>(`/api/archive/${kind}/${encodeURIComponent(name)}/restore`, { method: "POST", headers: { [ARCHIVE_WRITE_HEADER]: ARCHIVE_WRITE_HEADER_VALUE } }),
+  deleteArchive: (kind, name) => req<void>(`/api/archive/${kind}/${encodeURIComponent(name)}`, { method: "DELETE", headers: { [ARCHIVE_WRITE_HEADER]: ARCHIVE_WRITE_HEADER_VALUE, [ARCHIVE_CONFIRM_HEADER]: "delete" } }),
   deleteRule: (assistantId, ruleId) =>
     req<void>(`/api/assistants/${encodeURIComponent(assistantId)}/rules/${encodeURIComponent(ruleId)}`, {
       method: "DELETE",

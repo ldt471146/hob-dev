@@ -20,7 +20,7 @@ import { useRowToPin, type PinDragTarget } from "./PinDrag.ts";
 import { useRowPicked } from "./row-picked.ts";
 import { JOB_STATUS, StatusTag, jobStatusMeta } from "./status-meta.tsx";
 import { Empty } from "./Empty.tsx";
-import { activityParts } from "./Panel.tsx";
+import { activityParts } from "../activity-parts.ts";
 import { GroupRow } from "./Groups.tsx";
 import { NewGroupDialog } from "./GroupCreate.tsx";
 import { ContextBadge, useContextUsageWatch } from "./ContextBadge.tsx";

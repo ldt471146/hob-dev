@@ -5,7 +5,7 @@ import { fileIcon } from "../file-icons.ts";
 import { Icon } from "../icons.tsx";
 import { formatSharedText } from "../share-target.ts";
 import { clearSharedInbox, sendFromHome, useAppSelect } from "../store.ts";
-import { sendName } from "./Chat.tsx";
+import { sendName } from "../name-format.ts";
 import { DialogShell } from "./DialogShell.tsx";
 import { SaveKnowledgeDialog } from "./MessageSaveDialogs.tsx";
 
