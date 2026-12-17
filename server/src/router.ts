@@ -595,9 +595,11 @@ function failureText(result: unknown): string {
  */
 function silentEventTexts(entries: SessionEntry[]): Set<number> {
   const hidden = new Set<number>();
+  const removed = removedEntryIds(entries);
   let assistantIndex = 0;
   let inEvent = false;
   for (const entry of entries) {
+    if (removed.has(entry.id)) continue;
     // 用户那一轮从模型真正读到用户消息算起（和实时那边 message_start 一致）；hob.user 条目在用户按发送时
     // 就写了，事件那一轮还没跑完时它会夹在这一轮中间，不能拿它当分界
     if (entry.type === "message" && entry.message.role === "user") {
@@ -615,6 +617,28 @@ function silentEventTexts(entries: SessionEntry[]): Set<number> {
   return hidden;
 }
 
+/** 被 context_edit 从模型上下文里拿掉的条目（重试前失败的半截）也不该出现在对话里、不占对话条目编号。 */
+function removedEntryIds(entries: SessionEntry[]): Set<string> {
+  const removed = new Set<string>();
+  for (const entry of entries) if (entry.type === "context_edit" && entry.replacement === null) removed.add(entry.targetId);
+  return removed;
+}
+
+/**
+ * 下一条助手消息在对话里的条目 id（a-<第几条>）。
+ * 实时流式占位和落盘后推导必须用同一个号：对不上时前端会一条流式占位、一条最终条目同时留着，
+ * 看起来就是同一段话发了两遍。
+ */
+export function nextAssistantItemId(entries: SessionEntry[]): string {
+  const removed = removedEntryIds(entries);
+  let count = 0;
+  for (const entry of entries) {
+    if (removed.has(entry.id)) continue;
+    if (entry.type === "message" && entry.message.role === "assistant") count += 1;
+  }
+  return `a-${count + 1}`;
+}
+
 /**
  * 从会话条目按顺序推导对话条目：用户消息来自 hob.user 自定义条目（不走 pi 的 user 消息，
  * 事件消息也是 user 角色但不该出气泡），助手文本来自 assistant 消息，卡片来自 hob.item。
@@ -623,9 +647,7 @@ function silentEventTexts(entries: SessionEntry[]): Set<number> {
  * 返回值里的 lead 是“下一条该不该标”，实时推送的条目用它，和刷新后推导的一致。
  */
 function walk(entries: SessionEntry[], sources?: Map<string, number>, priceOf?: (model: string) => TokenPrice | null): { items: Item[]; lead: boolean } {
-  // 被 context_edit 从模型上下文里拿掉的条目（重试前失败的半截）也不该出现在对话里
-  const edits = new Map<string, unknown>();
-  for (const entry of entries) if (entry.type === "context_edit") edits.set(entry.targetId, entry.replacement);
+  const removed = removedEntryIds(entries);
   const items: Item[] = [];
   const silent = silentEventTexts(entries);
   let assistantIndex = 0;
@@ -637,7 +659,7 @@ function walk(entries: SessionEntry[], sources?: Map<string, number>, priceOf?: 
     lead = false;
   };
   for (const [source, entry] of entries.entries()) {
-    if (edits.get(entry.id) === null) continue;
+    if (removed.has(entry.id)) continue;
     if (entry.type === "custom" && entry.customType === USER_TYPE) {
       const data = (entry.data ?? {}) as { text?: string; quote?: { itemId: string; text: string }; files?: string[]; from?: { assistantId: string; name: string; delegationId: string }; forwardedFrom?: { assistantId: string; itemId?: string } };
       const item: Item = {
@@ -1296,7 +1318,7 @@ export class RouterManager {
       state.think = new ThinkingStream();
       // 群会话的条目 id 和时间线由 GroupManager 管，这里只把文字转过去
       if (state.place.groupId) return;
-      state.streaming = { itemId: `a-${this.assistantCount(assistantId, state.place) + 1}`, shown: false };
+      state.streaming = { itemId: nextAssistantItemId(this.entries(assistantId, state.place)), shown: false };
       return;
     }
     if (event.type === "message_update" && (event.assistantMessageEvent.type === "toolcall_start" || event.assistantMessageEvent.type === "toolcall_delta" || event.assistantMessageEvent.type === "toolcall_end")) {
@@ -1331,7 +1353,7 @@ export class RouterManager {
         this.runtime.groups?.delta(state.place.groupId, state.assistantId, spoken);
         return;
       }
-      state.streaming ??= { itemId: `a-${this.assistantCount(assistantId, state.place) + 1}`, shown: false };
+      state.streaming ??= { itemId: nextAssistantItemId(this.entries(assistantId, state.place)), shown: false };
       const streaming = state.streaming;
       let delta = spoken;
       if (!streaming.shown) {
@@ -1375,7 +1397,7 @@ export class RouterManager {
         return;
       }
       // pi 在 message_end 之后才把消息写进会话文件，等一拍再按条目发，内容和 id 才和刷新后一致
-      setTimeout(() => this.emitSettledAssistant(assistantId, clean, streaming?.itemId, state.place), 0);
+      setTimeout(() => this.emitSettledAssistant(assistantId, clean, streaming, state.place), 0);
     }
   }
 
@@ -1408,18 +1430,18 @@ export class RouterManager {
     return price ? { ...base, cost: usageCost(base, price) } : base;
   }
 
-  private emitSettledAssistant(assistantId: string, text: string, expectedId?: string, place?: Place): void {
+  private emitSettledAssistant(assistantId: string, text: string, streaming?: { itemId: string; shown: boolean }, place?: Place): void {
     const list = this.derived(assistantId, place).result.items.filter((item) => item.kind === "assistant");
-    const item = list.find((entry) => entry.id === expectedId) ?? list.filter((entry) => entry.text === text).pop();
-    if (item) this.emitItem(assistantId, item, place);
+    const item = (streaming ? list.find((entry) => entry.id === streaming.itemId) : undefined) ?? list.filter((entry) => entry.text === text).pop();
+    if (!item) return;
+    // 占位的号和落盘条目的号对不上（会话里更早的消息被 context_edit 拿掉过）：先让前端把流式占位删掉，
+    // 否则那一条会一直挂着绿点，和下面这条一模一样的内容并排显示。
+    if (streaming?.shown && item.id !== streaming.itemId) {
+      this.emitItem(assistantId, { kind: "assistant", id: streaming.itemId, at: new Date().toISOString(), text: "", streaming: false }, place);
+    }
+    this.emitItem(assistantId, item, place);
     const state = this.routers.get(sessionKey(assistantId, place));
     if (state) this.touch(state);
-  }
-
-  private assistantCount(assistantId: string, place?: Place): number {
-    return this.entries(assistantId, place).filter(
-      (entry) => entry.type === "message" && entry.message.role === "assistant",
-    ).length;
   }
 
   private setActivity(state: RouterState, activity: RouterActivity | null): void {
