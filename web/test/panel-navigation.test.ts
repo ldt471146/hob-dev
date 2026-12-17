@@ -90,6 +90,21 @@ describe("右栏状态切换", () => {
     expect(store.getState().panelStack).toEqual([{ kind: "routine", id: "r" }]);
   });
 
+  it("知识库条目预览带条目 id：图片也进侧栏，恢复后更新栈顶路径", async () => {
+    const store = await import("../src/store.ts");
+    store.closePanelPages(); store.closeImageViewer();
+    store.openFilePreview("/a/b.png");
+    expect(store.getState().viewer).toMatchObject({ path: "/a/b.png" });
+    store.closeImageViewer();
+    store.openFilePreview("/a/b.png", "图.png", { knowledgeEntryId: "k-1" });
+    expect(store.getState().panelStack.at(-1)).toEqual({ kind: "file", path: "/a/b.png", full: false, title: "图.png", knowledgeEntryId: "k-1" });
+    store.updateKnowledgeFilePreview({ id: "k-1", path: "/a/c.png", name: "新图.png" } as never);
+    expect(store.getState().panelStack.at(-1)).toMatchObject({ path: "/a/c.png", title: "新图.png", knowledgeEntryId: "k-1" });
+    store.updateKnowledgeFilePreview({ id: "k-other", path: "/a/d.png", name: "别的" } as never);
+    expect(store.getState().panelStack.at(-1)).toMatchObject({ path: "/a/c.png", title: "新图.png" });
+    store.closePanelPages();
+  });
+
   it("进入知识库或设置清空栈", async () => {
     const store = await import("../src/store.ts");
     store.openFilePreview("/a");

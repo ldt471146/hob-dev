@@ -11,7 +11,7 @@ import { knowledgeFind } from "../knowledge-highlight.ts";
 export async function openKnowledgeCitation(entryId: string, chunk?: number) {
   try {
     const view = await getKnowledgeEntry(entryId, chunk);
-    openFilePreview(view.entry.path, view.entry.name, { find: view.chunk ? knowledgeFind(view.chunk.text) : undefined, page: view.chunk?.page });
+    openFilePreview(view.entry.path, view.entry.name, { knowledgeEntryId: view.entry.id, find: view.chunk ? knowledgeFind(view.chunk.text) : undefined, page: view.chunk?.page });
   } catch (e) {
     setNotice(e instanceof ApiError && e.status === 404 ? t("这份资料已经删除") : t("无法打开资料：{error}", { error: e instanceof Error ? e.message : String(e) }));
   }

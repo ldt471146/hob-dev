@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { renameSyncWithRetry } from "./fs-retry.ts";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileKind, isTextKind } from "../../shared/files.ts";
 import { knowledgeGroup, normalizeCollection, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeDomain, type KnowledgeEntry, type KnowledgeEntryView, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeScope } from "../../shared/knowledge.ts";
 import type { Assistant, EmbeddingSettings, FileKind } from "../../shared/types.ts";
@@ -24,6 +24,18 @@ function jobIdFromPath(rel: string): string | undefined {
 }
 
 type Entry = KnowledgeEntry & { sourceKey?: string };
+/** 对外返回条目时复制一层：entries.json 现在在进程内缓存，不能把缓存对象直接交给调用方改。 */
+function cloneEntry(entry: Entry): Entry {
+  return {
+    ...entry,
+    collections: [...entry.collections],
+    ...(entry.index ? { index: { ...entry.index } } : {}),
+    ...(entry.versions ? { versions: entry.versions.map((version) => ({ ...version })) } : {}),
+    ...(entry.tags ? { tags: [...entry.tags] } : {}),
+    ...(entry.source ? { source: { ...entry.source } } : {}),
+    ...(entry.author ? { author: { ...entry.author } } : {}),
+  };
+}
 export interface KnowledgePackCandidate {
   entry: KnowledgeEntry;
   collection: { id: string; name: string; description?: string; domain?: string };
@@ -38,10 +50,25 @@ export type AssistantEntryPatch = { name?: string; content?: string; description
  * 写的结果：saved=新建或更新了；conflict=库里已有同名（name）或同内容（content）的条目，但那条不是助手写的，不能动它。
  */
 export type AssistantEntryResult = { kind: "saved"; entry: Entry; updated: boolean } | { kind: "conflict"; entry: Entry; reason: "name" | "content" };
-type Query = { origin?: string; collection?: string; kind?: string; assistantId?: string; groupId?: string; topicId?: string; exact?: boolean; q?: string; before?: string; limit?: number };
+type Query = {
+  origin?: string;
+  collection?: string;
+  kind?: string;
+  assistantId?: string;
+  groupId?: string;
+  topicId?: string;
+  exact?: boolean;
+  q?: string;
+  before?: string;
+  limit?: number;
+  /** 只保留未归库条目和这些库里的条目（助手可查范围过滤用）；不传时不按库过滤。 */
+  visibleCollectionIds?: string[];
+};
 type Collection = Omit<KnowledgeCollection, "count">;
 type CreateCollectionInput = { name: string; description?: string; domain?: KnowledgeDomain; scope?: KnowledgeScope; groups?: string[]; assistants?: string[] };
 type IndexFile = { model: string; dims: number; name?: string; chunks: IndexedChunk[] };
+type CachedIndex = { mtimeMs: number; size: number; index: IndexFile; tokens: string[][]; vecMtimeMs?: number; vecSize?: number; vectors?: Float32Array; norms?: Float32Array };
+type CachedQueryVector = { vector: Float32Array; norm: number };
 type SearchResult = { entry: KnowledgeEntry; chunk: IndexedChunk; score: number };
 // 评测（knowledge-eval.mjs）：0.55 保留 19/20 相关问题，无关误附 0/8。
 // 只有关键词时不自动附：同一组题，覆盖率门槛 0.3 只附对 8/20，附错 7 次，噪音比收益大，交给模型自己调工具。
@@ -49,6 +76,18 @@ const VECTOR_GATE = 0.55;
 function terms(text: string): string[] {
   const words = text.toLowerCase().match(/[a-z0-9]+|[\u3400-\u9fff]+/g) ?? [];
   return words.flatMap((word) => /^[\u3400-\u9fff]+$/.test(word) && word.length > 1 ? Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2)) : [word]);
+}
+/** 已排序 token 数组里某个词出现几次：二分定位 + 顺序数重复项。 */
+function countToken(sorted: string[], token: string): number {
+  let lo = 0; let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]! < token) lo = mid + 1;
+    else hi = mid;
+  }
+  let count = 0;
+  while (lo < sorted.length && sorted[lo] === token) { count += 1; lo += 1; }
+  return count;
 }
 
 /** .hobpack 知识库导入的结果：条数 + 包内 id → 本地 id（安装账本要记）。 */
@@ -65,6 +104,15 @@ export class KnowledgeStore {
   private indexing: Promise<unknown> = Promise.resolve();
   private generations = new Map<string, number>();
   private eventTimer?: ReturnType<typeof setTimeout>;
+  // 进程内缓存：entries.json 解析结果、索引 JSON、分词、向量、查询向量。
+  // 失效靠读前 stat(mtimeMs,size) 兜底 + 写路径主动删除；多进程同时写同一数据目录不是当前部署形态，不支持。
+  private entriesCache?: { mtimeMs: number; size: number; entries: Entry[] };
+  private indexCache = new Map<string, CachedIndex>();
+  private queryVectors = new Map<string, CachedQueryVector>();
+  // 索引状态变化合并写：1 秒 debounce，whenIndexed() 时补刷。崩溃/停止最多丢约 1 秒的索引状态；
+  // 正文、条目增删、所属库等关键元数据仍各自立即 write()；索引状态丢了启动 refreshIndexes 会按索引文件/模型/queued 重建。
+  private entriesDirty = false;
+  private entriesFlushTimer?: ReturnType<typeof setTimeout>;
   constructor(private home: string, private bus: Bus, private store: Store, private maxBytes = 100 * 1024 * 1024, private embedding: () => EmbeddingSettings = () => ({ source: "off" }), private stats?: StatsStore) {
     this.root = join(home, "knowledge");
     // 先把老库迁到新模型（scope=global、domain=material），再做索引检查：迁移只写一次，重复启动不会重跑
@@ -92,6 +140,31 @@ export class KnowledgeStore {
     const tmp = `${path}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
     renameSyncWithRetry(tmp, path);
+    if (name === "entries.json") {
+      // 这次写入已包含内存里的最新状态：同步更新缓存，清掉待刷标记
+      if (this.entriesFlushTimer) { clearTimeout(this.entriesFlushTimer); this.entriesFlushTimer = undefined; }
+      this.entriesDirty = false;
+      try {
+        const stat = statSync(path);
+        this.entriesCache = { mtimeMs: stat.mtimeMs, size: stat.size, entries: data as Entry[] };
+      } catch { this.entriesCache = undefined; }
+    }
+  }
+  private writeEntriesDeferred(): void {
+    this.entriesDirty = true;
+    if (this.entriesFlushTimer) return;
+    this.entriesFlushTimer = setTimeout(() => {
+      this.entriesFlushTimer = undefined;
+      try { this.flushEntries(); }
+      catch (error) { console.error("知识库索引状态落盘失败：", error); this.entriesDirty = true; }
+    }, 1000);
+    this.entriesFlushTimer.unref?.();
+  }
+  private flushEntries(): void {
+    if (this.entriesFlushTimer) { clearTimeout(this.entriesFlushTimer); this.entriesFlushTimer = undefined; }
+    if (!this.entriesDirty) return;
+    this.entriesDirty = false;
+    this.write("entries.json", this.entries());
   }
   private changed(): void {
     this.bus.emit({ type: "knowledge" });
@@ -103,25 +176,68 @@ export class KnowledgeStore {
   }
   private indexPath(hash: string, ext: "json" | "vec"): string { return join(this.root, "index", `${hash}.${ext}`); }
   private model(): string { return embeddingModel(this.embedding()); }
+  private loadIndex(hash: string): CachedIndex | undefined {
+    const jsonPath = this.indexPath(hash, "json");
+    let stat;
+    try { stat = statSync(jsonPath); } catch { this.indexCache.delete(hash); return undefined; }
+    let cached = this.indexCache.get(hash);
+    if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
+      const index = JSON.parse(readFileSync(jsonPath, "utf8")) as IndexFile;
+      // 分词跟索引一起只算一次并排序（改名前按存储时的 heading 算，搜索时若条目改过名再单独重算）
+      const tokens = index.chunks.map((chunk) => terms(`${chunk.heading} ${chunk.text}`).sort());
+      cached = { mtimeMs: stat.mtimeMs, size: stat.size, index, tokens };
+      this.indexCache.set(hash, cached);
+    }
+    const vecPath = this.indexPath(hash, "vec");
+    let vstat;
+    try { vstat = statSync(vecPath); } catch {
+      cached.vectors = undefined;
+      cached.norms = undefined;
+      cached.vecMtimeMs = undefined;
+      cached.vecSize = undefined;
+      return cached;
+    }
+    if (cached.vectors && cached.vecMtimeMs === vstat.mtimeMs && cached.vecSize === vstat.size) return cached;
+    cached.vecMtimeMs = vstat.mtimeMs;
+    cached.vecSize = vstat.size;
+    try {
+      const data = readFileSync(vecPath);
+      cached.vectors = cached.index.dims && data.length === cached.index.chunks.length * cached.index.dims * 4
+        ? new Float32Array(data.buffer, data.byteOffset, data.length / 4)
+        : undefined;
+      if (cached.vectors) {
+        // 每段向量的模长也缓存，查询时只算点积
+        const dims = cached.index.dims;
+        const norms = new Float32Array(cached.index.chunks.length);
+        for (let i = 0; i < norms.length; i += 1) {
+          let square = 0;
+          for (let j = i * dims; j < (i + 1) * dims; j += 1) square += cached.vectors[j]! ** 2;
+          norms[i] = Math.sqrt(square);
+        }
+        cached.norms = norms;
+      } else cached.norms = undefined;
+    } catch { cached.vectors = undefined; cached.norms = undefined; }
+    return cached;
+  }
   private readIndex(hash: string): IndexFile | undefined {
-    const path = this.indexPath(hash, "json");
-    if (!existsSync(path)) return;
-    return JSON.parse(readFileSync(path, "utf8")) as IndexFile;
+    return this.loadIndex(hash)?.index;
   }
   private removeUnusedIndex(hash: string, entries = this.entries()): void {
     if (entries.some((e) => e.hash === hash && e.collections.length)) return;
     rmSync(this.indexPath(hash, "json"), { force: true });
     rmSync(this.indexPath(hash, "vec"), { force: true });
+    this.indexCache.delete(hash);
   }
   private schedule(entry: Entry): void {
     const generation = (this.generations.get(entry.id) ?? 0) + 1;
     this.generations.set(entry.id, generation);
     this.indexing = this.indexing.then(() => this.buildIndex(entry.id, entry.hash, generation)).catch((error) => console.warn("知识库索引失败：", error));
   }
-  async whenIndexed(): Promise<void> { await this.whenIdle(); await this.indexing; await this.whenIdle(); }
+  async whenIndexed(): Promise<void> { await this.whenIdle(); await this.indexing; await this.whenIdle(); this.flushEntries(); }
   async refreshIndexes(force = false): Promise<void> {
     await this.enqueue(() => {
       const entries = this.entries();
+      let changed = false;
       for (const entry of entries) {
         if (!entry.collections.length) continue;
         let existing: IndexFile | undefined;
@@ -129,11 +245,16 @@ export class KnowledgeStore {
         const incomplete = !existing || existing.model !== this.model() || (existing.dims > 0 && !existsSync(this.indexPath(entry.hash, "vec")));
         if (force || (incomplete && entry.index?.state !== "unsupported" && entry.index?.state !== "failed") || entry.index?.state === "queued" || entry.index?.state === "indexing") {
           entry.index = { state: "queued" };
+          changed = true;
+          // 强制重建 / 模型切换 / 上次没建完：淘汰同 hash 的内存索引，别让重建期间或失败后读到旧内容
+          this.indexCache.delete(entry.hash);
           this.schedule(entry);
-        } else if (!entry.index && existing) entry.index = { state: "ready", chunks: existing.chunks.length };
+        } else if (!entry.index && existing) { entry.index = { state: "ready", chunks: existing.chunks.length }; changed = true; }
       }
-      this.write("entries.json", entries);
-      this.indexChanged();
+      if (changed) {
+        this.write("entries.json", entries);
+        this.indexChanged();
+      }
     });
   }
   private async buildIndex(id: string, hash: string, generation: number): Promise<void> {
@@ -143,7 +264,7 @@ export class KnowledgeStore {
       entry = all.find((e) => e.id === id && e.hash === hash && e.collections.length > 0);
       if (!entry || this.generations.get(id) !== generation) { entry = undefined; return; }
       entry.index = { state: "indexing" };
-      this.write("entries.json", all);
+      this.writeEntriesDeferred();
       this.indexChanged();
     });
     if (!entry) return;
@@ -168,8 +289,9 @@ export class KnowledgeStore {
         const tmp = `${file}.${process.pid}.tmp`;
         writeFileSync(tmp, JSON.stringify({ model, dims, name: indexedName, chunks } satisfies IndexFile), { mode: 0o600 });
         renameSyncWithRetry(tmp, file);
+        this.indexCache.delete(hash);
         current.index = { state: "ready", chunks: chunks.length };
-        this.write("entries.json", all);
+        this.writeEntriesDeferred();
         this.indexChanged();
       });
     } catch (error) {
@@ -177,14 +299,21 @@ export class KnowledgeStore {
         const all = this.entries();
         const current = all.find((e) => e.id === id && e.hash === hash && e.collections.length);
         if (!current || this.generations.get(id) !== generation) return;
+        this.indexCache.delete(hash);
         current.index = { state: error instanceof UnsupportedIndex ? "unsupported" : "failed", error: error instanceof Error ? error.message : String(error) };
-        this.write("entries.json", all);
+        this.writeEntriesDeferred();
         this.indexChanged();
       });
     }
   }
   private entries(): Entry[] {
-    return this.read<Entry>("entries.json");
+    const path = join(this.root, "entries.json");
+    let stat;
+    try { stat = statSync(path); } catch { this.entriesCache = undefined; return []; }
+    if (this.entriesCache && this.entriesCache.mtimeMs === stat.mtimeMs && this.entriesCache.size === stat.size) return this.entriesCache.entries;
+    const entries = JSON.parse(readFileSync(path, "utf8")) as Entry[];
+    this.entriesCache = { mtimeMs: stat.mtimeMs, size: stat.size, entries };
+    return entries;
   }
   private collections(): Collection[] {
     // 读的时候也归一：手写 / 老版本写进去的库缺 scope、domain 时按默认值当，不报错
@@ -225,8 +354,7 @@ export class KnowledgeStore {
     }
   }
   /** 所有库（带条目数）。同步读，给提示词、工具和助手资料用，不等索引。 */
-  collectionList(): KnowledgeCollection[] {
-    const all = this.entries();
+  private collectionListOf(all: Entry[]): KnowledgeCollection[] {
     return this.collections().map((collection) => {
       const entries = all.filter((entry) => entry.collections.includes(collection.id));
       return {
@@ -237,6 +365,9 @@ export class KnowledgeStore {
         unsupported: entries.filter((entry) => entry.index?.state === "unsupported").length,
       };
     });
+  }
+  collectionList(): KnowledgeCollection[] {
+    return this.collectionListOf(this.entries());
   }
   private timestamp(entries: Entry[]): string {
     return new Date(Math.max(Date.now(), ...entries.map((entry) => Date.parse(entry.updatedAt) + 1))).toISOString();
@@ -269,7 +400,7 @@ export class KnowledgeStore {
         this.write("entries.json", entries);
         this.changed();
       }
-      return duplicate;
+      return cloneEntry(duplicate);
     }
     const sourceKey = input.origin === "upload" ? undefined : resolve(input.path);
     const previous = sourceKey ? entries.find((entry) => entry.sourceKey === sourceKey) : undefined;
@@ -295,7 +426,7 @@ export class KnowledgeStore {
     const description = input.description || (jobId ? this.store.job(jobId)?.title : undefined);
     const now = this.timestamp(entries);
     if (previous) {
-      previous.versions = [...(previous.versions ?? []), { hash: previous.hash, path: previous.path, size: previous.size, at: previous.updatedAt }];
+      previous.versions = this.pushVersion(previous.versions, { hash: previous.hash, path: previous.path, size: previous.size, at: previous.updatedAt, kind: previous.kind });
       const oldHash = previous.hash;
       Object.assign(previous, { path, hash, size: data.length, kind, updatedAt: now });
       if (previous.collections.length) { previous.index = { state: "queued" }; this.schedule(previous); }
@@ -304,7 +435,7 @@ export class KnowledgeStore {
       if (topicId && previous.source) previous.source = { ...previous.source, topicId };
       this.write("entries.json", entries);
       this.changed();
-      return previous;
+      return cloneEntry(previous);
     }
     const entry: Entry = {
       id: newId("k-"),
@@ -325,7 +456,7 @@ export class KnowledgeStore {
     if (entry.collections.length) { entry.index = { state: "queued" }; this.schedule(entry); }
     this.write("entries.json", entries);
     this.changed();
-    return entry;
+    return cloneEntry(entry);
   }
   collect(input: CollectInput): Promise<Entry | undefined> {
     return this.enqueue(() => this.collectFile(input));
@@ -339,20 +470,21 @@ export class KnowledgeStore {
   async list(query: Query = {}): Promise<KnowledgePage> {
     await this.whenIdle();
     const all = this.entries();
-    const collections = this.collectionList();
+    const collections = this.collectionListOf(all);
     const q = query.q?.toLocaleLowerCase();
     const limit = Math.max(1, Math.min(200, query.limit || 50));
-    const candidates = all.filter((e) => (!query.origin || e.origin === query.origin) && (!query.groupId || (e.origin === "output" && (query.groupId === "none" ? !e.source?.jobId || !this.store.job(e.source.jobId)?.groupId : !!e.source?.jobId && !!this.store.job(e.source.jobId) && this.store.groupMatches(query.groupId, this.store.job(e.source.jobId)?.groupId, query.exact)))) && (!query.topicId || (e.origin === "output" && (e.source?.topicId === query.topicId || (!!e.source?.jobId && this.store.job(e.source.jobId)?.topicId === query.topicId)))) && (!query.collection || e.collections.includes(query.collection)) && (!query.kind || knowledgeGroup(e.kind) === query.kind as KnowledgeGroup) && (!query.assistantId || e.source?.assistantId === query.assistantId) && (!query.before || e.updatedAt < query.before)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const visibleCollections = query.visibleCollectionIds ? new Set(query.visibleCollectionIds) : undefined;
+    const candidates = all.filter((e) => (!visibleCollections || e.collections.length === 0 || e.collections.some((id) => visibleCollections.has(id))) && (!query.origin || e.origin === query.origin) && (!query.groupId || (e.origin === "output" && (query.groupId === "none" ? !e.source?.jobId || !this.store.job(e.source.jobId)?.groupId : !!e.source?.jobId && !!this.store.job(e.source.jobId) && this.store.groupMatches(query.groupId, this.store.job(e.source.jobId)?.groupId, query.exact)))) && (!query.topicId || (e.origin === "output" && (e.source?.topicId === query.topicId || (!!e.source?.jobId && this.store.job(e.source.jobId)?.topicId === query.topicId)))) && (!query.collection || e.collections.includes(query.collection)) && (!query.kind || knowledgeGroup(e.kind) === query.kind as KnowledgeGroup) && (!query.assistantId || e.source?.assistantId === query.assistantId) && (!query.before || e.updatedAt < query.before)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     // ponytail: 几千条以内线性扫描，凑够一页（多一条判断 hasMore）就停；后续向量检索时改为索引。
     const entries: (KnowledgeEntry & { snippet?: string })[] = [];
     for (const e of candidates) {
       if (entries.length > limit) break;
-      if (!q) { entries.push(e); continue; }
+      if (!q) { entries.push(cloneEntry(e)); continue; }
       const textPath = join(this.root, "text", `${e.hash}.txt`);
       const body = existsSync(textPath) ? readFileSync(textPath, "utf8") : "";
       const index = body.toLocaleLowerCase().indexOf(q);
       if (index < 0 && !e.name.toLocaleLowerCase().includes(q) && !e.description?.toLocaleLowerCase().includes(q)) continue;
-      entries.push({ ...e, ...(index >= 0 ? { snippet: body.slice(Math.max(0, index - 40), index + q.length + 40) } : {}) });
+      entries.push({ ...cloneEntry(e), ...(index >= 0 ? { snippet: body.slice(Math.max(0, index - 40), index + q.length + 40) } : {}) });
     }
     return { entries: entries.slice(0, limit), hasMore: entries.length > limit, collections };
   }
@@ -363,7 +495,95 @@ export class KnowledgeStore {
     const index = entry.index?.state === "ready" ? this.readIndex(entry.hash) : undefined;
     const selected = chunk === undefined ? undefined : index?.chunks.find((c) => c.index === chunk);
     const displayed = selected && index?.name && selected.heading.startsWith(index.name) ? { ...selected, heading: entry.name + selected.heading.slice(index.name.length) } : selected;
-    return { entry, ...(displayed ? { chunk: displayed } : {}) };
+    return { entry: cloneEntry(entry), ...(displayed ? { chunk: displayed } : {}) };
+  }
+
+  /**
+   * read 工具的知识库路径校验：
+   * - knowledge/blobs|pages：按条目路径映射（含历史版本），至少一条可见条目引用才放行；
+   * - knowledge/text/<hash>.txt、knowledge/index/<hash>.*：按 hash 映射到条目（含 versions[].hash），仅条目可见时放行；
+   * - knowledge/ 下的其它内部 / 元数据文件（entries.json、collections.json 等）：一律拒绝；
+   * - 不在知识库目录下的路径返回 undefined，交给普通文件规则。
+   * collectionIds 延迟到确实命中知识库目录时才取。
+   */
+  knowledgePathAccess(path: string, collectionIds: () => string[]): "allow" | "hidden" | "internal" | undefined {
+    const targets = [resolve(path), realpath(path)];
+    const roots = [resolve(this.root), realpath(this.root)];
+    let rel: string | undefined;
+    for (const root of roots) {
+      for (const target of targets) {
+        const candidate = relative(root, target);
+        if (!candidate || candidate === ".." || candidate.startsWith(`..${sep}`) || isAbsolute(candidate)) continue;
+        rel = candidate;
+        break;
+      }
+      if (rel !== undefined) break;
+    }
+    if (rel === undefined) return undefined;
+    const parts = rel.split(sep);
+    const top = parts[0] ?? "";
+    const visible = (matches: Entry[]): boolean => {
+      const allowed = new Set(collectionIds());
+      return matches.some((entry) => entry.collections.length === 0 || entry.collections.some((id) => allowed.has(id)));
+    };
+    if (top === "blobs" || top === "pages") {
+      const matches = this.entries().filter((entry) => [entry.path, ...(entry.versions ?? []).map((version) => version.path)].some((candidate) => targets.includes(resolve(candidate)) || targets.includes(realpath(candidate))));
+      return visible(matches) ? "allow" : "hidden";
+    }
+    if (top === "text" && parts.length === 2) {
+      const match = /^([0-9a-f]{64})\.txt$/i.exec(parts[1]!);
+      if (!match) return "internal";
+      const hash = match[1]!.toLowerCase();
+      const matches = this.entries().filter((entry) => entry.hash === hash || (entry.versions ?? []).some((version) => version.hash === hash));
+      return visible(matches) ? "allow" : "hidden";
+    }
+    if (top === "index" && parts.length === 2) {
+      const match = /^([0-9a-f]{64})\.[A-Za-z0-9]+$/.exec(parts[1]!);
+      if (!match) return "internal";
+      const hash = match[1]!.toLowerCase();
+      const matches = this.entries().filter((entry) => entry.hash === hash || (entry.versions ?? []).some((version) => version.hash === hash));
+      return visible(matches) ? "allow" : "hidden";
+    }
+    return "internal";
+  }
+
+  /** 恢复一条历史版本：内容按哈希寻址，恢复不会复制 blob，只会重写对应文本缓存。 */
+  restoreEntry(id: string, hash: string): Promise<Entry | undefined> {
+    return this.enqueue(() => {
+      const entries = this.entries();
+      const entry = entries.find((item) => item.id === id);
+      if (!entry) return;
+      if (entry.hash === hash) return cloneEntry(entry);
+      const version = entry.versions?.find((item) => item.hash === hash);
+      if (!version) throw new Error("历史版本不存在");
+      const root = resolve(this.root);
+      const target = resolve(version.path);
+      if (target !== root && !target.startsWith(`${root}${sep}`)) throw new Error("历史版本正文路径无效");
+      if (!existsSync(target)) throw new Error("历史版本正文不存在");
+      const content = readFileSync(target);
+      const actualHash = createHash("sha256").update(content).digest("hex");
+      if (actualHash !== version.hash) throw new Error("历史版本正文校验失败");
+      const kind = version.kind ?? fileKind(version.path) ?? (looksText(content) ? "text" : "other");
+      const now = this.timestamp(entries);
+      const oldHash = entry.hash;
+      entry.versions = this.pushVersion((entry.versions ?? []).filter((item) => item.hash !== hash && item.hash !== oldHash), { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt, kind: entry.kind });
+      entry.path = version.path;
+      entry.hash = version.hash;
+      entry.size = content.length;
+      entry.kind = kind;
+      entry.updatedAt = now;
+      this.removeUnusedIndex(oldHash, entries);
+      this.writeTextCache(entry.hash, entry.kind, content);
+      if (entry.collections.length) {
+        entry.index = { state: "queued" };
+        this.schedule(entry);
+      } else {
+        delete entry.index;
+      }
+      this.write("entries.json", entries);
+      this.changed();
+      return cloneEntry(entry);
+    });
   }
 
   /** 导出助手拥有的文本知识；调用方再按 .hobpack 的预算和包内 id 编排。 */
@@ -379,7 +599,7 @@ export class KnowledgeStore {
       if (!collection) { skipped.push({ name: entry.name, reason: "没有所属知识库" }); continue; }
       try {
         const data = readFileSync(entry.path);
-        candidates.push({ entry, collection, content: new Uint8Array(data) });
+        candidates.push({ entry: cloneEntry(entry), collection, content: new Uint8Array(data) });
       } catch { skipped.push({ name: entry.name, reason: "正文文件读不出来" }); }
     }
     return { candidates, skipped };
@@ -481,6 +701,7 @@ export class KnowledgeStore {
       const all = this.entries();
       for (const entry of all) if ((collectionId ? entry.collections.includes(collectionId) : entry.collections.length > 0) && entry.index?.state === "failed") {
         entry.index = { state: "queued" };
+        this.indexCache.delete(entry.hash);
         this.schedule(entry);
       }
       this.write("entries.json", all);
@@ -492,51 +713,93 @@ export class KnowledgeStore {
     await this.whenIdle();
     const words = [...new Set(terms(query))];
     if (!words.length || !collectionIds.length || (options.gate && this.embedding().source !== "openai")) return [];
+    const model = this.model();
     const all = this.entries().filter((e) => e.index?.state === "ready" && e.collections.some((id) => collectionIds.includes(id)));
-    const candidates: { entry: Entry; chunk: IndexedChunk; words: string[]; vector?: Float32Array; bm: number; cosine?: number; score: number }[] = [];
+    const singleChars = words.filter((word) => /^[\u3400-\u9fff]$/.test(word));
+    const singleIndex = new Map(singleChars.map((word, i) => [word, i]));
+    const candidates: { entry: Entry; chunk: IndexedChunk; words: string[]; vectors?: Float32Array; vectorAt?: number; dims?: number; norm?: number; freqs?: number[]; docLen?: number; bm: number; cosine?: number; score: number }[] = [];
     // ponytail: 几万块以内线性扫描；更大时换 SQLite FTS5 和近似最近邻。
     for (const entry of all) {
-      let index: IndexFile | undefined;
-      try { index = this.readIndex(entry.hash); } catch (error) { console.warn("知识库索引读取失败：", error); continue; }
-      if (!index || index.model !== this.model()) continue;
-      let values: Float32Array | undefined;
-      if (index.dims && existsSync(this.indexPath(entry.hash, "vec"))) {
-        const data = readFileSync(this.indexPath(entry.hash, "vec"));
-        if (data.length === index.chunks.length * index.dims * 4) values = new Float32Array(data.buffer, data.byteOffset, data.length / 4);
-      }
+      let cached: CachedIndex | undefined;
+      try { cached = this.loadIndex(entry.hash); } catch (error) { console.warn("知识库索引读取失败：", error); continue; }
+      const index = cached?.index;
+      if (!cached || !index || index.model !== model) continue;
+      const values = cached.vectors;
       index.chunks.forEach((stored, i) => {
-        const chunk = index.name && stored.heading.startsWith(index.name) ? { ...stored, heading: entry.name + stored.heading.slice(index.name.length) } : stored;
-        const text = `${chunk.heading} ${chunk.text}`;
-        const tokens = terms(text);
-        for (const word of words) if (/^[\u3400-\u9fff]$/.test(word)) tokens.push(...Array.from(text).filter((char) => char === word));
-        candidates.push({ entry, chunk, words: tokens, ...(values ? { vector: values.slice(i * index.dims, (i + 1) * index.dims) } : {}), bm: 0, score: 0 });
+        const renamed = !!(index.name && stored.heading.startsWith(index.name) && entry.name !== index.name);
+        const chunk = renamed ? { ...stored, heading: entry.name + stored.heading.slice(index.name!.length) } : stored;
+        const tokens = renamed ? terms(`${chunk.heading} ${chunk.text}`).sort() : cached.tokens[i]!;
+        candidates.push({
+          entry, chunk, words: tokens,
+          ...(values ? { vectors: values, vectorAt: i * index.dims, dims: index.dims, norm: cached.norms?.[i] } : {}),
+          bm: 0, score: 0,
+        });
       });
     }
     if (!candidates.length) return [];
-    const avg = candidates.reduce((sum, c) => sum + c.words.length, 0) / candidates.length || 1;
-    const dfs = words.map((word) => candidates.filter((c) => c.words.includes(word)).length);
+    const dfs = new Array<number>(words.length).fill(0);
+    let totalLen = 0;
+    for (const c of candidates) {
+      let singleLen = 0;
+      const singleCounts = singleChars.length ? singleChars.map((word) => {
+        let count = 0;
+        const text = `${c.chunk.heading} ${c.chunk.text}`;
+        for (let k = 0; k < text.length; k += 1) if (text[k] === word) count += 1;
+        return count;
+      }) : undefined;
+      if (singleCounts) for (const count of singleCounts) singleLen += count;
+      const freqs = new Array<number>(words.length);
+      words.forEach((word, i) => {
+        let frequency = countToken(c.words, word);
+        const at = singleIndex.get(word);
+        if (at !== undefined) frequency += singleCounts![at]!;
+        freqs[i] = frequency;
+        if (frequency > 0) dfs[i]! += 1;
+      });
+      c.freqs = freqs;
+      c.docLen = c.words.length + singleLen;
+      totalLen += c.docLen;
+    }
+    const avg = totalLen / candidates.length || 1;
     for (const c of candidates) {
       words.forEach((word, i) => {
-        const frequency = c.words.filter((term) => term === word).length;
+        const frequency = c.freqs![i]!;
         if (!frequency) return;
         const idf = Math.log(1 + (candidates.length - dfs[i]! + 0.5) / (dfs[i]! + 0.5));
-        c.bm += idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * c.words.length / avg));
+        c.bm += idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * c.docLen! / avg));
       });
     }
     const rankedWords = candidates.filter((c) => c.bm > 0).sort((a, b) => b.bm - a.bm);
     rankedWords.forEach((c, i) => { c.score += 1 / (60 + i + 1); });
     let vectorAvailable = false;
     const config = this.embedding();
-    if (config.source === "openai" && candidates.some((c) => c.vector)) {
+    if (config.source === "openai" && candidates.some((c) => c.vectors)) {
       try {
-        const [q] = await embed(config, embeddingKey(this.home), [query]);
-        const norm = Math.hypot(...q!);
-        if (!norm) throw new Error("查询向量为零");
+        const cacheKey = `${model}\n${query}`;
+        let queryVector = this.queryVectors.get(cacheKey);
+        if (queryVector) {
+          this.queryVectors.delete(cacheKey);
+          this.queryVectors.set(cacheKey, queryVector);
+        } else {
+          const [q] = await embed(config, embeddingKey(this.home), [query]);
+          const norm = Math.hypot(...q!);
+          if (!norm) throw new Error("查询向量为零");
+          queryVector = { vector: Float32Array.from(q!), norm };
+          this.queryVectors.set(cacheKey, queryVector);
+          while (this.queryVectors.size > 64) {
+            const oldest = this.queryVectors.keys().next().value;
+            if (oldest === undefined) break;
+            this.queryVectors.delete(oldest);
+          }
+        }
+        const q = queryVector.vector;
+        const norm = queryVector.norm;
         for (const c of candidates) {
-          if (!c.vector || c.vector.length !== q!.length) continue;
-          let dot = 0; let square = 0;
-          for (let i = 0; i < q!.length; i++) { dot += q![i]! * c.vector[i]!; square += c.vector[i]! ** 2; }
-          if (square) c.cosine = dot / (norm * Math.sqrt(square));
+          if (!c.vectors || !c.norm || c.dims !== q.length) continue;
+          const at = c.vectorAt!;
+          let dot = 0;
+          for (let i = 0; i < q.length; i += 1) dot += q[i]! * c.vectors[at + i]!;
+          c.cosine = dot / (norm * c.norm);
         }
         const ranked = candidates.filter((c) => c.cosine !== undefined).sort((a, b) => b.cosine! - a.cosine!);
         vectorAvailable = ranked.length > 0;
@@ -551,7 +814,7 @@ export class KnowledgeStore {
         if (n >= 3) return false;
         counts.set(c.entry.id, n + 1);
         return true;
-      }).slice(0, Math.max(0, options.limit ?? 6)).map(({ entry, chunk, score }) => ({ entry, chunk, score }));
+      }).slice(0, Math.max(0, options.limit ?? 6)).map(({ entry, chunk, score }) => ({ entry: cloneEntry(entry), chunk, score }));
   }
   createCollection(input: CreateCollectionInput | string): Promise<Collection> {
     const value: CreateCollectionInput = typeof input === "string" ? { name: input } : input;
@@ -669,7 +932,7 @@ export class KnowledgeStore {
       // 改名、整理不算更新：updatedAt 只跟内容走，列表顺序和「最近几天」都不受整理影响
       this.write("entries.json", all);
       this.changed();
-      return entry;
+      return cloneEntry(entry);
     });
   }
   deleteEntry(id: string): Promise<boolean> {
@@ -689,10 +952,25 @@ export class KnowledgeStore {
   /** 按「库 + 标题」找条目：update_knowledge / delete_knowledge 定位用。 */
   async entryNamed(collectionId: string, name: string): Promise<Entry | undefined> {
     await this.whenIdle();
-    return this.entries().find((entry) => entry.name === name && entry.collections.includes(collectionId));
+    const entry = this.entries().find((item) => item.name === name && item.collections.includes(collectionId));
+    return entry ? cloneEntry(entry) : undefined;
   }
 
   /** 助手写的正文落在 blobs/<哈希>.md：同样的内容只存一份，和上传的文件共用这套去重。 */
+  private pushVersion(versions: KnowledgeEntry["versions"], version: NonNullable<KnowledgeEntry["versions"]>[number]): NonNullable<KnowledgeEntry["versions"]> {
+    return [...(versions ?? []), version];
+  }
+
+  private writeTextCache(hash: string, kind: FileKind, data: Uint8Array): void {
+    if (!isTextKind(kind)) return;
+    const content = Buffer.from(data).toString("utf8");
+    const text = kind === "html"
+      ? content.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]*>/g, " ")
+      : content;
+    mkdirSync(join(this.root, "text"), { recursive: true });
+    writeFileSync(join(this.root, "text", `${hash}.txt`), Buffer.from(text).subarray(0, 64 * 1024), { mode: 0o600 });
+  }
+
   private writeEntryBlob(hash: string, content: string): string {
     const path = join(this.root, "blobs", `${hash}.md`);
     mkdirSync(dirname(path), { recursive: true });
@@ -722,7 +1000,7 @@ export class KnowledgeStore {
       const now = this.timestamp(entries);
       const target = sameName ?? sameHash;
       if (target && target.origin !== "assistant") {
-        return { kind: "conflict", entry: target, reason: target === sameName ? "name" : "content" };
+        return { kind: "conflict", entry: cloneEntry(target), reason: target === sameName ? "name" : "content" };
       }
       const path = this.writeEntryBlob(hash, input.content);
       const apply = (entry: Entry): void => {
@@ -737,7 +1015,7 @@ export class KnowledgeStore {
       if (target) {
         const oldHash = target.hash;
         if (oldHash !== hash) {
-          target.versions = [...(target.versions ?? []), { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt }];
+          target.versions = this.pushVersion(target.versions, { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt, kind: target.kind });
           target.path = path;
           target.hash = hash;
           target.size = data.length;
@@ -748,7 +1026,7 @@ export class KnowledgeStore {
         apply(target);
         this.write("entries.json", entries);
         this.changed();
-        return { kind: "saved", entry: target, updated: true };
+        return { kind: "saved", entry: cloneEntry(target), updated: true };
       }
       const entry: Entry = {
         id: newId("k-"),
@@ -771,7 +1049,7 @@ export class KnowledgeStore {
       this.schedule(entry);
       this.write("entries.json", entries);
       this.changed();
-      return { kind: "saved", entry, updated: false };
+      return { kind: "saved", entry: cloneEntry(entry), updated: false };
     });
   }
 
@@ -788,7 +1066,7 @@ export class KnowledgeStore {
         const hash = createHash("sha256").update(data).digest("hex");
         if (hash !== entry.hash) {
           const oldHash = entry.hash;
-          entry.versions = [...(entry.versions ?? []), { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt }];
+          entry.versions = this.pushVersion(entry.versions, { hash: oldHash, path: entry.path, size: entry.size, at: entry.updatedAt, kind: entry.kind });
           entry.path = this.writeEntryBlob(hash, patch.content);
           entry.hash = hash;
           entry.size = data.length;
@@ -815,7 +1093,7 @@ export class KnowledgeStore {
       if (contentChanged || patch.description !== undefined) entry.updatedAt = this.timestamp(all);
       this.write("entries.json", all);
       this.changed();
-      return entry;
+      return cloneEntry(entry);
     });
   }
 
@@ -826,7 +1104,7 @@ export class KnowledgeStore {
       const out: { entry: KnowledgeEntry; content: Uint8Array }[] = [];
       for (const entry of this.entries()) {
         if (!wanted.has(entry.id)) continue;
-        try { out.push({ entry, content: new Uint8Array(readFileSync(entry.path)) }); } catch { /* 文件不在就跳过 */ }
+        try { out.push({ entry: cloneEntry(entry), content: new Uint8Array(readFileSync(entry.path)) }); } catch { /* 文件不在就跳过 */ }
       }
       return out;
     });
@@ -873,7 +1151,7 @@ export class KnowledgeStore {
           const text = Buffer.from(item.content).toString("utf8");
           if (target.hash !== actualHash) {
             const oldHash = target.hash;
-            target.versions = [...(target.versions ?? []), { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt }];
+            target.versions = this.pushVersion(target.versions, { hash: oldHash, path: target.path, size: target.size, at: target.updatedAt, kind: target.kind });
             target.path = this.writeEntryBlob(actualHash, text);
             target.hash = actualHash;
             target.size = item.size;
@@ -954,7 +1232,7 @@ export class KnowledgeStore {
         const now = new Date().toISOString();
         if (existing) {
           if (existing.hash !== actualHash) {
-            existing.versions = [...(existing.versions ?? []), { hash: existing.hash, path: existing.path, size: existing.size, at: existing.updatedAt }];
+            existing.versions = this.pushVersion(existing.versions, { hash: existing.hash, path: existing.path, size: existing.size, at: existing.updatedAt, kind: existing.kind });
           }
           existing.name = saved.name;
           if (saved.description) existing.description = saved.description; else delete existing.description;

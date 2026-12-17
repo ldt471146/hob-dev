@@ -271,9 +271,9 @@ function EntryRow({ entry, collections, assistants, selected, category }: { entr
         className="knowledge-open"
         role="button"
         tabIndex={0}
-        onClick={() => { if (!renaming) openFilePreview(entry.path, entry.name); }}
+        onClick={() => { if (!renaming) openFilePreview(entry.path, entry.name, { knowledgeEntryId: entry.id }); }}
         onKeyDown={(e) => {
-          if (!renaming && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openFilePreview(entry.path, entry.name); }
+          if (!renaming && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openFilePreview(entry.path, entry.name, { knowledgeEntryId: entry.id }); }
         }}
       >
         <span className="knowledge-thumb">

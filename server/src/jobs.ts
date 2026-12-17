@@ -612,7 +612,7 @@ export class JobManager {
     const customTools = [
       registerReportTool(this.runtime, job.id, sediment),
       registerAskTool(this.runtime, job.id, sediment),
-      findKnowledgeTool(this.runtime),
+      findKnowledgeTool(this.runtime, job.assistantId),
       saveSkillTool(this.runtime, job.assistantId, placeOf(job), workerCwd, job.id, [workerCwd, ownDir]),
       // 工作笔记：任务里改的版本记成 job，带上任务 id
       registerWorkingNotesTool(this.runtime, job.assistantId, job.id),

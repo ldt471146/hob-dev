@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +43,7 @@ describe("索引生命周期和检索", () => {
       await knowledge.refreshIndexes(true); await knowledge.whenIndexed();
       expect((await knowledge.entry(entry.id))?.entry.index?.state).toBe("ready");
       expect(existsSync(join(home, "knowledge", "index", `${entry.hash}.vec`))).toBe(true);
-      vi.stubGlobal("fetch", async () => new Response("故障", { status: 500 }));
+      vi.stubGlobal("fetch", async () => new Response("故障", { status: 400 }));
       expect((await knowledge.search("中文", [col.id])).length).toBeGreaterThan(0);
       await knowledge.refreshIndexes(true); await knowledge.whenIndexed();
       expect((await knowledge.entry(entry.id))?.entry.index).toMatchObject({ state: "failed", error: expect.stringContaining("故障") });
@@ -67,6 +67,98 @@ describe("索引生命周期和检索", () => {
       await knowledge.updateEntry(entry.id, { collections: [] }); await knowledge.whenIndexed();
       expect(existsSync(join(home, "knowledge", "index", `${updated.hash}.json`))).toBe(false);
       expect((await knowledge.entry(entry.id))?.entry.index).toBeUndefined();
+    } finally { await knowledge.whenIndexed(); rmSync(home, { recursive: true, force: true }); }
+  });
+  it("索引重建会刷新缓存，条目更新和删除不返回旧结果", async () => {
+    const home = mkdtempSync(join(tmpdir(), "hob-index-cache-"));
+    const store = new Store(home); store.init();
+    const knowledge = new KnowledgeStore(home, new Bus(), store);
+    try {
+      await knowledge.whenIndexed();
+      const col = await knowledge.createCollection("缓存失效");
+      const path = join(home, "cache.txt");
+      writeFileSync(path, "# 标题\n旧版苹果香蕉词条和正文。");
+      const entry = (await knowledge.collect({ origin: "chat", path, assistantId: "hob" }))!;
+      await knowledge.updateEntry(entry.id, { collections: [col.id] });
+      await knowledge.whenIndexed();
+      expect(await knowledge.search("苹果香蕉", [col.id])).not.toHaveLength(0);
+
+      // 模拟内容文件被外部修正但哈希/路径暂未更新；强制重建必须淘汰同 hash 的内存索引。
+      writeFileSync(entry.path, "# 标题\n重建后的电脑键盘词条和正文。");
+      await knowledge.refreshIndexes(true);
+      await knowledge.whenIndexed();
+      expect(await knowledge.search("电脑键盘", [col.id])).not.toHaveLength(0);
+      expect(await knowledge.search("苹果香蕉", [col.id])).toHaveLength(0);
+
+      writeFileSync(path, "# 标题\n更新后的另一套内容。");
+      await knowledge.collect({ origin: "chat", path, assistantId: "hob" });
+      await knowledge.whenIndexed();
+      expect(await knowledge.search("电脑键盘", [col.id])).toHaveLength(0);
+      expect(await knowledge.search("另一套内容", [col.id])).not.toHaveLength(0);
+
+      await knowledge.deleteEntry(entry.id);
+      expect(await knowledge.search("另一套内容", [col.id])).toHaveLength(0);
+    } finally { await knowledge.whenIndexed(); rmSync(home, { recursive: true, force: true }); }
+  });
+  it("批量索引状态写入会合并，正文写入仍各自立即落盘", async () => {
+    const home = mkdtempSync(join(tmpdir(), "hob-index-write-"));
+    const store = new Store(home); store.init();
+    const knowledge = new KnowledgeStore(home, new Bus(), store);
+    try {
+      await knowledge.whenIndexed();
+      const col = await knowledge.createCollection("合并写入");
+      let writes = 0;
+      const originalWrite = (knowledge as unknown as { write: (name: string, data: unknown) => void }).write.bind(knowledge);
+      (knowledge as unknown as { write: (name: string, data: unknown) => void }).write = (name, data) => {
+        if (name === "entries.json") writes += 1;
+        originalWrite(name, data);
+      };
+      const count = 5;
+      for (let i = 0; i < count; i += 1) {
+        const path = join(home, `doc-${i}.txt`);
+        writeFileSync(path, `# 文档 ${i}\n批量写入测试文本 ${i}。`);
+        await knowledge.upload({ path, name: `doc-${i}.txt` }, col.id);
+      }
+      await knowledge.whenIndexed();
+      expect(writes).toBeLessThanOrEqual(count + 2);
+      expect((await knowledge.list({ collection: col.id })).entries).toHaveLength(count);
+      // whenIndexed 会把合并后的索引状态补刷到磁盘
+      const persisted = JSON.parse(readFileSync(join(home, "knowledge", "entries.json"), "utf8")) as { index?: { state?: string } }[];
+      expect(persisted.every((item) => item.index?.state === "ready")).toBe(true);
+    } finally { await knowledge.whenIndexed(); rmSync(home, { recursive: true, force: true }); }
+  });
+  it("向量模型切换后索引缓存失效，同一问题复用查询向量", async () => {
+    const home = mkdtempSync(join(tmpdir(), "hob-index-model-"));
+    const store = new Store(home); store.init();
+    let config: EmbeddingSettings = { source: "openai", baseUrl: "http://example.invalid", model: "model-a" };
+    let calls = 0;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      calls += 1;
+      const { input } = JSON.parse(String(init.body)) as { input: string[] };
+      return Response.json({ data: input.map((text, index) => { const hash = createHash("sha256").update(text).digest(); return { index, embedding: [hash[0]! + 1, hash[1]! + 1] }; }) });
+    });
+    writeSecret(home, "embedding", "fake-key");
+    const knowledge = new KnowledgeStore(home, new Bus(), store, undefined, () => config);
+    try {
+      await knowledge.whenIndexed();
+      const col = await knowledge.createCollection("模型切换");
+      const path = join(home, "model.txt"); writeFileSync(path, "# 标题\n模型切换缓存测试正文。");
+      const entry = (await knowledge.upload({ path, name: "model.txt" }, col.id))!;
+      await knowledge.whenIndexed();
+      expect((await knowledge.entry(entry.id))?.entry.index?.state).toBe("ready");
+      const before = calls;
+      expect(await knowledge.search("模型切换", [col.id])).not.toHaveLength(0);
+      expect(calls).toBe(before + 1);
+      await knowledge.search("模型切换", [col.id]);
+      expect(calls).toBe(before + 1);
+      config = { source: "openai", baseUrl: "http://example.invalid", model: "model-b" };
+      await knowledge.refreshIndexes();
+      await knowledge.whenIndexed();
+      const index = JSON.parse(readFileSync(join(home, "knowledge", "index", `${entry.hash}.json`), "utf8")) as { model: string };
+      expect(index.model).toContain("model-b");
+      const after = calls;
+      expect(await knowledge.search("模型切换", [col.id])).not.toHaveLength(0);
+      expect(calls).toBe(after + 1);
     } finally { await knowledge.whenIndexed(); rmSync(home, { recursive: true, force: true }); }
   });
   it("接口检验绑定并在删除知识库时清理", async () => {

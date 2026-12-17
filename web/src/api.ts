@@ -136,7 +136,7 @@ import type {
   UsageView,
 } from "../../shared/types.ts";
 
-import type { KnowledgeCollection, KnowledgeCollectionPatch, KnowledgeEntry, KnowledgeGroup, KnowledgeOrigin, KnowledgePage, KnowledgeEntryView } from "../../shared/knowledge.ts";
+import { KNOWLEDGE_WRITE_HEADER, KNOWLEDGE_WRITE_HEADER_VALUE, type KnowledgeCollection, type KnowledgeCollectionPatch, type KnowledgeEntry, type KnowledgeGroup, type KnowledgeOrigin, type KnowledgePage, type KnowledgeEntryView } from "../../shared/knowledge.ts";
 import { PERSONA_WRITE_HEADER, PERSONA_WRITE_HEADER_VALUE, type PersonaView } from "../../shared/persona.ts";
 import type { JobDiff, JobDiffText, JobRevertPreview, JobRevertResult } from "./job-changes.ts";
 
@@ -283,6 +283,7 @@ export interface HobApi {
   searchHistory(query: string): Promise<HistorySearchResult>;
   knowledge(query?: KnowledgeQuery): Promise<KnowledgePage>;
   knowledgeEntry(id: string, chunk?: number): Promise<KnowledgeEntryView>;
+  restoreKnowledgeEntry(id: string, hash: string): Promise<KnowledgeEntry>;
   reindexKnowledge(id: string): Promise<{ ok: true }>;
   embeddingKey(): Promise<EmbeddingKeyView>;
   putEmbedding(revision: number, embedding: EmbeddingSettings, apiKey?: string): Promise<EmbeddingSettingsSaved>;
@@ -565,6 +566,7 @@ export const realApi: HobApi = {
     return req<KnowledgePage>(`/api/knowledge?${params}`);
   },
   knowledgeEntry: (id, chunk) => req<KnowledgeEntryView>(`/api/knowledge/entries/${encodeURIComponent(id)}${chunk !== undefined ? `?chunk=${chunk}` : ""}`),
+  restoreKnowledgeEntry: (id, hash) => req<{ entry: KnowledgeEntry }>(`/api/knowledge/entries/${encodeURIComponent(id)}/restore`, json({ hash }, "POST", { [KNOWLEDGE_WRITE_HEADER]: KNOWLEDGE_WRITE_HEADER_VALUE })).then((result) => result.entry),
   reindexKnowledge: (id) => req<{ ok: true }>(`/api/knowledge/collections/${encodeURIComponent(id)}/reindex`, { method: "POST" }),
   embeddingKey: () => req<EmbeddingKeyView>("/api/knowledge/embedding"),
   putEmbedding: (revision, embedding, apiKey) => req<EmbeddingSettingsSaved>("/api/knowledge/embedding", json({ revision, embedding, ...(apiKey ? { apiKey } : {}) }, "PUT")),

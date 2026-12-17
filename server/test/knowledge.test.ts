@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -76,6 +76,124 @@ describe("知识库存储", () => {
     const { home, knowledge } = setup(2); const path = join(home, "a.txt"); writeFileSync(path, "123");
     expect(await knowledge.collect({ origin: "chat", path, assistantId: "hob" })).toBeUndefined();
   });
+
+  it("恢复历史版本会切换正文、更新缓存、重建索引并保留当前版本一次", async () => {
+    const { home, knowledge } = setup();
+    const collection = await knowledge.createCollection("资料");
+    const path = join(home, "note.md");
+    writeFileSync(path, "第一版正文");
+    const first = (await knowledge.collect({ origin: "output", path, assistantId: "hob", description: "说明" }))!;
+    await knowledge.updateEntry(first.id, { collections: [collection.id] });
+    await knowledge.whenIndexed();
+    writeFileSync(path, "第二版正文");
+    const second = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    expect(second.hash).not.toBe(first.hash);
+    expect(second.versions).toHaveLength(1);
+    await knowledge.whenIndexed();
+    expect(existsSync(join(home, "knowledge", "index", `${second.hash}.json`))).toBe(true);
+
+    // 旧记录里的版本可能没有 kind：恢复时按路径和内容推断。
+    const entriesFile = join(home, "knowledge", "entries.json");
+    const stored = JSON.parse(readFileSync(entriesFile, "utf8")) as { id: string; versions?: { kind?: string }[] }[];
+    delete stored.find((item) => item.id === second.id)!.versions![0]!.kind;
+    writeFileSync(entriesFile, JSON.stringify(stored));
+
+    const restored = await knowledge.restoreEntry(second.id, first.hash);
+    expect(restored).toMatchObject({ id: second.id, hash: first.hash, path: first.path, size: Buffer.byteLength("第一版正文"), kind: "markdown", name: second.name, description: "说明", collections: [collection.id] });
+    expect(Date.parse(restored!.updatedAt)).toBeGreaterThan(Date.parse(second.updatedAt));
+    expect(restored?.versions).toHaveLength(1);
+    expect(restored?.versions?.filter((version) => version.hash === second.hash)).toHaveLength(1);
+    expect(restored?.versions?.filter((version) => version.hash === first.hash)).toHaveLength(0);
+    expect(restored?.versions?.[0]?.kind).toBe("markdown");
+    expect(readFileSync(join(home, "knowledge", "text", `${first.hash}.txt`), "utf8")).toBe("第一版正文");
+    expect(existsSync(join(home, "knowledge", "index", `${second.hash}.json`))).toBe(false);
+    expect(restored?.index?.state).toBe("queued");
+    await knowledge.whenIndexed();
+    expect((await knowledge.entry(second.id))?.entry.index?.state).toBe("ready");
+
+    // 再恢复回第二版：当前版本只进 versions 一次，不重复。
+    const again = await knowledge.restoreEntry(second.id, second.hash);
+    expect(again?.hash).toBe(second.hash);
+    expect(again?.versions?.map((version) => version.hash)).toEqual([first.hash]);
+    expect((await knowledge.restoreEntry(second.id, second.hash))?.versions?.map((version) => version.hash)).toEqual([first.hash]);
+    expect(readFileSync(join(home, "knowledge", "text", `${second.hash}.txt`), "utf8")).toBe("第二版正文");
+
+    await expect(knowledge.restoreEntry(second.id, "bad-hash")).rejects.toThrow("历史版本不存在");
+    await expect(knowledge.restoreEntry("k-missing", first.hash)).resolves.toBeUndefined();
+  });
+
+  it("restoreEntry 返回副本：改返回值不污染条目和 entries.json", async () => {
+    const { home, knowledge } = setup();
+    const collection = await knowledge.createCollection("资料");
+    const path = join(home, "note.md");
+    writeFileSync(path, "第一版");
+    const first = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    await knowledge.updateEntry(first.id, { collections: [collection.id] });
+    writeFileSync(path, "第二版");
+    const second = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    const restored = (await knowledge.restoreEntry(second.id, first.hash))!;
+    restored.name = "MUTATED";
+    restored.hash = "0".repeat(64);
+    restored.versions = [];
+    expect((await knowledge.entry(second.id))?.entry).toMatchObject({ name: second.name, hash: first.hash });
+    expect((await knowledge.list()).entries.find((entry) => entry.id === second.id)).toMatchObject({ name: second.name, hash: first.hash });
+    // 幂等返回当前版本时也不能把缓存对象交出去
+    const current = (await knowledge.restoreEntry(second.id, first.hash))!;
+    current.name = "MUTATED-AGAIN";
+    expect((await knowledge.entry(second.id))?.entry.name).toBe(second.name);
+    await knowledge.whenIndexed();
+    const disk = JSON.parse(readFileSync(join(home, "knowledge", "entries.json"), "utf8")) as { id: string; name: string; hash: string; versions?: unknown[] }[];
+    const saved = disk.find((item) => item.id === second.id)!;
+    expect(saved).toMatchObject({ name: second.name, hash: first.hash });
+    expect(saved.versions).toHaveLength(1);
+  });
+
+  it("恢复历史版本拒绝越界路径、缺失正文和哈希不符的版本", async () => {
+    const { home, knowledge } = setup();
+    const path = join(home, "note.md");
+    writeFileSync(path, "第一版");
+    const first = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    writeFileSync(path, "第二版");
+    const second = (await knowledge.collect({ origin: "output", path, assistantId: "hob" }))!;
+    const entriesFile = join(home, "knowledge", "entries.json");
+    const tamper = (mutate: (version: { hash: string; path: string }) => void) => {
+      const stored = JSON.parse(readFileSync(entriesFile, "utf8")) as { id: string; versions: { hash: string; path: string }[] }[];
+      mutate(stored.find((item) => item.id === second.id)!.versions[0]!);
+      writeFileSync(entriesFile, JSON.stringify(stored));
+    };
+    tamper((version) => { version.path = join(home, "outside.md"); });
+    await expect(knowledge.restoreEntry(second.id, first.hash)).rejects.toThrow("历史版本正文路径无效");
+    tamper((version) => { version.path = join(home, "knowledge", "blobs", "missing.md"); });
+    await expect(knowledge.restoreEntry(second.id, first.hash)).rejects.toThrow("历史版本正文不存在");
+    tamper((version) => { version.path = first.path; });
+    writeFileSync(first.path, "被改坏的正文");
+    await expect(knowledge.restoreEntry(second.id, first.hash)).rejects.toThrow("历史版本正文校验失败");
+    // 失败不能改动当前条目
+    expect((await knowledge.entry(second.id))?.entry.hash).toBe(second.hash);
+  });
+
+  it("清理条目时保留仍被其他条目的历史版本引用的 blob", async () => {
+    const { home, knowledge } = setup();
+    const collection = await knowledge.createCollection("资料");
+    const savedA = await knowledge.saveAssistantEntry({ collectionId: collection.id, name: "A", content: "共享旧正文", description: "A 条目", author: { assistantId: "a" } });
+    if (savedA.kind !== "saved") throw new Error("预期保存成功");
+    await knowledge.editAssistantEntry(savedA.entry.id, { content: "A 当前正文" });
+    const oldHash = createHash("sha256").update("共享旧正文").digest("hex");
+    const oldBlob = join(home, "knowledge", "blobs", `${oldHash}.md`);
+    const content = new TextEncoder().encode("共享旧正文");
+    const imported = await knowledge.importHobpack({
+      assistantId: "b",
+      collections: [{ id: "kc", name: "资料" }],
+      entries: [{ id: "source", name: "B", kind: "markdown", collection: "kc", hash: oldHash, size: content.byteLength, content }],
+    });
+    const bId = imported.entryIds.source!;
+    expect((await knowledge.entry(savedA.entry.id))?.entry.versions?.some((version) => version.hash === oldHash)).toBe(true);
+    expect(existsSync(oldBlob)).toBe(true);
+
+    // 删除 B 时，A 的历史仍引用旧正文，因此不得清掉内容寻址 blob。
+    await knowledge.deleteEntry(bId);
+    expect(existsSync(oldBlob)).toBe(true);
+  });
 });
 
 describe("知识库接入", () => {
@@ -131,8 +249,35 @@ describe("知识库接入", () => {
       expect((await app.request(`/api/knowledge/collections/${collection.id}`, json("PATCH", { name: "新资料" }))).status).toBe(200);
       const form = new FormData(); form.append("file", new File(["中文内容"], "资料.txt"));
       const uploaded = await app.request(`/api/knowledge/upload?collection=${collection.id}`, { method: "POST", headers: { cookie }, body: form });
-      const { entries } = await uploaded.json() as { entries: { id: string; updatedAt: string }[] };
+      const { entries } = await uploaded.json() as { entries: { id: string; updatedAt: string; hash: string }[] };
       expect(uploaded.status).toBe(200); expect(entries).toHaveLength(1);
+      const versionPath = join(hob.home, "version.md");
+      writeFileSync(versionPath, "第一版接口正文");
+      const versionEntry = (await hob.runtime.knowledge.collect({ origin: "output", path: versionPath, assistantId: "hob", description: "接口说明" }))!;
+      await hob.runtime.knowledge.updateEntry(versionEntry.id, { collections: [collection.id] });
+      await hob.runtime.knowledge.whenIndexed();
+      writeFileSync(versionPath, "第二版接口正文");
+      await hob.runtime.knowledge.collect({ origin: "output", path: versionPath, assistantId: "hob" });
+      const versionView = (await hob.runtime.knowledge.entry(versionEntry.id))?.entry;
+      expect(versionView?.versions).toHaveLength(1);
+      const oldHash = versionView!.versions![0]!.hash;
+      const restore = (id: string, body: unknown, headers: Record<string, string> = {}) => app.request(`/api/knowledge/entries/${id}/restore`, { ...json("POST", body), headers: { ...json("POST", body).headers, ...headers } });
+      expect((await restore(versionEntry.id, { hash: oldHash })).status).toBe(403);
+      const invalidHash = await restore(versionEntry.id, { hash: "not-a-hash" }, { "X-Hob-Knowledge-Request": "1" });
+      expect(invalidHash.status).toBe(400);
+      expect(await invalidHash.json()).toMatchObject({ error: "历史版本哈希无效" });
+      const missingVersion = await restore(versionEntry.id, { hash: "a".repeat(64) }, { "X-Hob-Knowledge-Request": "1" });
+      expect(missingVersion.status).toBe(400);
+      expect(await missingVersion.json()).toMatchObject({ error: "历史版本不存在" });
+      expect((await restore("k-missing", { hash: oldHash }, { "X-Hob-Knowledge-Request": "1" })).status).toBe(404);
+      const restoredResponse = await restore(versionEntry.id, { hash: oldHash }, { "X-Hob-Knowledge-Request": "1" });
+      expect(restoredResponse.status).toBe(200);
+      const restoredEntry = (await restoredResponse.json() as { entry: { hash: string; path: string; kind: string; description?: string; versions?: { hash: string }[]; index?: { state: string }; updatedAt: string } }).entry;
+      expect(restoredEntry).toMatchObject({ hash: oldHash, path: versionEntry.path, kind: "markdown", description: "接口说明", index: { state: "queued" } });
+      expect(restoredEntry.versions?.map((version) => version.hash)).toEqual([versionView!.hash]);
+      expect(Date.parse(restoredEntry.updatedAt)).toBeGreaterThan(Date.parse(versionView!.updatedAt));
+      await hob.runtime.knowledge.whenIndexed();
+      expect((await hob.runtime.knowledge.entry(versionEntry.id))?.entry.index?.state).toBe("ready");
       const renamed = await app.request(`/api/knowledge/entries/${entries[0]!.id}`, json("PATCH", { name: "改名" }));
       expect(renamed.status).toBe(200);
       expect((await renamed.json() as { entry: { name: string; updatedAt: string } }).entry).toMatchObject({ name: "改名", updatedAt: entries[0]!.updatedAt });
